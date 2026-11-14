@@ -34,7 +34,7 @@
             overflow: hidden;
             background: var(--bg-canvas);
             color: var(--text-primary);
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
             margin: 0; padding: 0;
         }
 
@@ -199,7 +199,7 @@
         /* Canvas right-edge transition + .panel-open live in panel.css */
         #graph-canvas {
             position: fixed;
-            top: var(--content-top); left: 0; right: 0; bottom: 0;
+            inset: var(--content-top) 0 0;
             overflow: auto;
             background-image: radial-gradient(rgba(255,255,255,0.035) 1px, transparent 1px);
             background-size: 24px 24px;
@@ -477,7 +477,7 @@
             font-weight: 600;
         }
 
-        /* NODES rails — a dot fills with its status color when the node rides the root's resolved chain; one horizontal scroll per folder */
+        /* NODES rails — a dot fills with its status color when your pick's chain rides the root's runs; an upstream fill wears the neutral rides skin; one horizontal scroll per folder */
         .nr-group { margin-bottom: 12px; }
         .nr-group:last-child { margin-bottom: 0; }
         .nr-scroll { overflow-x: auto; padding-bottom: 4px; }
@@ -508,7 +508,6 @@
             line-height: 1.45;
             text-align: left;
             color: var(--text-primary);
-            word-break: break-word;
             overflow-wrap: anywhere;
             cursor: pointer;
             background: rgba(255,255,255,0.04);  /* neutral fallback tint */
@@ -550,6 +549,7 @@
         .nr-dot.filled.answered    { background: #ff9f0a; }
         .nr-dot.filled.success     { background: var(--accent-green); }
         .nr-dot.filled.failed      { background: var(--accent-red); }
+        .nr-dot.filled.rides { background: rgba(255,255,255,0.45); }
         .nr-dot:hover:not(:disabled) { box-shadow: 0 0 0 3px rgba(52,199,89,0.25); }
         .nr-dot:active:not(:disabled) { transform: scale(0.9); }
         .nr-dot:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 3px; }
@@ -624,7 +624,7 @@
             color: var(--text-primary);
             text-align: left;
             line-height: 1.4;
-            word-break: break-word;
+            overflow-wrap: break-word;
             margin: 0 0 6px;
             max-width: 240px;
         }
@@ -966,7 +966,7 @@
             color: var(--text-primary);
             line-height: 1.4;
             white-space: normal;
-            word-break: break-word;
+            overflow-wrap: break-word;
         }
         .active-section {
             display: flex;
@@ -1359,7 +1359,6 @@
             line-height: 1.45;
             text-align: left;
             color: var(--text-primary);
-            word-break: break-word;
             overflow-wrap: anywhere; /* long tokens break at any width, not just line edges */
             cursor: pointer;
             background: rgba(255,255,255,0.04);  /* neutral fallback tint */

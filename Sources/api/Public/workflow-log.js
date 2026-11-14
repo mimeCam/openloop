@@ -9,9 +9,7 @@
     let zoomLevel        = 1.0;
     let minimapCollapsed = false;
     let logMap           = new Map();
-    let currentTiers     = null;
     let currentLogs      = null;
-    let currentNodeMap   = new Map();
     let personaIndex     = new Map();
     const ZOOM_STEPS    = [0.25, 0.50, 0.75, 1.00, 1.25, 1.50];
     const ISOLATED_RUN  = false;
@@ -145,12 +143,10 @@
         }
         renderToolbar(data);
         const { tiers, avg } = computeSpeedTiers(logs);
-        currentTiers = tiers;
         document.getElementById('wl-avg-duration').textContent = `avg: ${OpenLoopPanel.fmtDur(avg)}`;
         placeNodes(data.levels, logs, tiers);
         const nodeMap = buildNodeMap();
         currentLogs = logs;
-        currentNodeMap = nodeMap;
         requestAnimationFrame(() => {
             drawEdges(logs, nodeMap);
             buildMinimap(data.levels, logs, tiers);
@@ -430,7 +426,6 @@
         document.getElementById('wl-zoom-in') .disabled = zoomLevel >= ZOOM_STEPS[ZOOM_STEPS.length - 1];
         if (currentLogs) {
             const nodeMap = buildNodeMap();
-            currentNodeMap = nodeMap;
             requestAnimationFrame(() => drawEdges(currentLogs, nodeMap));
         }
     }
@@ -441,15 +436,7 @@
         applyZoom(next);
     }
 
-    function fitZoom() {
-        const canvas = document.getElementById('graph-canvas');
-        const grid   = document.getElementById('graph-grid');
-        const scaleH = (window.innerHeight - 48) / grid.scrollHeight;
-        const scaleW = window.innerWidth / grid.scrollWidth;
-        return Math.max(0.08, Math.min(scaleH, scaleW, 1.0));
-    }
-
-    // ── Mini-map ──────────────────────────────────────────────────────────────
+    // ── Mini-map ───────────────────────────────────────────────────────────────
     function buildMinimap(levels, logs, tiers) {
         const map        = document.getElementById('minimap');
         const workflowId = logs[0]?.workflowId || 'Workflow';
@@ -1133,6 +1120,7 @@
         const refIds = OpenLoopSuggest.nodeIds(text);
         const body = { prompt, parent_run_id: tip.id };
         if (refIds.length) body.node_ids = refIds;
+        OpenLoopSqueeze.hold();
         try {
             await threadFetchJson(threadUrl('/run'), {
                 method: 'POST',
@@ -1142,6 +1130,7 @@
             OpenLoopSuggest.reset(text);
             refreshThread(true);
         } catch (e) {
+            renderThreadMessages();
             showError(`Failed to continue the conversation: ${e.message}`);
         }
     }
@@ -1212,13 +1201,6 @@
     // renderBubble this file used to carry is gone, and with it the two
     // per-open expand handlers that stacked a listener on #detail-panel
     // every time the panel opened.
-
-    function personIcon() {
-        return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round">` +
-            `<circle cx="12" cy="8" r="4"/>` +
-            `<path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/>` +
-            `</svg>`;
-    }
 
     function personaAvatar(personaId) {
         const p = personaIndex.get(personaId);
@@ -1485,7 +1467,7 @@
     // hermetic stub: /seed answers `status`, /logs answers empty; the counters record the hits
     function stubSeedFetch(status) {
         const calls = { seed: 0, logs: 0 };
-        window.fetch = async (url, opts = {}) => {
+        window.fetch = async (url) => {
             const isSeed = String(url).endsWith('/seed');
             calls[isSeed ? 'seed' : 'logs']++;
             return isSeed
@@ -1619,9 +1601,10 @@
         renderThreadMessages();
         threadRows.push({ id: 'sr3', root_run_id: 'sr1', status: 'progress', took: 1, created_at: 3, prompt: 'p', output: '' });
         renderThreadMessages();
-        console.assert(!inner.querySelector('.squeeze-btn').hidden && inner.querySelector('.squeeze-btn').disabled,
-            'squeeze: a working tip beyond two settled turns locks the toggle in place');
-        console.assert(inner.querySelector('.squeeze-tail').disabled, 'squeeze: the pill locks with it');
+        console.assert(!inner.querySelector('.squeeze-btn').hidden && inner.querySelector('.squeeze-btn').disabled &&
+            inner.querySelector('.squeeze-btn').classList.contains('waiting'),
+            'squeeze: a working tip beyond two settled turns holds the toggle on its ring face');
+        console.assert(!inner.querySelector('.squeeze-tail'), 'squeeze: the tail renders nothing while the thread works');
         threadRows.pop();
         toggleSqueezeMode();
         console.assert(OpenLoopSqueeze.isMode() && !threadSummaryEditing,
@@ -1705,7 +1688,6 @@
         if (!OpenLoopBubble.layoutWorks()) {
             console.log('deepLink: center check skipped — no layout engine (jsdom)');
         } else {
-            const body = inner.querySelector('.detail-panel-body');
             const spacer = document.createElement('div');
             spacer.style.height = '4000px';
             row.parentElement.insertBefore(spacer, row); // the row sinks below the fold (rows nest in #thread-messages)

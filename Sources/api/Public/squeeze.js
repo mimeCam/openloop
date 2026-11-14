@@ -4,6 +4,7 @@
 
     const ISOLATED_RUN = false;
     const MIN_TURNS = 2;     // the server re-validates the same floor (squeezeSelection)
+    const MIN_SELECT_ALL = 5;
     const POSE_LINES = 1;    // one line per turn in the pose (panel.css data-free-lines)
 
     // single-sourced so both pages say the same thing — pinned by this file's suite
@@ -16,6 +17,10 @@
         stale: 'Outdated squeeze marker — the merge never landed; it clears on restart.',
         noteHint: 'Optional — steer the squeeze: what to keep, drop, or name…',
         waiting: 'Squeeze waits for the thread — it unlocks when the composer returns.',
+        selectAll: 'Select all',
+        selectAllTip: n => `Selects all ${n} squeezable turns`,
+        selectAllLock: 'No two adjacent turns can be squeezed.',
+        hintMany: n => `Select 2+ adjacent turns — or all ${n} at once.`,
     };
 
     // ── the page contract ──
@@ -29,6 +34,7 @@
     }
 
     function esc(s) {
+        console.assert(s !== undefined && s !== null, 'esc: a missing value is a rendering bug — declare optionally at the call site');
         return String(s).replace(/[&<>"']/g, c => ({
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
         })[c]);
@@ -40,6 +46,7 @@
     let anchor = null;    // the selection's first-tapped id — trims release away from it
     let heldDraft = null; // the composer draft held while the mode is on
     let order = [];       // current thread order (ids) — adjacency is seat order, not id math
+    let selectable = new Set();
     let ops = {};         // live squeeze operation per thread root — a marked row carrying another id is stale
 
     // ── marker predicates: null = plain, an id = held; a marked row whose id is not the thread's live op is stale ──
@@ -65,7 +72,7 @@
             thread.filter(l => l.status === 'success' && l.summary).length >= MIN_TURNS;
     }
 
-    // The pages' waiting grammar: a working (or hand-wanting) tip locks the controls, never hides them.
+    // The pages' waiting grammar: a working (or hand-wanting) tip holds the header's ring face and empties the tail.
     function waiting(thread) {
         const tip = thread[thread.length - 1];
         return !!tip && !(tip.status === 'success' && tip.summary);
@@ -91,17 +98,16 @@
     function btnHtml(thread) {
         const hidden = eligible(thread) ? '' : ' hidden';
         const active = mode ? ' active' : '';
-        const wait = !mode && waiting(thread) ? ' disabled' : '';
+        const wait = !mode && waiting(thread);
+        const face = wait ? ' waiting disabled' : '';
         const title = mode ? 'Exit selection' : (wait ? COPY.waiting : COPY.tipEnter);
-        return `<button class="squeeze-btn${active}"${hidden}${wait} aria-label="${esc(title)}" title="${esc(title)}">${icon()}<span class="header-btn-label">squeeze</span></button>`;
+        return `<button class="squeeze-btn${active}${face}"${hidden} aria-busy="${wait}" aria-label="${esc(title)}" title="${esc(title)}">${icon()}<span class="header-btn-label">squeeze</span><span class="squeeze-spin" aria-hidden="true"></span></button>`;
     }
 
     // The reader's seat: a small centered pill right after the newest turn — where the reading ends, the squeeze begins.
     function tailHtml(thread) {
-        if (mode || !eligible(thread)) return '';
-        const wait = waiting(thread) ? ' disabled' : '';
-        const title = wait ? COPY.waiting : COPY.tipEnter;
-        return `<div class="squeeze-tail-row"><button class="squeeze-tail"${wait} aria-label="${esc(title)}" title="${esc(title)}">${icon()}<span>Squeeze</span></button></div>`;
+        if (mode || !eligible(thread) || waiting(thread)) return '';
+        return `<div class="squeeze-tail-row"><button class="squeeze-tail" aria-label="${esc(COPY.tipEnter)}" title="${esc(COPY.tipEnter)}">${icon()}<span>Squeeze</span></button></div>`;
     }
 
     // bubbleHtml escapes — feed firstLine raw text, never pre-escaped.
@@ -142,14 +148,33 @@
         return stale(l, thread) ? ` <span class="detail-section-label squeeze stale" title="${esc(COPY.stale)}">SQUEEZE OUTDATED</span>` : '';
     }
 
+    function checksIcon() {
+        return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12l4 4L14 8"/><path d="M10 16l2 2L22 8"/></svg>`;
+    }
+
+    function emptyHint() {
+        const ids = longestStretch();
+        if (sel.size || ids.length < MIN_SELECT_ALL) return COPY.hint;
+        return COPY.hintMany(ids.length);
+    }
+
+    function selectAllHtml() {
+        if (selectable.size < MIN_SELECT_ALL) return '';
+        const ids = longestStretch();
+        const usable = ids.length >= MIN_TURNS;
+        const title = usable ? COPY.selectAllTip(ids.length) : COPY.selectAllLock;
+        return `<button class="regen-submit squeeze-all" id="squeeze-select-all"${usable ? '' : ' disabled'} aria-label="${esc(title)}" title="${esc(title)}">${checksIcon()} ${COPY.selectAll}</button>`;
+    }
+
     // The dock replaces the composer while the mode is on — the note placeholder is the ask, like the composer's own.
     function dockHtml() {
         const n = sel.size;
         const ready = n >= MIN_TURNS;
-        const hint = ready ? `${n} turns selected — the merge lands on the newest.` : COPY.hint;
+        const hint = ready ? `${n} turns selected — the merge lands on the newest.` : emptyHint();
         const goTitle = ready ? 'Merges these turns into one knowledge block' : COPY.hint;
         return `<div class="squeeze-bar">` +
             `<div class="squeeze-hint" aria-live="polite">${esc(hint)}</div>` +
+            selectAllHtml() +
             `<button class="regen-submit squeeze-cancel" id="squeeze-cancel">Cancel</button>` +
             `<button class="regen-submit squeeze-go${ready ? '' : ' disabled'}" id="squeeze-go"${ready ? '' : ' disabled'}` +
             ` aria-label="${esc(goTitle)}" title="${esc(goTitle)}">${icon()} Squeeze${ready ? ' ' + n : ''}</button>` +
@@ -193,6 +218,24 @@
         return order.filter(id => sel.has(id));
     }
 
+    function longestStretch() {
+        const runs = [[]];
+        for (const id of order) {
+            if (selectable.has(id)) runs[runs.length - 1].push(id);
+            else runs.push([]);
+        }
+        return runs.reduce((best, run) => run.length > best.length ? run : best);
+    }
+
+    function selectAll() {
+        const ids = longestStretch();
+        console.assert(ids.length >= MIN_TURNS,
+            'squeeze: the bulk aid binds only while a run exists — an all-isolated dock renders it locked');
+        sel = new Set(ids);
+        anchor = ids[0];
+        rerender();
+    }
+
     function resetSel() {
         sel = new Set();
         anchor = null;
@@ -226,6 +269,7 @@
         resetSel();
         heldDraft = null;
         order = [];
+        selectable = new Set();
     }
 
     function rerender() {
@@ -243,17 +287,37 @@
         ops = map || {};
     }
 
-    // Every poll re-feeds seat order; rows may vanish or lose eligibility — the selection never holds ghosts.
+    // Every poll re-feeds seat order; rows may vanish or lose eligibility — the selection never holds ghosts, and its run never gaps.
     function syncOrder(thread) {
         order = thread.map(l => l.id);
-        const live = new Set(thread.filter(l => isRow(l, thread)).map(l => l.id));
-        const kept = [...sel].filter(id => live.has(id));
-        if (kept.length === sel.size) return;
-        sel = new Set(kept);
-        if (!sel.has(anchor)) anchor = kept.length > 0 ? kept[0] : null;
+        console.assert(new Set(order).size === order.length, 'squeeze: seat ids are unique — one seat per turn');
+        selectable = new Set(thread.filter(l => isRow(l, thread)).map(l => l.id));
+        console.assert([...selectable].every(id => order.includes(id)), 'squeeze: selectable seats are always thread seats');
+        const kept = new Set([...sel].filter(id => selectable.has(id)));
+        if (kept.size === sel.size) return;
+        if (!kept.size) return resetSel();
+        if (!kept.has(anchor)) anchor = order.find(id => kept.has(id));
+        sel = new Set(runAround(anchor, kept));
     }
 
-    // Survives the 5s poll without a header rewrite — only active/hidden/disabled change, never its seat.
+    function runAround(id, kept) {
+        const i = order.indexOf(id);
+        console.assert(i > -1 && kept.has(id), 'squeeze: the run always carries its anchor');
+        const run = [];
+        for (let k = i; k >= 0 && kept.has(order[k]); k--) run.unshift(order[k]);
+        for (let k = i + 1; k < order.length && kept.has(order[k]); k++) run.push(order[k]);
+        return run;
+    }
+
+    function syncWaitFace(btn, wait) {
+        const title = wait ? COPY.waiting : COPY.tipEnter;
+        btn.title = title;
+        btn.setAttribute('aria-label', title);
+        btn.setAttribute('aria-busy', wait);
+        btn.classList.toggle('waiting', wait);
+    }
+
+    // Survives the 5s poll without a header rewrite — only the active/hidden/wait faces flip in place, never its seat.
     function syncBtn(thread) {
         const btn = squeezeBtnEl();
         if (!btn) return;
@@ -262,9 +326,18 @@
         btn.hidden = !eligible(thread);
         const wait = waiting(thread); // the tip's wait state flips in place — the header button never re-renders
         btn.disabled = wait;
-        const title = wait ? COPY.waiting : COPY.tipEnter;
-        btn.title = title;
-        btn.setAttribute('aria-label', title);
+        syncWaitFace(btn, wait);
+    }
+
+    function hold() {
+        console.assert(!mode, 'squeeze: hold() rides the send path — the composer exists only outside the mode');
+        const btn = squeezeBtnEl();
+        if (btn && !mode) {
+            btn.disabled = true;
+            syncWaitFace(btn, true);
+        }
+        const tail = document.querySelector('#thread-messages .squeeze-tail-row');
+        if (tail) tail.hidden = true;
     }
 
     function squeezeBtnEl() {
@@ -280,7 +353,10 @@
     function bindDock() {
         const cancel = document.getElementById('squeeze-cancel');
         const go = document.getElementById('squeeze-go');
+        const all = document.getElementById('squeeze-select-all');
+        console.assert(all || selectable.size < MIN_SELECT_ALL, 'squeeze: five or more selectable seats must render the select-all button');
         if (cancel) cancel.addEventListener('click', exit);
+        if (all && !all.disabled) all.addEventListener('click', selectAll);
         if (go && !go.disabled) go.addEventListener('click', submit);
     }
 
@@ -337,7 +413,11 @@
         console.assert(COPY.stale === 'Outdated squeeze marker — the merge never landed; it clears on restart.', 'copy: stale pinned');
         console.assert(COPY.noteHint === 'Optional — steer the squeeze: what to keep, drop, or name…', 'copy: noteHint pinned');
         console.assert(COPY.waiting === 'Squeeze waits for the thread — it unlocks when the composer returns.', 'copy: waiting pinned');
-        console.assert(MIN_TURNS === 2 && POSE_LINES === 1, 'copy: the grammar pins (2 turns, 1 pose line)');
+        console.assert(COPY.selectAll === 'Select all', 'copy: selectAll pinned');
+        console.assert(COPY.selectAllTip(7) === 'Selects all 7 squeezable turns', 'copy: selectAllTip pinned');
+        console.assert(COPY.selectAllLock === 'No two adjacent turns can be squeezed.', 'copy: selectAllLock pinned');
+        console.assert(COPY.hintMany(5) === 'Select 2+ adjacent turns — or all 5 at once.', 'copy: hintMany pinned');
+        console.assert(MIN_TURNS === 2 && MIN_SELECT_ALL === 5 && POSE_LINES === 1, 'copy: the grammar pins (2 turns, 1 pose line, 5 for select-all)');
         console.log('OK: copy + constants');
     }
 
@@ -404,15 +484,16 @@
         console.log('OK: pose + toggle markup');
     }
 
-    // The wait gate: the controls render disabled, never gone — the poll re-enables them in place.
+    // The wait gate: the header swaps to the spinner face (locked, aria-busy); the tail renders nothing until the tip settles.
     function checkWaitingLock() {
         const rows = [sq('r1'), sq('r2'), sq('r3', { status: 'progress' })];
         console.assert(waiting(rows) && eligible(rows), 'waiting: a working tip locks without un-eligibling the thread');
         const btn = btnHtml(rows);
-        console.assert(btn.includes(' disabled') && !btn.includes(' hidden'), 'waiting: the toggle renders disabled, never hidden');
-        console.assert(btn.includes(esc(COPY.waiting)), 'waiting: the disabled toggle carries the wait title');
-        const tail = tailHtml(rows);
-        console.assert(tail.includes(' disabled') && tail.includes(esc(COPY.waiting)), 'waiting: the tail pill locks under the same title');
+        console.assert(btn.includes(' waiting') && btn.includes(' disabled') && btn.includes('aria-busy="true"') && !btn.includes(' hidden'),
+            'waiting: the toggle swaps to the spinner face — locked, never hidden');
+        console.assert(btn.includes(esc(COPY.waiting)), 'waiting: the spinner face carries the wait title');
+        console.assert(btn.includes('squeeze-spin'), 'waiting: the ring ships in the static markup — CSS picks the face');
+        console.assert(tailHtml(rows) === '', 'waiting: the tail renders nothing while the thread works');
         console.assert(!waiting([sq('r1'), sq('r2')]), 'waiting: a settled thread waits for nothing');
         for (const over of [{ status: 'summarizing' }, { status: 'failed' }, { summary: null }]) {
             console.assert(waiting([sq('r1'), sq('r2'), sq('r3', over)]), 'waiting: summarizing · failed · summary-less tips all wait');
@@ -424,14 +505,41 @@
         host.appendChild(btnEl);
         document.body.insertBefore(host, document.body.firstChild); // first in tree order — squeezeBtnEl() must find mine, never a live panel's
         syncBtn(rows);
-        console.assert(btnEl.disabled && btnEl.title === COPY.waiting, 'waiting: syncBtn flips the live button disabled with its title');
+        console.assert(btnEl.disabled && btnEl.classList.contains('waiting') && btnEl.title === COPY.waiting &&
+            btnEl.getAttribute('aria-busy') === 'true', 'waiting: syncBtn flips the live button to the ring face');
         syncBtn([sq('r1'), sq('r2')]);
-        console.assert(!btnEl.disabled && btnEl.title === COPY.tipEnter, 'waiting: a settled thread re-enables the live button');
+        console.assert(!btnEl.disabled && !btnEl.classList.contains('waiting') && btnEl.title === COPY.tipEnter &&
+            btnEl.getAttribute('aria-busy') === 'false', 'waiting: a settled tip restores the live button');
         host.remove();
-        console.log('OK: waiting lock (toggle · pill · live sync)');
+        console.log('OK: waiting lock (ring face · absent tail · live sync)');
     }
 
-    // The end-of-thread pill: eligible threads show it after the newest turn — the mode and merges hide it.
+    function checkHold() {
+        const host = document.createElement('div');
+        host.id = 'detail-panel-inner';
+        const btnEl = document.createElement('button');
+        btnEl.className = 'squeeze-btn';
+        const msgs = document.createElement('div');
+        msgs.id = 'thread-messages';
+        const tail = document.createElement('div');
+        tail.className = 'squeeze-tail-row';
+        msgs.appendChild(tail);
+        host.appendChild(btnEl);
+        host.appendChild(msgs);
+        document.body.insertBefore(host, document.body.firstChild);
+        hold();
+        console.assert(btnEl.disabled && btnEl.classList.contains('waiting') && tail.hidden,
+            'hold: the send path flips the ring face and empties the tail before any POST lands');
+        msgs.innerHTML = tailHtml([sq('r1'), sq('r2')]);
+        syncBtn([sq('r1'), sq('r2')]);
+        const fresh = msgs.querySelector('.squeeze-tail-row');
+        console.assert(!btnEl.disabled && !btnEl.classList.contains('waiting') && fresh && !fresh.hidden,
+            'hold: a truth re-render restores both seats');
+        host.remove();
+        console.log('OK: optimistic hold (ring at the fingertip · truth restores)');
+    }
+
+    // The end-of-thread pill: it shows after the newest turn only when squeezing is possible — mode, merges and waits render nothing.
     function checkTailPill() {
         const two = [sq('r1'), sq('r2')];
         const html = tailHtml(two);
@@ -440,7 +548,10 @@
         console.assert(html.startsWith('<div class="squeeze-tail-row"><button class="squeeze-tail"'),
             'tail: the pill rides its own centered row');
         console.assert(html.includes(COPY.tipEnter), 'tail: the pill carries the enter tooltip');
+        console.assert(!html.includes(' disabled'), 'tail: the live pill never renders locked');
         console.assert(tailHtml([sq('r1')]) === '', 'tail: an un-squeezable thread shows nothing');
+        console.assert(tailHtml([sq('r1'), sq('r2'), sq('r3', { status: 'progress' })]) === '',
+            'tail: a working tip renders nothing — the squeeze shows only when it is possible');
         enter();
         console.assert(tailHtml(two) === '', 'tail: the mode hides the pill — the dock owns the picking');
         exit();
@@ -456,10 +567,10 @@
         syncOrder([sq('a'), sq('b'), sq('c')]);
         enter();
         const few = dockHtml();
-        console.assert(few.includes(COPY.hint) && few.includes('disabled'), 'dock: below two the go button sleeps');
+        console.assert(few.includes(COPY.hint) && few.includes('id="squeeze-go" disabled'), 'dock: below two the go button sleeps');
         onDot('a'); onDot('b'); onDot('c');
         const go = dockHtml();
-        console.assert(go.includes('Squeeze 3') && !go.includes('disabled'), 'dock: the count names itself at ≥2');
+        console.assert(go.includes('Squeeze 3') && !go.includes('id="squeeze-go" disabled'), 'dock: the count names itself at ≥2');
         console.assert(dockKey() === 'squeeze:a,b,c', 'dock: the footer key speaks the ordered selection');
         console.assert(go.includes('squeeze-note') && go.includes(COPY.noteHint), 'dock: the steer note rides under a hint placeholder');
         exit();
@@ -470,7 +581,7 @@
     function checkDraftHold() {
         const live = seam;
         const stub = stubSeam();
-        wire(stub);
+        seam = stub;
         syncOrder([sq('a'), sq('b')]);
         enter();
         console.assert(stub.calls.order.indexOf('draft') === 0 &&
@@ -490,7 +601,7 @@
     async function checkSubmitFlow() {
         const live = seam;
         const stub = stubSeam();
-        wire(stub);
+        seam = stub;
         syncOrder([sq('a'), sq('b')]);
         enter();
         onDot('a');
@@ -513,7 +624,7 @@
             'submit: a landed POST takes the landing seam');
         const boom = stubSeam();
         boom.post = async () => { throw new Error('409 in flight'); };
-        wire(boom);
+        seam = boom;
         syncOrder([sq('a'), sq('b')]);
         enter();
         onDot('a'); onDot('b');
@@ -542,6 +653,81 @@
         console.log('OK: poll sync (prune + anchor handoff)');
     }
 
+    function checkSelectAllGaps() {
+        syncOrder([sq('a'), sq('b'), sq('c'), sq('x', { status: 'failed' }), sq('g'), sq('h')]);
+        enter();
+        console.assert(dockHtml().includes('Selects all 3 squeezable turns'),
+            'all: a gap makes the tooltip speak the longest run it can honor');
+        selectAll();
+        console.assert(orderedIds().join() === 'a,b,c', 'all: [S S S F S S] picks the 3-stretch');
+        exit();
+        syncOrder([sq('a'), sq('x', { status: 'failed' }), sq('b'), sq('c'), sq('y', { status: 'failed' }), sq('d'), sq('e'), sq('f'), sq('g')]);
+        enter();
+        selectAll();
+        console.assert(orderedIds().join() === 'd,e,f,g', 'all: [S F S S F S S S S] — the later 4-run beats the early 2-run');
+        exit();
+        syncOrder(['a', 'b', 'x', 'c', 'd', 'y', 'e'].map((id, i) => sq(id, i === 2 || i === 5 ? { status: 'failed' } : null)));
+        enter();
+        selectAll();
+        console.assert(orderedIds().join() === 'a,b', 'all: [S S F S S F S] — an even tie resolves to the earliest stretch');
+        exit();
+        syncOrder(['a', 'x', 'b', 'y', 'c', 'z', 'd', 'w', 'e'].map((id, i) => sq(id, i % 2 ? { summary: null } : null)));
+        enter();
+        const locked = dockHtml();
+        console.assert(locked.includes('id="squeeze-select-all" disabled') && locked.includes(esc(COPY.selectAllLock)),
+            'all: all-isolated renders visible, locked, with the honest title');
+        exit();
+        reset();
+    }
+
+    function checkSelectAll() {
+        const live = seam;
+        const stub = stubSeam();
+        seam = stub;
+        syncOrder(['a', 'b', 'c', 'd'].map(id => sq(id)));
+        enter();
+        console.assert(!dockHtml().includes('squeeze-select-all') && dockHtml().includes(COPY.hint),
+            'all: below five the button is absent and the hint stays the slow one');
+        exit();
+        syncOrder(['a', 'b', 'c', 'd', 'e'].map(id => sq(id)));
+        enter();
+        const dock = dockHtml();
+        console.assert(dock.includes('Selects all 5 squeezable turns') && dock.includes(COPY.hintMany(5)) &&
+            !dock.includes('id="squeeze-select-all" disabled'), 'all: at five the button arrives enabled and the hint names the fast path');
+        console.assert(dock.indexOf('squeeze-hint') < dock.indexOf('squeeze-select-all') &&
+            dock.indexOf('squeeze-select-all') < dock.indexOf('squeeze-cancel'), 'all: the button seats between the hint and Cancel');
+        selectAll();
+        console.assert(orderedIds().join() === 'a,b,c,d,e' && anchor === 'a' && dockKey() === 'squeeze:a,b,c,d,e',
+            'all: one tap fills the run in seat order, anchor at the first seat');
+        console.assert(dockHtml().includes('Squeeze 5') && dockHtml().includes('5 turns selected') &&
+            stub.calls.posts.length === 0, 'all: the go wakes with the count and the tap never posts');
+        selectAll();
+        console.assert(orderedIds().join() === 'a,b,c,d,e' && anchor === 'a', 'all: a re-tap is a harmless no-op');
+        onDot('d');
+        console.assert(orderedIds().join() === 'a,b,c,d', 'all: an inside tap trims toward the anchor — the grammar survives');
+        onDot('a');
+        console.assert(orderedIds().join() === '', 'all: tapping the anchor clears everything');
+        exit();
+        checkSelectAllGaps();
+        syncOrder(['a', 'b', 'c', 'd', 'e'].map(id => sq(id)));
+        enter();
+        selectAll();
+        syncOrder([sq('a'), sq('b'), sq('d'), sq('e')]);
+        console.assert(orderedIds().join() === 'a,b,d,e', 'all: the poll prunes a select-all exactly like a manual pick');
+        exit();
+        syncOrder(['a', 'b', 'c', 'd', 'e'].map(id => sq(id)));
+        enter();
+        selectAll();
+        syncOrder(['a', 'b', 'c', 'd', 'e'].map((id, i) => sq(id, i === 2 ? { status: 'progress' } : null)));
+        console.assert(orderedIds().join() === 'a,b' && anchor === 'a',
+            "all: an eligibility gap re-trims the run to the anchor's unbroken reach — a gap never reaches the server");
+        exit();
+        reset();
+        console.assert(selectable.size === 0 && order.length === 0, 'all: reset clears the selectable seats with the order');
+        seam = live;
+        console.log('OK: select all (threshold · seat · run · gap · lock · prune · reset)');
+    }
+
     async function runSanityChecks() {
         const live = seam;
         wire(stubSeam());
@@ -556,6 +742,8 @@
         checkDraftHold();
         await checkSubmitFlow();
         checkPollSync();
+        checkSelectAll();
+        checkHold();
         seam = live;
         reset();
         console.log('All squeeze sanity checks passed.');
@@ -570,7 +758,6 @@
         stale: stale,
         threadSqueezing: threadSqueezing,
         eligible: eligible,
-        waiting: waiting,
         btnHtml: btnHtml,
         tailHtml: tailHtml,
         entryHtml: entryHtml,
@@ -579,18 +766,15 @@
         staleHtml: staleHtml,
         dockHtml: dockHtml,
         dockKey: dockKey,
-        onDot: onDot,
-        orderedIds: orderedIds,
         syncOrder: syncOrder,
         syncBtn: syncBtn,
+        hold: hold,
         bindDots: bindDots,
         bindDock: bindDock,
         enter: enter,
         exit: exit,
         toggle: toggle,
-        reset: reset,
-        submit: submit,
-        runSanityChecks: runSanityChecks
+        reset: reset
     };
 
     if (ISOLATED_RUN) runSanityChecks();

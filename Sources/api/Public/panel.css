@@ -318,6 +318,7 @@ body.panel-resizing #graph-canvas { transition: none; }
     color: var(--text-muted);
     cursor: pointer;
     flex-shrink: 0;
+    position: relative;
     transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .squeeze-btn:hover:not(:disabled) { background: rgba(52,199,89,0.10); border-color: rgba(52,199,89,0.35); color: var(--accent-green, #34c759); }
@@ -326,9 +327,25 @@ body.panel-resizing #graph-canvas { transition: none; }
     border-color: var(--accent-green, #34c759);
     color: #0f1117;
 }
-/* The wait state: the thread's tip is still working — visible, locked; the poll re-enables. */
+/* The mechanical lock (pointer + tab order) — under the wait face the ring overrides the dim below. */
 .squeeze-btn:disabled { opacity: 0.45; cursor: default; }
 .squeeze-btn[hidden] { display: none; }
+
+.squeeze-btn > svg, .squeeze-btn .header-btn-label { transition: opacity 0.15s ease; }
+.squeeze-btn .squeeze-spin {
+    position: absolute; inset: 0; margin: auto;
+    width: 14px; height: 14px; border-radius: 50%;
+    border: 2px solid rgba(52,199,89,0.18);
+    border-top-color: var(--accent-green, #34c759);
+    box-shadow: 0 0 10px rgba(52,199,89,0.15);
+    opacity: 0; transition: opacity 0.15s ease;
+    animation: squeeze-spin 0.9s linear infinite;
+}
+.squeeze-btn.waiting { border-color: rgba(52,199,89,0.30); }
+.squeeze-btn.waiting:disabled { opacity: 1; }
+.squeeze-btn.waiting > svg, .squeeze-btn.waiting .header-btn-label { opacity: 0; }
+.squeeze-btn.waiting .squeeze-spin { opacity: 1; }
+@keyframes squeeze-spin { to { transform: rotate(360deg); } }
 
 .run-log.squeezed {
     display: grid;
@@ -371,8 +388,10 @@ body.panel-resizing #graph-canvas { transition: none; }
 
 /* The end-of-thread pill: where the reading ends, the squeeze begins — a small
    centered bubbly seat after the newest turn (the last .run-log's own 14px
-   rhythm spaces it). Shows only on eligible threads; the mode hides it. */
+   rhythm spaces it). Shows only when squeezing is possible (idle tip, no mode,
+   no live merge); the wait renders nothing — the composer carries the busy story. */
 .squeeze-tail-row { display: flex; justify-content: center; }
+.squeeze-tail-row[hidden] { display: none; }
 .squeeze-tail {
     display: inline-flex;
     align-items: center; /* icon + word ride v-centered in the pill */
@@ -391,7 +410,6 @@ body.panel-resizing #graph-canvas { transition: none; }
 }
 .squeeze-tail:hover:not(:disabled) { background: rgba(52,199,89,0.16); border-color: rgba(52,199,89,0.55); box-shadow: 0 0 16px rgba(52,199,89,0.14); }
 .squeeze-tail:focus-visible { outline: 2px solid var(--accent-green, #34c759); outline-offset: 2px; }
-.squeeze-tail:disabled { opacity: 0.45; cursor: default; }
 
 /* The squeeze dock: hint + Cancel + go + the optional steer note — below 2 selected the go renders disabled, visible not tempting. */
 .squeeze-bar {
@@ -401,7 +419,13 @@ body.panel-resizing #graph-canvas { transition: none; }
     flex-wrap: wrap;
 }
 .squeeze-hint { flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--text-muted); }
-.squeeze-cancel { background: transparent; border: 1px solid rgba(255,255,255,0.16); }
+.squeeze-cancel, .squeeze-all { background: transparent; border: 1px solid rgba(255,255,255,0.16); }
+.squeeze-all:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
+.squeeze-all:hover:not(:disabled) {
+    background: rgba(52,199,89,0.10);
+    border-color: rgba(52,199,89,0.30);
+    color: var(--accent-green);
+}
 .regen-submit:disabled { opacity: 0.55; cursor: default; }
 
 /* The steer note: full-width row under the buttons, the composer's own skin at a smaller cut. */
@@ -465,7 +489,7 @@ body.panel-resizing #graph-canvas { transition: none; }
 .wl-bubble-text {
     font-size: 13px; line-height: 1.65;
     color: var(--text-primary);
-    white-space: pre-wrap; word-break: break-word;
+    white-space: pre-wrap; overflow-wrap: anywhere;
     -webkit-transition: -webkit-mask-image 0.15s ease; /* the reveal: the fold's shadow dissolves */
     transition: mask-image 0.15s ease, -webkit-mask-image 0.15s ease;
 }
@@ -566,6 +590,7 @@ body.panel-resizing #graph-canvas { transition: none; }
     .detail-panel-close.labeled { width: 44px; height: 44px; min-width: 0; padding: 0; }
     .squeeze-btn { width: 32px; height: 32px; padding: 0; }
     .squeeze-tail { min-height: 44px; }
+    .squeeze-bar .regen-submit { min-height: 44px; }
     .squeeze-dot { width: 32px; height: 32px; margin-top: 0; }
     .squeeze-dot::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
     .run-log.squeezed { grid-template-columns: 32px 1fr; margin: 8px; }
@@ -581,6 +606,7 @@ body.panel-resizing #graph-canvas { transition: none; }
     .run-del-btn.armed::before { animation: none; background: rgba(255,255,255,0.25); } /* armed reads as state, not countdown */
     .run-del-btn.deleting { animation: none; }
     .run-log.run-del-dying { transition: none; } /* the splice beat is instant */
+    .squeeze-btn .squeeze-spin { animation: none; }
 }
 
 /* Suggestion dropdown (suggest.js) — the @file / #node completion list; one singleton on <body> (the 5s poll re-renders pass under it unseen) */

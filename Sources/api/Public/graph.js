@@ -1,5 +1,7 @@
 (function () {
     const instanceParam = new URLSearchParams(location.search).get('instance');
+    const COUNTDOWN_SECONDS = 5;
+    const COUNTDOWN_TICK_MS = 1000;
     let nodes = [];
     let agents = [];
     let selectedId = null;
@@ -11,7 +13,6 @@
     let promptEditing = false;
     let summaryEditing = false;
     let panelStatus = '';
-    let panelJson = '';
     let logsJson = '';
     let runsCache = [];
     let focusedRunId = null;
@@ -20,8 +21,7 @@
     let pendingRunFocus = null; // run to open once logs land — a ?run= deep link OR a freshly scheduled run; consumed in loadLogs
     let staleDeepRun = false;   // a pending run id that no longer exists → one-line notice
     let runSummaryEditing = false;
-    let countdownInterval = null;
-    let countdownValue = 5;
+    let countdownValue = COUNTDOWN_SECONDS;
     let viewMode = 'normal';
     let attractPlayed = false; // one attract pulse per empty-graph period
     const ISOLATED_RUN = false; // flip to true to run sanity checks in DevTools
@@ -29,8 +29,9 @@
     const $ = id => document.getElementById(id);
 
     function esc(s) {
+        console.assert(s !== undefined && s !== null, 'esc: a missing value is a rendering bug — declare optionality at the call site');
         const d = document.createElement('div');
-        d.textContent = s ?? '';
+        d.textContent = s;
         return d.innerHTML.replace(/"/g, '&quot;');
     }
 
@@ -247,17 +248,17 @@
         el.textContent = countdownValue + 's';
         el.classList.toggle('warning', countdownValue <= 2);
         countdownValue--;
-        if (countdownValue < 0) countdownValue = 5;
+        if (countdownValue < 0) countdownValue = COUNTDOWN_SECONDS;
     }
 
     function startCountdown() {
-        countdownValue = 5;
+        countdownValue = COUNTDOWN_SECONDS;
         updateCountdown();
-        countdownInterval = setInterval(updateCountdown, 1000);
+        setInterval(updateCountdown, COUNTDOWN_TICK_MS);
     }
 
     function resetCountdown() {
-        countdownValue = 5;
+        countdownValue = COUNTDOWN_SECONDS;
         updateCountdown();
     }
 
@@ -548,9 +549,15 @@
         return `<div class="node-title clamp-10" title="${esc(n.name)}">${esc(n.name)}</div>`;
     }
 
+    function assignedIdsOf(n) {
+        const ids = n.assigned_node_ids;
+        console.assert(ids === undefined || Array.isArray(ids), 'assignedIdsOf: assigned_node_ids is an array when present — anything else is a contract break');
+        return Array.isArray(ids) ? ids : [];
+    }
+
     function assignmentBadge(n) {
         if (n.parent_id) return '';
-        const k = (n.assigned_node_ids || []).length;
+        const k = assignedIdsOf(n).length;
         if (!k) return '';
         console.assert(n.name || n.agent, 'assignmentBadge: agent is a required wire field — the label head never falls through to empty');
         const label = `${n.name || n.agent} · ${k} standing assignment${k > 1 ? 's' : ''}`;
@@ -945,7 +952,6 @@
         promptEditing = false;
         summaryEditing = false;
         panelStatus = n.status;
-        panelJson = JSON.stringify(n);
         const inner = $('detail-panel-inner');
         const snap = OpenLoopBubble.snapshotExpansion(inner);
         inner.innerHTML = panelHtml(n);
@@ -964,7 +970,7 @@
         bindPersonaPicks(n);
         bindNodePicks(n);
         bindAgentPicks(n);
-        bindSummaryButton(n);
+        bindSummaryButton();
         bindRetryButton(n);
         bindNewRunButtons(n);
         bindDeleteButtons();
@@ -1002,7 +1008,7 @@
             if (cap && !cap.disabled) return tapDot(n, cap.dataset.id); // the caption is its dot's twin — the tip's tap clears
             const un = e.target.closest('[data-unassign-id]');
             if (un) return saveAssigned(
-                n.id, (n.assigned_node_ids || []).filter(x => x !== un.dataset.unassignId)
+                n.id, assignedIdsOf(n).filter(x => x !== un.dataset.unassignId)
             );
         });
     }
@@ -1032,7 +1038,6 @@
         const next = new Set(n.personas || []);
         next.has(personaId) ? next.delete(personaId) : next.add(personaId);
         n.personas = [...next];
-        panelJson = JSON.stringify(n);
         syncPersonaUI(n);
         await savePersonas(nodeId, n.personas);
     }
@@ -1047,9 +1052,8 @@
 
     // the tap grammar lives in OpenLoopLadder.tapAssign; the PUT is immediate, then the rails re-render fill-first
     async function tapDot(n, id) {
-        const next = OpenLoopLadder.tapAssign(n.assigned_node_ids || [], id, ladderEntries);
+        const next = OpenLoopLadder.tapAssign(assignedIdsOf(n), id, ladderEntries);
         n.assigned_node_ids = next;
-        panelJson = JSON.stringify(n);
         syncAssignUI(n);
         await saveAssigned(n.id, next);
     }
@@ -1224,7 +1228,6 @@
         document.querySelectorAll('.node-card.selected')
             .forEach(c => c.classList.remove('selected'));
         selectedId = null;
-        panelJson = '';
         logsJson = '';
         runsCache = [];
         pendingRowFocus = null;
@@ -1351,11 +1354,11 @@
     // NODES — standing assignments as dot rails, ROOTS only; fill = the resolved chain (an upstream pick fills a rail you never picked)
     function nodesSection(n) {
         if (n.parent_id) return '';
-        const assignedIds = n.assigned_node_ids || [];
+        const assignedIds = assignedIdsOf(n);
         const dangling = assignedIds.filter(id => !ladderIndex.has(id));
         if (!ladderNodeGroups.length && !dangling.length) return '';
         return `<div id="nodes-section"><div class="detail-section-label">NODES</div>` +
-            `<div class="mcp-hint">Chains up the ladder — a filled dot rides this root's runs, the name under a lane marks your pick. Tap a dot to ride through it; tap the tip or its name to clear.</div>` +
+            `<div class="mcp-hint">Chains up the ladder — a status-colored dot rides via your pick; a gray dot RIDES from above graph (a parent's standing pick). The name under a lane marks your pick. Tap a dot to ride through it; tap the tip or its name to clear.</div>` +
             `<div id="nodes-body">` + nodesBodyHtml(n) + `</div>` +
             `</div>`;
     }
@@ -1363,8 +1366,9 @@
     // dangling rows first, then one rail per ladder folder
     function nodesBodyHtml(n) {
         const resolution = OpenLoopLadder.resolve(n, ladderEntries);
-        const picks = new Set(n.assigned_node_ids || []);
-        const dangling = (n.assigned_node_ids || []).filter(id => !ladderIndex.has(id));
+        const assignedIds = assignedIdsOf(n);
+        const picks = new Set(assignedIds);
+        const dangling = assignedIds.filter(id => !ladderIndex.has(id));
         return dangling.map(danglingAssignHtml).join('') +
             ladderNodeGroups.map(g => railGroupHtml(g, resolution, picks)).join('');
     }
@@ -1414,11 +1418,15 @@
 
     // a switched-off node never fills and its dot is inert
     function railSlotHtml(e, last, resolution, picks) {
+        const prov = resolution.via[e.id];
         const filled = resolution.idSet.has(e.id);
         const picked = picks.has(e.id);
+        const rides = !picked && prov && prov.kind === 'upstream';
+        console.assert(!filled || prov, 'railSlotHtml: every filled dot carries via provenance — ladder resolve seeds it with the fill');
         const inactive = e.active === false;
-        const cls = `nr-dot${filled ? ` filled ${esc(e.status)}` : ''}${picked ? ' picked' : ''}${inactive ? ' inactive' : ''}`;
-        const label = railTooltip(e, resolution.via[e.id], filled, picked, inactive);
+        const skin = filled ? (rides ? ' filled rides' : ` filled ${esc(e.status)}`) : '';
+        const cls = `nr-dot${skin}${picked ? ' picked' : ''}${inactive ? ' inactive' : ''}`;
+        const label = railTooltip(e, prov, filled, picked, inactive);
         return `<span class="nr-slot${last ? ' last' : ''}">` +
             `<button type="button" class="${cls}" data-id="${esc(e.id)}"` +
             (inactive ? ' disabled' : '') +
@@ -1432,10 +1440,14 @@
         if (inactive) return `${head} · switched off — re-activate it in its project to ride`;
         if (picked) return `${head} · assigned — rides with its whole chain · tap to clear`;
         if (filled && prov) {
+            console.assert(prov.kind === 'own' || prov.kind === 'pick' || prov.kind === 'upstream',
+                'railTooltip: via kinds are own · pick · upstream — a new kind must pick its voice here');
             if (prov.kind === 'pick') {
                 return `${head} · rides via your pick ${railNodeLabel(prov.pick)} · tap to pick here instead`;
             }
-            return `${head} · rides via ${railNodeLabel(prov.holder)}'s pick of ${railNodeLabel(prov.pick)} · tap to pin your own pick`;
+            if (prov.kind === 'upstream') {
+                return `RIDES from above graph · via ${railNodeLabel(prov.holder)}'s pick of ${railNodeLabel(prov.pick)} · ${head} · tap to pin your own pick`;
+            }
         }
         return `${head} · tap to ride through this node — its chain joins this root's runs`;
     }
@@ -2193,6 +2205,7 @@
         if (!prompt) return;
         const tip = threadOf(focusedRunId, runsCache).pop();
         if (!tip) return;
+        OpenLoopSqueeze.hold();
         try {
             await postRun(prompt, tip.id, OpenLoopSuggest.nodeIds(text));
             OpenLoopSuggest.reset(text);
@@ -2202,6 +2215,7 @@
             await loadLogs(selectedId);
             scrollToThreadEnd();
         } catch (e) {
+            refreshThreadMessages(threadOf(focusedRunId, runsCache));
             showError(`Failed to continue run: ${e.message}`);
         }
     }
@@ -2668,7 +2682,7 @@
         return '<div class="summary-missing">No summary yet — regenerate to create one.</div>';
     }
 
-    function bindSummaryButton(n) {
+    function bindSummaryButton() {
         const btn = $('detail-panel-inner').querySelector('.summary-regen');
         if (btn && !btn.disabled) btn.addEventListener('click', startPromptEdit);
         const edit = $('detail-panel-inner').querySelector('.summary-edit-btn');
@@ -3189,17 +3203,17 @@
         console.log('OK: squeeze blocking (composer + toggle)');
     }
 
-    // The wait gate on this page's seats: a thinking tip keeps both controls visible but locked.
+    // The wait gate on this page's seats: a thinking tip swaps the header toggle to its ring face and empties the tail.
     function checkSqueezeWaitingLock() {
         const rows = [sqFx('r1'), sqFx('r2'), sqFx('r3', { status: 'progress' })];
         const head = runViewHeader(rows[0], rows);
-        console.assert(head.includes(' disabled') && !head.includes(' hidden'),
-            'squeeze: a working tip locks the header toggle, never hides it');
-        console.assert(OpenLoopSqueeze.tailHtml(rows).includes(' disabled'),
-            'squeeze: a working tip locks the tail pill');
+        console.assert(head.includes(' waiting') && head.includes(' disabled') && !head.includes(' hidden'),
+            'squeeze: a working tip holds the header toggle on its ring face, never hides it');
+        console.assert(OpenLoopSqueeze.tailHtml(rows) === '',
+            'squeeze: a working tip renders no tail pill — the wait lives in the header ring');
         console.assert(runFollowupSection(rows).includes('Run in progress') && !runFollowupSection(rows).includes('run-followup-text'),
-            'squeeze: the footer waits while the controls lock');
-        console.assert(OpenLoopSqueeze.eligible(rows), 'squeeze: the locked thread stays squeezable');
+            'squeeze: the footer waits while the ring holds');
+        console.assert(OpenLoopSqueeze.eligible(rows), 'squeeze: the held thread stays squeezable');
         console.log('OK: squeeze waiting lock');
     }
 
@@ -3949,7 +3963,7 @@
     function checkNodesSection() {
         const savedGroups = ladderNodeGroups;
         const savedEntries = ladderEntries;
-        const base = { id: 'B1', parent_id: null, prompt: 'p', created_at: 10, agent: 'cc', status: 'success' };
+        const base = { id: 'B1', parent_id: null, prompt: 'p', created_at: 10, agent: 'cc', status: 'success', assigned_node_ids: [] };
         console.assert(nodesSection({ ...base, parent_id: 'B0' }) === '',
             'nodesSection: non-roots never show the section — the field is dormant server-side');
         ladderNodeGroups = [];
@@ -3985,10 +3999,10 @@
             'nodesSection: the pick renders filled with its status color and the picked marker');
         console.assert(html.includes('class="nr-dot filled success" data-id="A2"'),
             'nodesSection: an ancestor of the pick fills with no marker of its own');
-        console.assert(html.includes('class="nr-dot filled success" data-id="R2"'),
-            'nodesSection: the share rail fills from the upstream pick — resolved truth, zero picks there');
-        console.assert(html.includes("rides via a1's pick of r2"),
-            'nodesSection: a filled dot without a direct pick names the reason in its tooltip');
+        console.assert(html.includes('class="nr-dot filled rides" data-id="R2"') && !html.includes('class="nr-dot filled success" data-id="R2"'),
+            'nodesSection: the share rail fills from the upstream pick in the rides skin — never a status hue');
+        console.assert(html.includes("RIDES from above graph · via a1's pick of r2"),
+            'nodesSection: an upstream fill leads its tooltip with RIDES from above graph, before any node facts');
         console.assert(html.includes('class="nr-dot" data-id="R3"') && !html.includes('data-id="R3" disabled'),
             'nodesSection: a child past the pick stays hollow and tappable');
         console.assert(html.includes('class="nr-dot inactive" data-id="A3b"') && html.includes('disabled'),
