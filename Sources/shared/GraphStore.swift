@@ -140,11 +140,14 @@ private struct McpConfig: Codable {
 }
 
 private struct McpServer: Codable {
-    let type = "http"
+    // constant, but stored (not computed) so encoding emits "type":"http"
+    // and decoding accepts it — runners' mcp config JSON needs the field.
+    let type: String
     let url: String
     let headers: [String: String]?
 
     init(url: String, auth: String?) {
+        self.type = "http"
         self.url = url
         self.headers = auth.map { ["Authorization": $0] }
     }
@@ -249,10 +252,13 @@ public struct GraphStore {
     }
 
     private static func sqliteMasterHas(_ table: String, _ db: Connection) throws -> Bool {
-        let n = try db.scalar(
+        guard let n = try db.scalar(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?;", table
-        ) as? Int64
-        return (n ?? 0) > 0
+        ) as? Int64 else {
+            assertionFailure("COUNT(*) always returns one integer row")
+            return false
+        }
+        return n > 0
     }
 
     private static func createRunLogTables(at instancePath: String) throws {
@@ -262,21 +268,19 @@ public struct GraphStore {
         try db.run("CREATE INDEX IF NOT EXISTS idx_graph_run_logs_completed_at ON graph_run_logs(completed_at);")
         migrateRunLogColumns(db)
         try db.run("CREATE INDEX IF NOT EXISTS idx_graph_run_logs_root ON graph_run_logs(root_run_id);")
-        // Same logs.db file as LogManager's tables: session follow-up inserts
-        // write the run row and its notification-kind marker in ONE
-        // transaction, so the marker table must exist whenever the run-log
-        // tables do (LogManager.createTables creates it too — idempotent).
+        // the session insert writes row + kind marker in ONE transaction — the marker table must exist wherever the run-log tables do
         try db.execute(LogManager.notificationKindsDdl)
     }
 
     private static func migrateRunLogColumns(_ db: Connection) {
-        try? db.run("ALTER TABLE graph_run_logs ADD COLUMN parent_run_id TEXT;")
-        try? db.run("ALTER TABLE graph_run_logs ADD COLUMN summary TEXT;")
-        try? db.run("ALTER TABLE graph_run_logs ADD COLUMN root_run_id TEXT;")
-        try? db.run("ALTER TABLE graph_run_logs ADD COLUMN ref_node_ids TEXT;")
-        try? db.run("ALTER TABLE graph_run_logs ADD COLUMN audit TEXT;")
-        try? db.run("ALTER TABLE graph_run_logs ADD COLUMN audit_status TEXT;")
-        try? db.run("ALTER TABLE graph_run_logs ADD COLUMN squeeze_operation_id INTEGER;")
+        // pre-existing columns → ALTER no-ops; the failure is the point
+        _ = try? db.run("ALTER TABLE graph_run_logs ADD COLUMN parent_run_id TEXT;")
+        _ = try? db.run("ALTER TABLE graph_run_logs ADD COLUMN summary TEXT;")
+        _ = try? db.run("ALTER TABLE graph_run_logs ADD COLUMN root_run_id TEXT;")
+        _ = try? db.run("ALTER TABLE graph_run_logs ADD COLUMN ref_node_ids TEXT;")
+        _ = try? db.run("ALTER TABLE graph_run_logs ADD COLUMN audit TEXT;")
+        _ = try? db.run("ALTER TABLE graph_run_logs ADD COLUMN audit_status TEXT;")
+        _ = try? db.run("ALTER TABLE graph_run_logs ADD COLUMN squeeze_operation_id INTEGER;")
         backfillRootRunIds(db)
     }
 
@@ -295,7 +299,7 @@ public struct GraphStore {
         let parentOf = runParentMap(db)
         for id in ids {
             guard let root = convoRoot(of: id, parentOf: parentOf) else { continue }
-            try? db.run("UPDATE graph_run_logs SET root_run_id = ? WHERE id = ?;", root, id)
+            _ = try? db.run("UPDATE graph_run_logs SET root_run_id = ? WHERE id = ?;", root, id)
         }
     }
 
@@ -484,7 +488,8 @@ public struct GraphStore {
 
     public static func subtreeIds(of node: GraphNode, in nodes: [GraphNode]) -> Set<String> {
         var children: [String: [String]] = [:]
-        for n in nodes { children[n.parentId ?? "", default: []].append(n.id) }
+        // roots (nil parent) start no children-map entry — the map keys are real parents only
+        for n in nodes { if let parent = n.parentId { children[parent, default: []].append(n.id) } }
         var seen: Set<String> = [node.id]
         var queue = [node.id]
         while let id = queue.popLast() {
@@ -539,12 +544,7 @@ public struct GraphStore {
         return try db.prepare(sql, id).compactMap(toRunLog).first
     }
 
-    // The "delete a turn" contract, shared by node threads and session
-    // threads: ONE row splices out — every row whose parent_run_id pointed
-    // at it re-parents to ITS parent (nil ⇒ those rows become thread roots),
-    // roots re-derive, and the row's notification marker + read rows drop —
-    // all in ONE transaction (all statements or none). Deleting a parent is
-    // the feature, not an error: no "has children" guard.
+    // The "delete a turn" contract, node and session threads alike: one row splices out in ONE transaction, no "has children" guard — deleting a parent is the feature.
     public static func deleteRunLog(id: String, at instancePath: String) throws {
         let db = try connect(at: instancePath)
         try db.transaction {
@@ -572,8 +572,9 @@ public struct GraphStore {
     // and read rows would linger forever. notification_reads may not exist
     // on graph-only instances — that failure must not fail the delete.
     private static func dropRunMarkerRows(_ db: Connection, runId: String) {
-        try? db.run("DELETE FROM notification_kinds WHERE run_id = ?;", runId)
-        try? db.run("DELETE FROM notification_reads WHERE ref_id = ?;", runId)
+        // notification_reads may not exist on graph-only instances — see comment above
+        _ = try? db.run("DELETE FROM notification_kinds WHERE run_id = ?;", runId)
+        _ = try? db.run("DELETE FROM notification_reads WHERE ref_id = ?;", runId)
     }
 
     // The "delete a full RUN" contract (the runs-list delete): the thread
@@ -703,7 +704,7 @@ public struct GraphStore {
         public let nodes: [GraphNode]
         public let instance: String
 
-        init(nodes: [GraphNode], instance: String) {   // built only by ChainResolver, in-module
+        fileprivate init(nodes: [GraphNode], instance: String) {   // built only by ChainResolver (this file)
             self.nodes = nodes
             self.instance = instance
         }
@@ -718,7 +719,7 @@ public struct GraphStore {
         /// The instance the root's own line lives in.
         public let ownInstance: String
 
-        init(own: [GraphNode], segments: [ChainSegment], ownInstance: String) {   // built only by ChainResolver
+        fileprivate init(own: [GraphNode], segments: [ChainSegment], ownInstance: String) {   // built only by ChainResolver (this file)
             self.own = own
             self.segments = segments
             self.ownInstance = ownInstance
@@ -968,13 +969,7 @@ public struct GraphStore {
         )
     }
 
-    /// Session-anchored run-log insert (workflow follow-up thread). `nodeId`
-    /// carries the workflow session UUID — the single overloaded anchor
-    /// column — and the notification kind discriminator is the marker row
-    /// written in the SAME transaction, never inferred from the id later.
-    /// Unlike insertRunLog this also persists `completed_at` (the seeded
-    /// run-0 row is born with it set, so its completion surfaces in
-    /// notifications the moment its status turns terminal).
+    /// Session-anchored insert: `nodeId` carries the session UUID, the kind marker lands in the SAME transaction, and `completed_at` persists (the seeded run-0 is born completed).
     public static func insertSessionRunLog(
         _ log: GraphRunLog,
         session: String,
@@ -1117,7 +1112,7 @@ public struct GraphStore {
     }
 
     private static func clearRunSqueezeMarkers(operation: Int, _ db: Connection) {
-        try? db.run("UPDATE graph_run_logs SET squeeze_operation_id = NULL WHERE squeeze_operation_id = ?;", operation)
+        _ = try? db.run("UPDATE graph_run_logs SET squeeze_operation_id = NULL WHERE squeeze_operation_id = ?;", operation)
     }
 
     /// Boot-only twin of sweepStuckRunAudits: an interrupted merge must not hold its rows hostage — every marker clears except a live operation's.
@@ -1128,6 +1123,80 @@ public struct GraphStore {
         let live = excludingLive.map(String.init).joined(separator: ", ")
         let exempt = live.isEmpty ? "" : " AND squeeze_operation_id NOT IN (\(live))"
         try db.run("UPDATE graph_run_logs SET squeeze_operation_id = NULL WHERE squeeze_operation_id IS NOT NULL\(exempt);")
+    }
+
+    // MARK: - Interrupted-run reconciliation (registry-vs-DB sweep)
+
+    /// Durable "running" rows the caller's `isLive` oracle cannot attest flip terminal — at boot the registry is empty, so every running-looking row is stale. Never creates a db.
+    @discardableResult
+    public static func sweepInterruptedRuns(
+        at instancePath: String,
+        isLive: (String) async -> Bool
+    ) async throws -> Int {
+        let nodes = try await sweepInterruptedNodes(at: instancePath, isLive: isLive)
+        let logs = try await sweepInterruptedRunLogs(at: instancePath, isLive: isLive)
+        return nodes + logs
+    }
+
+    private static func sweepInterruptedNodes(
+        at instancePath: String, isLive: (String) async -> Bool
+    ) async throws -> Int {
+        let stale = try fetchNodes(at: instancePath).filter { runningStatuses.contains($0.status) }
+        var flips = 0
+        for node in stale where !(await isLive(node.id)) {
+            try sweepInterruptedNode(node, at: instancePath)
+            flips += 1
+        }
+        return flips
+    }
+
+    /// A stale summarizing node still HAS its answer — "answered"; a stale progress row fails with the literal `interruptedOutputToken` the UI maps.
+    private static func sweepInterruptedNode(_ node: GraphNode, at instancePath: String) throws {
+        assert(runningStatuses.contains(node.status), "the sweep visits running-looking nodes only")
+        if node.status == "summarizing" {
+            return try updateStatus(id: node.id, status: "answered", at: instancePath)
+        }
+        try updateNode(id: node.id, status: "failed", output: interruptedOutputToken, took: nil, at: instancePath)
+    }
+
+    private static func sweepInterruptedRunLogs(
+        at instancePath: String, isLive: (String) async -> Bool
+    ) async throws -> Int {
+        guard PathIO.isFileExistent(atPath: dbPath(at: instancePath)),
+              try hasRunLogTable(at: instancePath) else { return 0 }
+        let stale = try fetchProgressRunLogs(at: instancePath)
+        guard stale.notEmpty else { return 0 }
+        return try await flipStaleRunLogs(stale, at: instancePath, isLive: isLive)
+    }
+
+    private static func flipStaleRunLogs(
+        _ stale: [GraphRunLog], at instancePath: String, isLive: (String) async -> Bool
+    ) async throws -> Int {
+        // session rows never sweep to "answered" — an answered thread root would silently block every follow-up
+        let sessionRunIds = Set(try LogManager.fetchNotificationKinds(at: instancePath).keys)
+        var flips = 0
+        for log in stale where !(await isLive(log.id)) {
+            try sweepInterruptedRunLog(log, sessionRunIds: sessionRunIds, at: instancePath)
+            flips += 1
+        }
+        return flips
+    }
+
+    private static func sweepInterruptedRunLog(
+        _ log: GraphRunLog, sessionRunIds: Set<String>, at instancePath: String
+    ) throws {
+        assert(runningStatuses.contains(log.status), "fetchProgressRunLogs delivers running-looking rows only")
+        if log.status == "summarizing" {
+            if sessionRunIds.contains(log.id) {
+                return try updateRunLog(id: log.id, status: "failed", output: log.output, took: log.took, at: instancePath)
+            }
+            return try finishRunSummary(id: log.id, summary: nil, at: instancePath)
+        }
+        try updateRunLog(id: log.id, status: "failed", output: interruptedOutputToken, took: nil, at: instancePath)
+    }
+
+    private static func hasRunLogTable(at instancePath: String) throws -> Bool {
+        try sqliteMasterHas("graph_run_logs", connect(at: instancePath))
     }
 
     /// Pure: ids (≥ 2, deduped) all sit in `chain` as ONE unbroken stretch — input order never matters.
@@ -1254,6 +1323,9 @@ public struct GraphStore {
 
     public static let runningStatuses = ["progress", "summarizing"]
 
+    /// The literal failed-output token a swept row carries — graph.js maps it to the phase-5 INTERRUPTED pose.
+    public static let interruptedOutputToken = "interrupted"
+
     private static let runningStatusesSqlList = runningStatuses.map { "'\($0)'" }.joined(separator: ", ")
 
     public static func countRunningRunLogs(at instancePath: String) -> (node: Int, session: Int) {
@@ -1356,10 +1428,12 @@ public struct GraphStore {
     public static func fetchRunCounts(at instancePath: String) throws -> [String: RunCounts] {
         let db = try connect(at: instancePath)
         let rows = try db.prepare(
-            "SELECT g.node_id, g.status, COUNT(*) FROM graph_run_logs g " +
-            "LEFT JOIN notification_kinds k ON k.run_id = g.id " +
-            "WHERE g.parent_run_id IS NULL AND COALESCE(k.kind, '') <> 'session_run' " +
-            "GROUP BY g.node_id, g.status;"
+            """
+            SELECT g.node_id, g.status, COUNT(*) FROM graph_run_logs g
+            LEFT JOIN notification_kinds k ON k.run_id = g.id
+            WHERE g.parent_run_id IS NULL AND COALESCE(k.kind, '') <> 'session_run'
+            GROUP BY g.node_id, g.status;
+            """
         )
         return rows.reduce(into: [:]) { counts, row in
             guard let parts = countParts(row) else { return }

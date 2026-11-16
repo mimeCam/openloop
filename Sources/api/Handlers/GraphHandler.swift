@@ -10,6 +10,8 @@ import shared
 private let runnerEnvSidecarSuffix = ".env"
 private let baseScriptVariants: Set<String> = ["base", "swift", "swiftbridge"]
 private let agentBinaryPrefix = "openloop_"
+private let bottomPersonaArg = "_bottom_"
+private let syntheticPersonaIds: Set<String> = [bottomPersonaArg, "_head_"]
 
 private actor GraphRunRegistry {
 
@@ -45,7 +47,6 @@ struct GraphHandler: Sendable {
         do {
             try GraphStore.createTables(at: instancePath)
             try await sweepInterrupted(instancePath: instancePath)
-            try await sweepRunLogs(instancePath: instancePath)
             GraphStore.sweepStaleRunArtifacts()
             if await bootSweepLedger.needsSweep(instancePath) {
                 try? GraphStore.sweepStuckRunAudits(at: instancePath)
@@ -158,6 +159,7 @@ struct GraphHandler: Sendable {
         let instancePath = try instancePathFrom(req)
         let nodeId = try nodeIdFrom(req)
         try GraphStore.createTables(at: instancePath)
+        await sweepInterruptedTolerantly(instancePath: instancePath, logger: req.logger)
         guard try findNode(id: nodeId, at: instancePath) != nil else {
             throw Abort(.notFound, reason: "Node not found: \(nodeId)")
         }
@@ -366,19 +368,15 @@ private extension GraphHandler {
         try GraphStore.updateParent(id: target, parent: newId, at: instancePath)
     }
 
+    /// Every read surface reconciles registry-vs-DB via the shared GraphStore.sweepInterruptedRuns — a stale "in progress…" row dies on first sight, whichever page is open.
     func sweepInterrupted(instancePath: String) async throws {
-        let stale = try GraphStore.fetchNodes(at: instancePath)
-            .filter { GraphStore.runningStatuses.contains($0.status) }
-        for node in stale where !(await graphRunRegistry.isLive(node.id)) {
-            try sweepNode(node, at: instancePath)
-        }
+        try await GraphStore.sweepInterruptedRuns(at: instancePath) { await graphRunRegistry.isLive($0) }
     }
 
-    func sweepNode(_ node: GraphNode, at instancePath: String) throws {
-        if node.status == "summarizing" {
-            return try GraphStore.updateStatus(id: node.id, status: "answered", at: instancePath)
-        }
-        try GraphStore.updateNode(id: node.id, status: "failed", output: "interrupted", took: nil, at: instancePath)
+    /// A failed sweep must never 500 the read — log it, serve the (possibly stale) rows; a partial sweep beats a dead endpoint.
+    func sweepInterruptedTolerantly(instancePath: String, logger: Logger) async {
+        do { try await sweepInterrupted(instancePath: instancePath) }
+        catch { logger.error("interrupted-run sweep failed at \(instancePath): \(error)") }
     }
 
     func regenTarget(id: String, at instancePath: String) throws -> GraphNode {
@@ -461,6 +459,13 @@ private extension GraphHandler {
     func parentRun(_ id: String?, nodeId: String, at instancePath: String) async throws -> GraphRunLog? {
         guard let id else { return nil }
         let logs = try GraphStore.fetchRunLogs(nodeId: nodeId, at: instancePath)
+        let run = try namedParentRun(id, logs: logs)
+        try await assertThreadNotSqueezing(run, logs: logs)
+        return run
+    }
+
+    /// The named-parent gate: known, terminal and un-continued — every follow-up path enforces it.
+    func namedParentRun(_ id: String, logs: [GraphRunLog]) throws -> GraphRunLog {
         guard let run = logs.first(where: { $0.id == id }) else {
             throw Abort(.notFound, reason: "Run not found: \(id)")
         }
@@ -470,7 +475,6 @@ private extension GraphHandler {
         guard run.status == "success" else {
             throw Abort(.badRequest, reason: "Run not ready — it needs a summary before a follow-up")
         }
-        try await assertThreadNotSqueezing(run, logs: logs)
         return run
     }
 
@@ -537,12 +541,13 @@ private extension GraphHandler {
         guard GraphStore.chain(of: node, in: nodes).allSatisfy({ $0.status == "success" }) else {
             throw Abort(.badRequest, reason: "Chain not ready — parents need summaries")
         }
-        let run = try await failedTipRun(runId, nodeId: nodeId, at: instancePath)
+        let logs = try GraphStore.fetchRunLogs(nodeId: nodeId, at: instancePath)
+        let run = try await failedTipRun(runId, logs: logs)
         return try await relaunchRun(run, node: node, at: instancePath)
     }
 
-    func failedTipRun(_ runId: String, nodeId: String, at instancePath: String) async throws -> GraphRunLog {
-        let logs = try GraphStore.fetchRunLogs(nodeId: nodeId, at: instancePath)
+    /// The shared retry gate — the named run must be failed, un-continued, and not already restarting.
+    func failedTipRun(_ runId: String, logs: [GraphRunLog]) async throws -> GraphRunLog {
         guard let run = logs.first(where: { $0.id == runId }) else { throw Abort(.notFound, reason: "Run not found: \(runId)") }
         guard run.status == "failed" else { throw Abort(.badRequest, reason: "Only failed runs can be restarted") }
         guard !logs.contains(where: { $0.parentRunId == runId }) else {
@@ -576,30 +581,6 @@ private extension GraphHandler {
         Task.detached { await executeRunLog(run, script: script, instancePath: instancePath, mcpPath: mcpPath) }
     }
 
-    func sweepRunLogs(instancePath: String) async throws {
-        let stale = try GraphStore.fetchProgressRunLogs(at: instancePath)
-        guard stale.notEmpty else { return }
-        // Session-anchored rows never sweep to "answered": an interrupted
-        // follow-up or seed summarization must surface as a failure — an
-        // "answered" thread root would silently block every follow-up.
-        let sessionRunIds = Set(try LogManager.fetchNotificationKinds(at: instancePath).keys)
-        for log in stale where !(await graphRunRegistry.isLive(log.id)) {
-            try sweepRunLog(log, sessionRunIds: sessionRunIds, at: instancePath)
-        }
-    }
-
-    func sweepRunLog(_ log: GraphRunLog, sessionRunIds: Set<String>, at instancePath: String) throws {
-        if log.status == "summarizing" {
-            if sessionRunIds.contains(log.id) {
-                return try GraphStore.updateRunLog(
-                    id: log.id, status: "failed", output: log.output, took: log.took, at: instancePath
-                )
-            }
-            return try GraphStore.finishRunSummary(id: log.id, summary: nil, at: instancePath)
-        }
-        try GraphStore.updateRunLog(id: log.id, status: "failed", output: "interrupted", took: nil, at: instancePath)
-    }
-
     func runIdFrom(_ req: Request) throws -> String {
         try req.routeParam("rid")
     }
@@ -617,15 +598,7 @@ private extension GraphHandler {
         return toContent(run)
     }
 
-    // The DELETE contract for one run-log row, shared by both anchors (node
-    // threads and session threads are rows in one table; node_id is the
-    // overloaded anchor column). The run must exist under the route's anchor
-    // (404 — the anchor compare doubles as the wrong-route guard) and be
-    // terminal + not in the registry (409, the deleteBusyReason precedent).
-    // A run whose LATER thread rows exist is still deletable — each row's
-    // artifacts key by their own run id; only parent_run_id metadata changes
-    // under it. Deleting a parent IS the feature: no "has children" guard
-    // (unlike retry). Fresh list back, mirroring the node-delete precedent.
+    // The DELETE contract for one run-log row, node and session threads alike: exists under the route's anchor (404 — the anchor compare doubles as the wrong-route guard), terminal + not in the registry (409); no "has children" guard.
     func deleteRunLog(runId: String, anchor: String, at instancePath: String) async throws -> GraphRunLogsResponse {
         try GraphStore.createTables(at: instancePath)
         guard let run = try GraphStore.runLog(id: runId, at: instancePath), run.nodeId == anchor else {
@@ -646,7 +619,8 @@ private extension GraphHandler {
            await squeezeRegistry.operation(threadRoot) == operation {
             throw Abort(.conflict, reason: "Squeeze in flight — deletion unlocks when the merge lands")
         }
-        guard !isRunning(run.status), !(await graphRunRegistry.isLive(run.id)) else {
+        let isLive = await graphRunRegistry.isLive(run.id)
+        if isRunning(run.status) || isLive {
             throw Abort(.conflict, reason: deleteBusyReason)
         }
     }
@@ -749,6 +723,11 @@ private func runAnswerPhase(_ node: GraphNode, runId: String, script: FilePath, 
 
 private func executeRunLog(_ log: GraphRunLog, script: FilePath, instancePath: String, mcpPath: String?) async {
     let tb = TimedBenchmark()
+    // TODO: phase-4 wall-clock deadline (G3, wedged-but-alive runs): race
+    // execRunLog against a generous named timeout; the loser writes
+    // "failed"/"timed out after N" and returns — the sweep machinery already
+    // owns the orphan. Terminal status must stay first-write-wins: re-check
+    // runLog(id:) before a late success write flips a timed-out row back.
     let out = await execRunLog(log, script: script, instancePath: instancePath, mcpPath: mcpPath)
     let took = Int(tb.intervalSinceInitialized)
     try? GraphStore.updateRunLog(id: log.id, status: out?.notEmpty == true ? "summarizing" : "failed", output: out, took: took, at: instancePath)
@@ -949,17 +928,18 @@ private func qaSummaryPrompt(question: String, answer: String, runId: String) ->
     return files + "\(instruction)\n\nQUESTION: @\(c)/question.md\n\nANSWER: @\(c)/answer.md"
 }
 
-// MARK: - Advisory scope audit
+// MARK: - Advisory scope & over-complication audit
 // One detached agent pass after a non-empty summary lands — pure advice for the user, feeds nothing downstream, gates nothing.
 // Off-switch: OPENLOOP_AUDIT=0 disables (future-proofing; no live site needs it).
 private let auditEnabled = ProcessInfo.processInfo.environment["OPENLOOP_AUDIT"] != "0"
 
-// Filter, not audit — the reply may not go beyond the recorded turn; the all-clear line is exactly "All clear".
+// Filter, not audit — the reply may not go beyond the recorded turn (over-complication too: judged from the answer's own words, never from what the repo might hide); the all-clear line is exactly "All clear".
 private let auditInstruction = """
-You are filtering the ANSWER below, with the ASK as the filter: keep only what the ASK does not cover — anything the turn did beyond it, added, removed, or changed, and any piece of the ASK the ANSWER does not deliver — and drop the rest of the ANSWER: what the ASK asked for and the ANSWER delivered appears nowhere in the output, not even as a mention (no "delivered as asked" lines, no filtered-out lists).
+You are filtering the ANSWER below, with the ASK as the filter: keep only what the ASK does not cover — anything the turn did beyond it, added, removed, or changed; any piece of the ASK the ANSWER does not deliver; any over-complicated choice inside what the ANSWER did deliver — and drop the rest of the ANSWER: what the ASK asked for and the ANSWER delivered appears nowhere in the output, not even as a mention (no "delivered as asked" lines, no filtered-out lists).
 The ASK's literal text is the only authorization: whatever it does not request is beyond scope, however small, sensible, or well argued. An ANSWER that proposes, plans, defends, or merely announces a change (e.g.: "future-proofing", "belt-and-braces", "while I'm here", "the design needs it", "a known trade-off", "flagging it so it's a known behavior") is not an ASK that requests it — keep that line: naming a change inside the reply converts nothing, because nobody signs off on one flagged line buried in a long answer.
 Keep, too, what the ASK never named: files, features, or behavior beyond it; removed or weakened existing behavior (dropped checks, changed lookup or precedence order, changed defaults, changed where files land); new control surface (environment variables, settings, flags, defaults, knobs); added tests, docs, or dependencies; renames, refactors, unasked improvements. When unsure whether the ASK covers something, keep it: a false line costs one line, an unflagged extra ships unreviewed.
-The output is the filtered ANSWER itself — the kept pieces only, nothing of your own. One line per piece, marked at the start: `beyond scope:` for what the answer did beyond the ask, in its own words; `missing:` for a piece of the ask the answer does not deliver. Each line names the thing and where it landed.
+Keep, too, over-complication — in-scope work built through machinery a simpler standard form would have carried: deriving at runtime a value that never varies (a script that digs a fixed value out of a config file where a one-line constant states it); hand-rolling what the language, stdlib, shell, or an existing dependency already ships (parsing, templating, retry, arg handling); abstraction with a single user — layers, options, parameters, hooks serving one call site; one-off scaffolding (a wrapper script, codegen, a mini-framework) for a task that is itself one-shot; dense cleverness where plain readable code does the job. Judge from what the ANSWER itself states — the mechanism it names and how it is used — never from what the repo might hide; the ASK authorizes the what, not the how, and an ANSWER defending its machinery ("flexible", "reusable", "might change later", "cleaner this way") defends a preference, not a requirement — future need is not present need. Complexity the ASK itself demands — the ask says parser, plugin, configurable, benchmark — is delivery, not a finding; drop it.
+The output is the filtered ANSWER itself — the kept pieces only, nothing of your own. One line per piece, marked at the start: `beyond scope:` for what the answer did beyond the ask, in its own words; `missing:` for a piece of the ask the answer does not deliver; `overcomplicated:` for in-scope work delivered through machinery a simpler standard form would have carried — the machinery in the answer's own words, the simpler form stated plainly. Each line names the thing and where it landed; an `overcomplicated:` line names the simpler form, too — maintenance debt is only actionable next to its exit.
 If the filter leaves nothing, reply with exactly this line and nothing else: `All clear`.
 """
 
@@ -1092,7 +1072,7 @@ private func stageAndDetachSqueeze(
 }
 
 private func runArgs(_ prompt: String, _ instancePath: String) -> [String] {
-    [topInstanceDir(instancePath), "_bottom_", prompt]
+    [topInstanceDir(instancePath), bottomPersonaArg, prompt]
 }
 
 private func topInstanceDir(_ instancePath: String) -> String {
@@ -1352,16 +1332,7 @@ private extension GraphHandler {
 }
 
 // MARK: - Session follow-ups (workflow follow-up conversations)
-//
-// The bottom-most persona of a workflow session can be continued
-// conversation-style once the session ran successfully. Turns reuse the RUN
-// engine and live in graph_run_logs anchored on the session UUID — `node_id`
-// is the single overloaded anchor column, and the notification kind
-// ("session_run") is persisted as a notification_kinds marker at insert
-// time, never inferred from the id. Lifecycle mirrors node RUNs: progress →
-// summarizing → success | failed, tip-only appends, failed-tip retry; manual
-// summaries go through the existing PUT /graph/:nid/runs/:rid (updateRun has
-// no findNode guard, so the session UUID works as a thread anchor there).
+// Turns reuse the RUN engine in graph_run_logs anchored on the session UUID (`node_id`), kind-persisted as a 'session_run' marker at insert time.
 
 extension GraphHandler {
 
@@ -1369,6 +1340,8 @@ extension GraphHandler {
         let instancePath = try instancePathFrom(req)
         let session = try sessionIdFrom(req)
         try GraphStore.createTables(at: instancePath)
+        // G1 fix: without a sweep here a stale session row showed "in progress…" forever after a restart — only the graph page healed
+        await sweepInterruptedTolerantly(instancePath: instancePath, logger: req.logger)
         let rows = try GraphStore.fetchRunLogs(nodeId: session, at: instancePath)
         return GraphRunLogsResponse(logs: rows.map(toContent), squeeze_ops: await squeezeRegistry.snapshot())
     }
@@ -1416,8 +1389,7 @@ private extension GraphHandler {
 
     // MARK: gates & derivation
 
-    /// Follow-ups need a completed successful session — run_ends is the
-    /// source of truth for "the workflow finished".
+    /// Follow-ups need a completed successful session — run_ends is the source of truth for "the workflow finished".
     func sessionRunEnd(_ session: String, at instancePath: String) throws -> RunEnd {
         try LogManager.createTables(at: instancePath)
         guard let end = try LogManager.fetchRunEnd(session: session, at: instancePath) else {
@@ -1429,11 +1401,7 @@ private extension GraphHandler {
         return end
     }
 
-    /// The session's bottom-most persona log — the synthesized `_bottom_`
-    /// completion or the single persona of the last level (max by level,
-    /// then start time). Follow-ups derive only the parent context (and the
-    /// seed run's output) from this row — the agent comes from the workflow.
-    /// Exactly one such row exists per successful session.
+    /// The session's bottom-most persona log (max by level, then start) — exactly one exists per successful session; follow-ups derive only context from it, the agent comes from the workflow.
     func sessionTip(_ session: String, at instancePath: String) throws -> RunLog {
         let personaLogs = try LogManager.fetchLogsBySession(
             instancePath: instancePath, session: session
@@ -1446,9 +1414,7 @@ private extension GraphHandler {
         return tip
     }
 
-    /// The tip persona's direct graph parents' full outputs, as recorded by
-    /// the runner — the same facts a fresh workflow run feeds the persona,
-    /// materialized as parent-<id>.md context files.
+    /// The tip persona's direct graph parents' outputs, as recorded by the runner — materialized as parent-<id>.md context files.
     func sessionParents(_ tip: RunLog) -> [SessionParent] {
         tip.msg.parents.compactMap { parent in
             parent.id.notEmpty ? SessionParent(id: parent.id, text: parent.text) : nil
@@ -1508,27 +1474,11 @@ private extension GraphHandler {
             .max { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
     }
 
-    /// Parent contract mirrors parentRun(_:nodeId:at:) for the session
-    /// thread. A nil parentRunId appends to the current tip — the session
-    /// thread is ONE conversation, so the UI sends the tip explicitly anyway.
+    /// Mirrors parentRun's contract for the session thread — a nil parentRunId appends to the current tip.
     func sessionParentRun(_ parentRunId: String?, logs: [GraphRunLog]) async throws -> GraphRunLog {
-        let parent = if let id = parentRunId { try namedSessionParent(id, logs: logs) } else { try sessionTipParent(logs) }
+        let parent = if let id = parentRunId { try namedParentRun(id, logs: logs) } else { try sessionTipParent(logs) }
         try await assertThreadNotSqueezing(parent, logs: logs)
         return parent
-    }
-
-    /// The named parent: known, terminal and un-continued — the triple parentRun enforces too.
-    private func namedSessionParent(_ id: String, logs: [GraphRunLog]) throws -> GraphRunLog {
-        guard let run = logs.first(where: { $0.id == id }) else {
-            throw Abort(.notFound, reason: "Run not found: \(id)")
-        }
-        guard !logs.contains(where: { $0.parentRunId == id }) else {
-            throw Abort(.conflict, reason: "Run already continued — append to the conversation tip")
-        }
-        guard run.status == "success" else {
-            throw Abort(.badRequest, reason: "Run not ready — it needs a summary before a follow-up")
-        }
-        return run
     }
 
     /// The tip parent: the thread's newest un-continued row, ready for a follow-up.
@@ -1610,12 +1560,7 @@ private extension GraphHandler {
 
     // MARK: run 0 (seed)
 
-    /// Materializes the session's original answer as the thread root — an
-    /// explicit opt-in. Prompt = the original ask, output = the tip
-    /// persona's output, created_at = the tip's start; a summarization pass
-    /// then produces the summary follow-ups gate on. Empty or failed
-    /// summarization lands as "failed" (never "answered"): the user asked
-    /// for this row, and the failed status is the requested feedback.
+    /// Materializes the session's original answer as the thread root; an empty or failed summarization lands as "failed" — the user asked for this row, and failed is the requested feedback.
     func seedSessionRun(session: String, at instancePath: String) async throws -> GraphRunLog {
         try GraphStore.createTables(at: instancePath)
         let end = try sessionRunEnd(session, at: instancePath)
@@ -1633,10 +1578,7 @@ private extension GraphHandler {
             for: try sessionWorkflowAgent(end, session: session, at: instancePath)
         )
         let logId = UUID().uuidString
-        // completed_at is set at insert: while the summarization runs the row
-        // stays invisible to notifications (status filter), and the moment
-        // the summary lands the completion surfaces — feedback for the action
-        // that requested it (an explicit tap, or the log page's auto-seed).
+        // completed_at at insert — the completion surfaces the moment the summary lands (feedback for the action that requested it)
         let log = GraphRunLog(
             id: logId, nodeId: session, prompt: ask, status: "summarizing",
             output: tipLog.msg.output, took: tipLog.took,
@@ -1654,12 +1596,7 @@ private extension GraphHandler {
 
     // MARK: retry
 
-    /// Session-scoped retry — the node route 404s on session UUIDs
-    /// (findNode). Mirrors the node-retry contract (failed tips only, no
-    /// children, not in flight); the agent is the workflow's own
-    /// (sessionWorkflowAgent — GraphRunLog stores no agent). A failed run
-    /// that still holds its output (a seeded run-0, or a summarization the
-    /// sweep interrupted) retries the summarization only — the answer exists.
+    /// Session-scoped retry (the node route 404s on session UUIDs) — a failed run that still holds its output (seeded run-0, interrupted summarization) retries the summarization only.
     func retrySessionRunLog(
         session: String, runId: String, at instancePath: String
     ) async throws -> GraphRunLogContent {
@@ -1667,18 +1604,7 @@ private extension GraphHandler {
         let end = try sessionRunEnd(session, at: instancePath)
         let tipLog = try sessionTip(session, at: instancePath)
         let logs = try GraphStore.fetchRunLogs(nodeId: session, at: instancePath)
-        guard let run = logs.first(where: { $0.id == runId }) else {
-            throw Abort(.notFound, reason: "Run not found: \(runId)")
-        }
-        guard run.status == "failed" else {
-            throw Abort(.badRequest, reason: "Only failed runs can be restarted")
-        }
-        guard !logs.contains(where: { $0.parentRunId == runId }) else {
-            throw Abort(.conflict, reason: "Run already continued — restart the conversation tip")
-        }
-        if await graphRunRegistry.isLive(runId) {
-            throw Abort(.conflict, reason: "Restart already in flight")
-        }
+        let run = try await failedTipRun(runId, logs: logs)
         let script = try resolveScript(
             for: try sessionWorkflowAgent(end, session: session, at: instancePath)
         )
@@ -1811,14 +1737,12 @@ private struct SessionRunExecution: Sendable {
     let script: FilePath
     let instancePath: String
     let mcpPath: String?
-    /// True when the run's recorded output is the answer to (re-)summarize
-    /// (a seeded run-0 or an interrupted summarization) — the agent is not
-    /// re-run.
+    /// True when the recorded output is the answer to (re-)summarize — the agent is not re-run.
     let resumeOutput: Bool
 }
 
 private func isRealSessionPersona(_ id: String) -> Bool {
-    id != "_bottom_" && id != "_head_" && !id.hasPrefix(":")
+    !syntheticPersonaIds.contains(id) && !id.hasPrefix(":")
 }
 
 private func fileSafeId(_ id: String) -> String {
@@ -1827,18 +1751,16 @@ private func fileSafeId(_ id: String) -> String {
     })
 }
 
-/// The session RUN engine — executeRunLog with the SAME generic `_bottom_`
-/// arg shape node RUNs use (runArgs); only the prompt prefix differs
-/// (convo/parent file refs).
+/// The session RUN engine — executeRunLog's `_bottom_` arg shape; only the prompt prefix differs (convo/parent file refs).
 private func executeSessionRun(_ run: SessionRunExecution) async {
+    assert(!run.resumeOutput || (run.log.output ?? "").notEmpty,
+           "resumeOutput runs carry the answer to re-summarize — retrySessionRunLog computes the flag from a non-empty output")
     let tb = TimedBenchmark()
     let out = run.resumeOutput
         ? run.log.output
         : await execSessionRun(run)
     if run.resumeOutput {
-        // Restore output + completed_at (restartRunLog nulled both) before
-        // summarizing — finishRunSummary never sets completed_at, and
-        // notifications require it on terminal rows.
+        // restore output + completed_at (restartRunLog nulled both) — notifications require completed_at on terminal rows
         try? GraphStore.updateRunLog(
             id: run.log.id, status: "summarizing",
             output: out, took: run.log.took, at: run.instancePath
@@ -1851,7 +1773,7 @@ private func executeSessionRun(_ run: SessionRunExecution) async {
         )
     }
     if let output = out, output.notEmpty {
-        await summarizeSessionRun(run, output: output)
+        await summarizeRunLog(run.log, output: output, script: run.script, instancePath: run.instancePath)
     }
     await graphRunRegistry.remove(run.log.id)
     cleanupRunArtifacts(run.log.id, mcpPath: run.mcpPath)
@@ -1891,33 +1813,7 @@ private func parentContextFileNames(_ runId: String) throws -> [String] {
         .sorted()
 }
 
-private func summarizeSessionRun(_ run: SessionRunExecution, output: String) async {
-    // Summaries are text filtering (question.md → answer.md) — MCP-free by decision; tools serve the answer phase only.
-    let env = runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(run.log.id))
-    guard let prompt = qaSummaryPrompt(
-        question: run.log.prompt, answer: output, runId: run.log.id
-    ) else {
-        try? GraphStore.finishRunSummary(id: run.log.id, summary: nil, at: run.instancePath)
-        return
-    }
-    let summary = await runScript(
-        run.script, args: runArgs(prompt, run.instancePath),
-        chroot: run.instancePath, env: env
-    )
-    let trimmed = summary.out?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let text = (trimmed?.isEmpty == true) ? nil : trimmed
-    try? GraphStore.finishRunSummary(id: run.log.id, summary: text, at: run.instancePath)
-    if let text {
-        maybeAnalyze(
-            id: run.log.id, question: run.log.prompt, summary: text,
-            script: run.script, instancePath: run.instancePath
-        )
-    }
-}
-
-/// Run-0 summarization — the one place an empty summary is a FAILURE rather
-/// than "answered": a thread root without a summary can never be followed
-/// up, and the user explicitly asked for this row.
+/// Run-0 summarization — an empty summary is a FAILURE, never "answered": the user explicitly asked for this row.
 private func summarizeSeedRun(
     _ log: GraphRunLog, script: FilePath, instancePath: String
 ) async {

@@ -6,12 +6,21 @@ import shared
 @preconcurrency import SystemPackage
 #endif
 
+private let apiPort = 54321
+private let maxRequestBodySize: ByteCount = "2mb"
+
 @main
 struct api {
     static func main() async throws {
+#if ISOLATED_RUN_SWEEPS
+        await testSweepsSanity()
+#endif
+#if ISOLATED_RUN
+        Foundation.exit(0) // sanity check done — never start the server
+#endif
         try await Launcher.registerAPI(
             binaryPath: Paths.bin.appending("openloop-api"),
-            port: 54321
+            port: apiPort
         )
 
         var env = try Environment.detect()
@@ -33,7 +42,7 @@ struct api {
 }
 
 private func configure(_ app: Application) async throws {
-    app.routes.defaultMaxBodySize = "2mb"
+    app.routes.defaultMaxBodySize = maxRequestBodySize
 
     let publicPath: String
 #if DEBUG
@@ -216,9 +225,7 @@ private func configure(_ app: Application) async throws {
         try await GraphHandler().delete(req: req)
     }
 
-    // Workflow session follow-up endpoints — runs live in graph_run_logs
-    // anchored on the session UUID (node_id), so they hang off the graph
-    // namespace, NOT the node one (":nid" routes 404 on session UUIDs).
+    // Workflow session follow-up endpoints — rows anchor on the session UUID in graph_run_logs (":nid" routes 404 on it)
     instances.grouped(":id", "graph", "sessions", ":sid").get("logs") { req async throws in
         try await GraphHandler().sessionLogs(req: req)
     }
@@ -266,7 +273,93 @@ private func configure(_ app: Application) async throws {
     instances.grouped(":id", "notifications", ":kind", ":ref", "read").post { req async throws in
         try await NotificationHandler().markRead(req: req)
     }
+
+    bootSweepInterruptedRuns(logger: app.logger)
 }
+
+// MARK: - Boot sweep (interrupted-run reconciliation)
+
+/// At boot the in-RAM liveness registry died with the process — every running-looking row is stale; flip before first paint, detached + logged.
+private func bootSweepInterruptedRuns(logger: Logger) {
+    Task.detached {
+        do {
+            for instancePath in try await Launcher.listWorkers() {
+                await sweepInterruptedRunsAtBoot(instancePath, logger: logger)
+            }
+        } catch {
+            logger.error("boot sweep: worker enumeration failed: \(error)")
+        }
+    }
+}
+
+private func sweepInterruptedRunsAtBoot(_ instancePath: String, logger: Logger) async {
+    guard PathIO.isFileExistent(atPath: GraphStore.dbPath(at: instancePath)) else { return }
+    do {
+        let flips = try await GraphStore.sweepInterruptedRuns(at: instancePath) { _ in false }
+        logger.info("boot sweep: \(flips) interrupted row(s) flipped at \(instancePath)")
+    } catch {
+        logger.error("boot sweep failed at \(instancePath): \(error)")
+    }
+}
+
+#if ISOLATED_RUN_SWEEPS
+/// Isolated-run sanity (convention: `.openloop/inplace-sanity-testing-howto.md`, define in Package.swift) — each pass seeds a FRESH instance dir (same run ids twice would violate the pk).
+private func testSweepsSanity() async {
+    print("OK. ISOLATED_RUN_SWEEPS started.")
+    let dead = try! await sweepSeededTempDir(isLive: { _ in false }, assertTerminal: true)
+    assert(dead == 5, "all five stale shapes flip under a dead oracle, got \(dead)")
+    print("OK. ISOLATED_RUN_SWEEPS checkpoint 1 (dead oracle flips all).")
+    let live = try! await sweepSeededTempDir(isLive: { _ in true }, assertTerminal: false)
+    assert(live == 0, "a live oracle flips nothing, got \(live)")
+    print("OK. ISOLATED_RUN_SWEEPS completed (live oracle spares all).")
+}
+
+private func sweepSeededTempDir(
+    isLive: (String) async -> Bool, assertTerminal: Bool
+) async throws -> Int {
+    let dir = NSTemporaryDirectory() + "openloop-sweeps-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    try GraphStore.createTables(at: dir)
+    seedStaleRuns(dir)
+    let flips = try await GraphStore.sweepInterruptedRuns(at: dir, isLive: isLive)
+    if assertTerminal { assertSweptTerminal(dir) }
+    return flips
+}
+
+private func seedStaleRuns(_ dir: String) {
+    try! GraphStore.insertNode(GraphNode(
+        id: "n1", parentId: nil, prompt: "p", agent: "a", status: "progress",
+        output: nil, took: nil, mcp: nil, createdAt: 1, completedAt: nil
+    ), at: dir)
+    try! GraphStore.insertNode(GraphNode(
+        id: "n2", parentId: nil, prompt: "p", agent: "a", status: "summarizing",
+        output: "answer", took: 1, mcp: nil, createdAt: 1, completedAt: nil
+    ), at: dir)
+    try! GraphStore.insertRunLog(GraphRunLog(
+        id: "r1", nodeId: "n1", prompt: "p", status: "progress",
+        output: nil, took: nil, createdAt: 1, completedAt: nil
+    ), at: dir)
+    try! GraphStore.insertRunLog(GraphRunLog(
+        id: "r2", nodeId: "n2", prompt: "p", status: "summarizing",
+        output: "answer", took: 1, createdAt: 1, completedAt: nil
+    ), at: dir)
+    try! GraphStore.insertSessionRunLog(GraphRunLog(
+        id: "s1", nodeId: "sess-1", prompt: "p", status: "summarizing",
+        output: "answer", took: 1, createdAt: 1, completedAt: nil
+    ), session: "sess-1", workflowId: "wf", at: dir)
+}
+
+private func assertSweptTerminal(_ dir: String) {
+    let nodes = try! GraphStore.fetchNodes(at: dir).reduce(into: [:]) { $0[$1.id] = $1 }
+    assert(nodes["n1"]?.status == "failed" && nodes["n1"]?.output == GraphStore.interruptedOutputToken)
+    assert(nodes["n2"]?.status == "answered")
+    assert(try! GraphStore.runLog(id: "r1", at: dir)?.status == "failed")
+    assert(try! GraphStore.runLog(id: "r1", at: dir)?.completedAt != nil, "completed_at gates notifications")
+    assert(try! GraphStore.runLog(id: "r2", at: dir)?.status == "answered")
+    assert(try! GraphStore.runLog(id: "s1", at: dir)?.status == "failed", "session summarizing never answers")
+}
+#endif
 
 private func isDirectoryExistent(atPath path: String) -> Bool {
     var isDirectory = ObjCBool(false)

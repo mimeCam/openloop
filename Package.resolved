@@ -1,5 +1,5 @@
 {
-  "originHash" : "be3c3c1872e4d4201b231f6308693b4673e1ba014787890905002a6a8975e91e",
+  "originHash" : "e08333b0b1a0af0ac6368246881da77d7f5b7c583d76f7624a4f359f7dde8092",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -26,15 +26,6 @@
       "state" : {
         "revision" : "742f624a998cba2a9e653d9b1e91ad3f3a5dff6b",
         "version" : "4.15.2"
-      }
-    },
-    {
-      "identity" : "csqlite",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/stephencelis/CSQLite",
-      "state" : {
-        "revision" : "3fecd9f88f50c3a9baf3456e7d4af1b16e71dc23",
-        "version" : "3.53.4"
       }
     },
     {

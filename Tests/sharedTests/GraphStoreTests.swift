@@ -666,6 +666,78 @@ final class GraphStoreTests: XCTestCase {
         XCTAssertNil(block.squeezeOperationId, "a landed block is a plain row — nothing to sweep")
     }
 
+    // ── Interrupted-run reconciliation (the reboot sweep): running-looking
+    // rows whose task cannot be attested die; a session-anchored
+    // summarization is a FAILURE, never "answered". ──────────────────────
+
+    func testSweepInterruptedRunsFlipsEveryStaleShape() async throws {
+        try insert(node("n1", nil, status: "progress"))
+        try insert(node("n2", nil, status: "summarizing"))
+        try GraphStore.insertRunLog(runLog("r1", node: "n1", status: "progress", root: "r1"), at: path)
+        try GraphStore.insertRunLog(runLog("r2", node: "n2", status: "summarizing", root: "r2"), at: path)
+        try sessionRun("s1", status: "summarizing")
+
+        let flips = try await GraphStore.sweepInterruptedRuns(at: path) { _ in false }
+
+        XCTAssertEqual(flips, 5, "two stale nodes + three stale run rows flip")
+        let nodes = try remaining()
+        XCTAssertEqual(nodes["n1"]?.status, "failed")
+        XCTAssertEqual(nodes["n1"]?.output, "interrupted")
+        XCTAssertEqual(nodes["n2"]?.status, "answered", "a stale summarizing node keeps its answer")
+        let r1 = try XCTUnwrap(try GraphStore.runLog(id: "r1", at: path))
+        XCTAssertEqual(r1.status, "failed")
+        XCTAssertEqual(r1.output, "interrupted")
+        XCTAssertNotNil(r1.completedAt, "completed_at gates notifications — a swept row must surface")
+        XCTAssertEqual(try GraphStore.runLog(id: "r2", at: path)?.status, "answered")
+        XCTAssertEqual(try GraphStore.runLog(id: "s1", at: path)?.status, "failed",
+                       "a session-anchored summarization never reads answered — it would block every follow-up")
+    }
+
+    func testSweepInterruptedRunsSparesAttestedRows() async throws {
+        try insert(node("n1", nil, status: "progress"))
+        try GraphStore.insertRunLog(runLog("r1", node: "n1", status: "progress"), at: path)
+        try sessionRun("s1", status: "summarizing")
+
+        let flips = try await GraphStore.sweepInterruptedRuns(at: path) { _ in true }
+
+        XCTAssertEqual(flips, 0)
+        XCTAssertEqual(try remaining()["n1"]?.status, "progress")
+        XCTAssertEqual(try GraphStore.runLog(id: "r1", at: path)?.status, "progress")
+        XCTAssertEqual(try GraphStore.runLog(id: "s1", at: path)?.status, "summarizing")
+    }
+
+    func testSweepInterruptedRunsSweepsOnlyUnattestedRows() async throws {
+        try insert(node("a", nil))
+        try GraphStore.insertRunLog(runLog("dead", node: "a", status: "progress"), at: path)
+        try GraphStore.insertRunLog(runLog("live", node: "a", status: "progress"), at: path)
+
+        let flips = try await GraphStore.sweepInterruptedRuns(at: path) { $0 == "live" }
+
+        XCTAssertEqual(flips, 1, "the oracle decides per row")
+        XCTAssertEqual(try GraphStore.runLog(id: "dead", at: path)?.status, "failed")
+        XCTAssertEqual(try GraphStore.runLog(id: "live", at: path)?.status, "progress")
+    }
+
+    func testSweepInterruptedRunsTolerateMissingDb() async throws {
+        let missing = NSTemporaryDirectory() + "openloop-no-such-\(UUID().uuidString)"
+        let flips = try await GraphStore.sweepInterruptedRuns(at: missing) { _ in false }
+        XCTAssertEqual(flips, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing), "a sweep must not create anything")
+    }
+
+    func testSweepInterruptedRunsTolerateLogOnlyDb() async throws {
+        let logOnly = NSTemporaryDirectory() + "openloop-logonly-sweep-\(UUID().uuidString)"
+        // LogManager.createTables does not create the data dir — the sibling
+        // countRunning test pre-creates .openloop for the same reason.
+        try FileManager.default.createDirectory(
+            atPath: logOnly + "/.openloop", withIntermediateDirectories: true
+        )
+        defer { try? FileManager.default.removeItem(atPath: logOnly) }
+        try LogManager.createTables(at: logOnly) // logs.db without graph_run_logs
+        let flips = try await GraphStore.sweepInterruptedRuns(at: logOnly) { _ in false }
+        XCTAssertEqual(flips, 0, "an instance that never used the graph has nothing to reconcile")
+    }
+
     // ── Follow-up split: the tapped row's lineage (root → tapped, inclusive) copies into a fresh, plain conversation — the original untouched. ──
 
     private func splitFork(at runId: String) throws -> GraphRunLog {

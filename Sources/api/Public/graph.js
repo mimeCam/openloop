@@ -2277,6 +2277,12 @@
     let deleteTimer = null;
     let deletingNode = false;
     let emptiedByDelete = false;
+    // Client twin of GraphStore.runningStatuses — update both in one commit.
+    // TODO: phase-5 UX (tanya's spec): render `status==='failed' &&
+    // output==='interrupted'` as a distinct amber static INTERRUPTED pose
+    // ("Stopped — the app or computer restarted mid-run…"), not red ERROR —
+    // a reboot is not the agent's fault. Same for `timed out` once the
+    // phase-4 deadline lands.
     const RUNNING_STATUSES = ['progress', 'summarizing'];
 
     function subtreeIdsOf(n) {

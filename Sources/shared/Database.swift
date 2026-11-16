@@ -102,14 +102,7 @@ public struct LogManager {
         try migrateLegacy(on: db)
     }
 
-    /// Persisted kind discriminator for graph run-log rows, written by the
-    /// producer at run-log insert time. `graph_run_logs.node_id` also holds
-    /// workflow session UUIDs (session follow-up threads), and the kind lives
-    /// with the notification domain — not on, or inferred from, the run log.
-    /// Absence of a marker means "node_run": every node run and every
-    /// pre-session-era row stays marker-less.
-    /// GraphStore.createRunLogTables creates this table too (same logs.db),
-    /// so the transactional session insert never races a fresh instance.
+    /// Persisted kind discriminator written at run-log insert time; absence means "node_run". GraphStore.createRunLogTables creates this table too.
     static let notificationKindsDdl = """
     CREATE TABLE IF NOT EXISTS notification_kinds (
         run_id TEXT PRIMARY KEY,
@@ -120,14 +113,14 @@ public struct LogManager {
     """
 
     private static func migrateLegacy(on db: Connection) throws {
-        try? db.run("ALTER TABLE logs ADD COLUMN session TEXT;")
-        try? db.run("ALTER TABLE logs ADD COLUMN level INTEGER;")
+        _ = try? db.run("ALTER TABLE logs ADD COLUMN session TEXT;") // column exists → no-op
+        _ = try? db.run("ALTER TABLE logs ADD COLUMN level INTEGER;") // column exists → no-op
         try db.run("CREATE INDEX IF NOT EXISTS idx_logs_session ON logs(session);")
         try migrateRemoveInstancePath(on: db)
     }
 
     private static func migrateRemoveInstancePath(on db: Connection) throws {
-        let hasColumn = (try? db.prepare("PRAGMA table_info(logs);").contains { $0[1] as? String == "instance_path" }) ?? false
+        let hasColumn = try db.prepare("PRAGMA table_info(logs);").contains { $0[1] as? String == "instance_path" }
         guard hasColumn else {
             return
         }
@@ -283,13 +276,13 @@ public struct LogManager {
 
         var baseQuery = "SELECT l.success, l.took, l.started_at, l.ended_at, l.workflow_id, l.persona_id, l.agent, m.input, m.output, m.id, l.session, l.level FROM logs l JOIN messages m ON l.message_id = m.id"
 
-        if let personaId {
+        if personaId != nil {
             baseQuery += " WHERE l.persona_id = ?"
         } else {
             baseQuery += " WHERE l.persona_id IS NULL"
         }
 
-        if let workflowId {
+        if workflowId != nil {
             baseQuery += " AND l.workflow_id = ?"
         }
 
@@ -520,8 +513,7 @@ public struct LogManager {
         }
     }
 
-    /// The single `run_ends` row for a workflow session (INSERT OR REPLACE
-    /// keeps one per session) — the success gate for session follow-ups.
+    /// The session's single `run_ends` row (INSERT OR REPLACE keeps one) — the success gate for session follow-ups.
     public static func fetchRunEnd(session: String, at instancePath: String) throws -> RunEnd? {
         let db = try getConnection(try logsDbPath(at: instancePath))
         let rows = try db.prepare(
@@ -585,8 +577,7 @@ public struct LogManager {
         return Set(rows.compactMap { $0[0] as? String })
     }
 
-    /// Every persisted run-kind marker, keyed by run id. Only session rows
-    /// carry markers; callers treat a missing key as "node_run".
+    /// Every persisted kind marker keyed by run id; a missing key means "node_run".
     public static func fetchNotificationKinds(
         at instancePath: String
     ) throws -> [String: NotificationKindMarker] {
@@ -612,17 +603,21 @@ public struct LogManager {
         let db = try getConnection(try logsDbPath(at: instancePath))
         let now = Date().timeIntervalSinceReferenceDate
         try db.run(
-            "INSERT OR REPLACE INTO notification_reads (kind, ref_id, read_at) " +
-            "SELECT 'workflow', session, ? FROM run_ends;", now
+            """
+            INSERT OR REPLACE INTO notification_reads (kind, ref_id, read_at)
+            SELECT 'workflow', session, ? FROM run_ends;
+            """,
+            now
         )
-        // Every terminal graph run log with its persisted kind marker when
-        // one exists — session follow-ups must read back as 'session_run',
-        // not 'node_run' — while marker-less rows stay 'node_run'.
-        try? db.run(
-            "INSERT OR REPLACE INTO notification_reads (kind, ref_id, read_at) " +
-            "SELECT COALESCE(k.kind, 'node_run'), g.id, ? " +
-            "FROM graph_run_logs g LEFT JOIN notification_kinds k ON k.run_id = g.id " +
-            "WHERE g.completed_at IS NOT NULL AND g.status IN ('success', 'failed');", now
+        // markers make session follow-ups read back 'session_run'; marker-less rows stay 'node_run'
+        _ = try? db.run(
+            """
+            INSERT OR REPLACE INTO notification_reads (kind, ref_id, read_at)
+            SELECT COALESCE(k.kind, 'node_run'), g.id, ?
+            FROM graph_run_logs g LEFT JOIN notification_kinds k ON k.run_id = g.id
+            WHERE g.completed_at IS NOT NULL AND g.status IN ('success', 'failed');
+            """,
+            now
         )
     }
 

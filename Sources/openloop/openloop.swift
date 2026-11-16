@@ -11,6 +11,10 @@ import ArgumentParser
 
 private let log = PrintLog(module: "openloop")
 
+private let loopIntervalSecs: UInt64 = 60
+
+private let duplicateInstanceGraceSecs: UInt64 = 10
+
 @main
 struct openloop: ParsableCommand {
 
@@ -135,13 +139,12 @@ private func prepareInstanceFolders(at root: FilePath) {
     }
 }
 
-private let loopIntervalSecs: UInt64 = 60
-
 /// Append `line` to an existing `.openloop/.gitignore` if it is not there
 /// yet. Read-check-append — never rewrites content the user added.
 private func ensureGitignoreLine(_ line: String, at path: FilePath) {
     guard let text = try? String(contentsOfFile: path.string, encoding: .utf8) else { return }
-    guard !text.split(separator: "\n").map(String.init).contains(line) else { return }
+    let lines = text.split(separator: "\n").map(String.init)
+    if lines.contains(line) { return }
     let patched = text.hasSuffix("\n") ? text + line + "\n" : text + "\n" + line + "\n"
     try? patched.write(toFile: path.string, atomically: true, encoding: .utf8)
 }
@@ -152,13 +155,13 @@ private func detectDuplicateInstance() async throws -> Bool {
     }
 
     let elapsed = Date().timeIntervalSinceReferenceDate - existing.lastLoopAt
-    guard elapsed < Double(loopIntervalSecs + 10) else {
+    guard elapsed < Double(loopIntervalSecs + duplicateInstanceGraceSecs) else {
         return false
     }
 
     let tsBefore = existing.lastLoopAt
 
-    try await Task.sleep(nanoseconds: (loopIntervalSecs + 10) * 1_000_000_000)
+    try await Task.sleep(nanoseconds: (loopIntervalSecs + duplicateInstanceGraceSecs) * 1_000_000_000)
 
     guard let recheck = try await FileLoader.loadInstanceState(at: Paths.curDir.string) else {
         return false
@@ -180,7 +183,7 @@ private func checkDuplicateInLoop() async throws -> Bool {
     let myPid = ProcessInfo.processInfo.processIdentifier
     let elapsed = Date().timeIntervalSinceReferenceDate - existing.lastLoopAt
 
-    if existing.pid != Int(myPid) && elapsed < Double(loopIntervalSecs + 10) {
+    if existing.pid != Int(myPid) && elapsed < Double(loopIntervalSecs + duplicateInstanceGraceSecs) {
         log.warn("Another openloop instance is active (pid \(existing.pid)). Exiting.")
         return true
     }
@@ -188,7 +191,7 @@ private func checkDuplicateInLoop() async throws -> Bool {
     return false
 }
 
-public func isRunOnceWorkflow(_ w: Workflow) -> Bool {
+private func isRunOnceWorkflow(_ w: Workflow) -> Bool {
     w.everySecs == -1
 }
 
@@ -226,7 +229,9 @@ private func loop() async throws {
         if isRunOnceWorkflow(w) {
             await state.markLaunchedOnce(id)
         }
-        Task.detached {
+        // fire-and-forget: the workflow's own error handling stands; the defer
+        // below still runs — the discard just says so out loud.
+        _ = Task.detached {
             defer {
                 Task {
                     await state.markCompleted(id)

@@ -68,6 +68,11 @@ let package = Package(
                 .process("Public/styles.css"),
                 .process("Public/app.js"),
                 .process("Public/index.html"),
+            ],
+            // Isolated-run sanity flags — uncomment, `swift run api`, check checkpoints, comment back.
+            swiftSettings: [
+//                .define("ISOLATED_RUN_SWEEPS", .when(configuration: .debug)),
+//                .define("ISOLATED_RUN", .when(configuration: .debug)),
             ]
         ),
         .executableTarget(
