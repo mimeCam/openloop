@@ -11,9 +11,12 @@ import ArgumentParser
 
 private let log = PrintLog(module: "openloop")
 
-private let loopIntervalSecs: UInt64 = 60
+private let loopIntervalSecs = 60.0
 
-private let duplicateInstanceGraceSecs: UInt64 = 10
+private let duplicateInstanceGraceSecs = 10.0
+
+/// How fresh `lastLoopAt` must be for another instance to count as alive — one loop beat plus grace.
+private let duplicateInstanceWindowSecs = loopIntervalSecs + duplicateInstanceGraceSecs
 
 @main
 struct openloop: ParsableCommand {
@@ -53,9 +56,7 @@ struct openloop: ParsableCommand {
                 while true {
                     try await loop()
 
-                    try await Task.sleep(
-                        nanoseconds: loopIntervalSecs * 1_000_000_000
-                    )
+                    try await Task.sleep(for: .seconds(loopIntervalSecs))
                 }
             } catch {
                 openloop.exit(withError: error)
@@ -155,13 +156,13 @@ private func detectDuplicateInstance() async throws -> Bool {
     }
 
     let elapsed = Date().timeIntervalSinceReferenceDate - existing.lastLoopAt
-    guard elapsed < Double(loopIntervalSecs + duplicateInstanceGraceSecs) else {
+    guard elapsed < duplicateInstanceWindowSecs else {
         return false
     }
 
     let tsBefore = existing.lastLoopAt
 
-    try await Task.sleep(nanoseconds: (loopIntervalSecs + duplicateInstanceGraceSecs) * 1_000_000_000)
+    try await Task.sleep(for: .seconds(duplicateInstanceWindowSecs))
 
     guard let recheck = try await FileLoader.loadInstanceState(at: Paths.curDir.string) else {
         return false
@@ -183,7 +184,7 @@ private func checkDuplicateInLoop() async throws -> Bool {
     let myPid = ProcessInfo.processInfo.processIdentifier
     let elapsed = Date().timeIntervalSinceReferenceDate - existing.lastLoopAt
 
-    if existing.pid != Int(myPid) && elapsed < Double(loopIntervalSecs + duplicateInstanceGraceSecs) {
+    if existing.pid != Int(myPid) && elapsed < duplicateInstanceWindowSecs {
         log.warn("Another openloop instance is active (pid \(existing.pid)). Exiting.")
         return true
     }
@@ -229,8 +230,7 @@ private func loop() async throws {
         if isRunOnceWorkflow(w) {
             await state.markLaunchedOnce(id)
         }
-        // fire-and-forget: the workflow's own error handling stands; the defer
-        // below still runs — the discard just says so out loud.
+        // fire-and-forget: the defer inside still runs — the discard just says so out loud
         _ = Task.detached {
             defer {
                 Task {

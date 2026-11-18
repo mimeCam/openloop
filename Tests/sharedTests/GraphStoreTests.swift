@@ -666,9 +666,7 @@ final class GraphStoreTests: XCTestCase {
         XCTAssertNil(block.squeezeOperationId, "a landed block is a plain row — nothing to sweep")
     }
 
-    // ── Interrupted-run reconciliation (the reboot sweep): running-looking
-    // rows whose task cannot be attested die; a session-anchored
-    // summarization is a FAILURE, never "answered". ──────────────────────
+    // ── Interrupted-run reconciliation: unattested running-looking rows die; a session-anchored summarization is a FAILURE, never "answered" ──
 
     func testSweepInterruptedRunsFlipsEveryStaleShape() async throws {
         try insert(node("n1", nil, status: "progress"))
@@ -727,8 +725,7 @@ final class GraphStoreTests: XCTestCase {
 
     func testSweepInterruptedRunsTolerateLogOnlyDb() async throws {
         let logOnly = NSTemporaryDirectory() + "openloop-logonly-sweep-\(UUID().uuidString)"
-        // LogManager.createTables does not create the data dir — the sibling
-        // countRunning test pre-creates .openloop for the same reason.
+        // LogManager.createTables does not create the data dir — pre-create .openloop (same as the countRunning test)
         try FileManager.default.createDirectory(
             atPath: logOnly + "/.openloop", withIntermediateDirectories: true
         )

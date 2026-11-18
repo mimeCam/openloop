@@ -723,11 +723,7 @@ private func runAnswerPhase(_ node: GraphNode, runId: String, script: FilePath, 
 
 private func executeRunLog(_ log: GraphRunLog, script: FilePath, instancePath: String, mcpPath: String?) async {
     let tb = TimedBenchmark()
-    // TODO: phase-4 wall-clock deadline (G3, wedged-but-alive runs): race
-    // execRunLog against a generous named timeout; the loser writes
-    // "failed"/"timed out after N" and returns — the sweep machinery already
-    // owns the orphan. Terminal status must stay first-write-wins: re-check
-    // runLog(id:) before a late success write flips a timed-out row back.
+    // TODO: phase-4 wall-clock deadline (G3, wedged-but-alive runs) — race a generous timeout vs execRunLog; terminal status stays first-write-wins (re-check runLog(id:) before a late success write).
     let out = await execRunLog(log, script: script, instancePath: instancePath, mcpPath: mcpPath)
     let took = Int(tb.intervalSinceInitialized)
     try? GraphStore.updateRunLog(id: log.id, status: out?.notEmpty == true ? "summarizing" : "failed", output: out, took: took, at: instancePath)
@@ -1552,7 +1548,7 @@ private extension GraphHandler {
         Task.detached {
             await executeSessionRun(SessionRunExecution(
                 log: log, script: script,
-                instancePath: instancePath, mcpPath: mcpPath, resumeOutput: false
+                instancePath: instancePath, mcpPath: mcpPath, source: .agentRun
             ))
         }
         return log
@@ -1626,7 +1622,7 @@ private extension GraphHandler {
             await executeSessionRun(SessionRunExecution(
                 log: run, script: script,
                 instancePath: instancePath, mcpPath: mcpPath,
-                resumeOutput: (run.output ?? "").notEmpty
+                source: (run.output ?? "").notEmpty ? .recordedOutput : .agentRun
             ))
         }
         return try fetchedSessionRun(runId, session: session, at: instancePath)
@@ -1737,8 +1733,12 @@ private struct SessionRunExecution: Sendable {
     let script: FilePath
     let instancePath: String
     let mcpPath: String?
-    /// True when the recorded output is the answer to (re-)summarize — the agent is not re-run.
-    let resumeOutput: Bool
+    let source: Source
+
+    enum Source: Sendable {
+        case agentRun
+        case recordedOutput
+    }
 }
 
 private func isRealSessionPersona(_ id: String) -> Bool {
@@ -1753,23 +1753,26 @@ private func fileSafeId(_ id: String) -> String {
 
 /// The session RUN engine — executeRunLog's `_bottom_` arg shape; only the prompt prefix differs (convo/parent file refs).
 private func executeSessionRun(_ run: SessionRunExecution) async {
-    assert(!run.resumeOutput || (run.log.output ?? "").notEmpty,
-           "resumeOutput runs carry the answer to re-summarize — retrySessionRunLog computes the flag from a non-empty output")
+    if case .recordedOutput = run.source {
+        assert((run.log.output ?? "").notEmpty,
+               "recordedOutput runs carry the answer to re-summarize — retrySessionRunLog derives the source from a non-empty output")
+    }
     let tb = TimedBenchmark()
-    let out = run.resumeOutput
-        ? run.log.output
-        : await execSessionRun(run)
-    if run.resumeOutput {
-        // restore output + completed_at (restartRunLog nulled both) — notifications require completed_at on terminal rows
-        try? GraphStore.updateRunLog(
-            id: run.log.id, status: "summarizing",
-            output: out, took: run.log.took, at: run.instancePath
-        )
-    } else {
+    let out: String?
+    switch run.source {
+    case .agentRun:
+        out = await execSessionRun(run)
         try? GraphStore.updateRunLog(
             id: run.log.id,
             status: out?.notEmpty == true ? "summarizing" : "failed",
             output: out, took: Int(tb.intervalSinceInitialized), at: run.instancePath
+        )
+    case .recordedOutput:
+        out = run.log.output
+        // restore output + completed_at (restartRunLog nulled both) — notifications require completed_at on terminal rows
+        try? GraphStore.updateRunLog(
+            id: run.log.id, status: "summarizing",
+            output: out, took: run.log.took, at: run.instancePath
         )
     }
     if let output = out, output.notEmpty {

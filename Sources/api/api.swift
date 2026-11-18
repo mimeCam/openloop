@@ -17,7 +17,7 @@ struct api {
 #endif
 #if ISOLATED_RUN
         Foundation.exit(0) // sanity check done — never start the server
-#endif
+#else
         try await Launcher.registerAPI(
             binaryPath: Paths.bin.appending("openloop-api"),
             port: apiPort
@@ -38,6 +38,7 @@ struct api {
         }
 
         try await app.asyncShutdown()
+#endif
     }
 }
 

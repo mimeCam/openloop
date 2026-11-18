@@ -140,14 +140,14 @@ private struct McpConfig: Codable {
 }
 
 private struct McpServer: Codable {
-    // constant, but stored (not computed) so encoding emits "type":"http"
-    // and decoding accepts it — runners' mcp config JSON needs the field.
+    // stored (not computed) so "type" rides the wire both ways — encode emits it, decode requires it
+    static let httpServerType = "http"
     let type: String
     let url: String
     let headers: [String: String]?
 
     init(url: String, auth: String?) {
-        self.type = "http"
+        self.type = Self.httpServerType
         self.url = url
         self.headers = auth.map { ["Authorization": $0] }
     }
