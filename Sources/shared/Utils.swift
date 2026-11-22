@@ -51,8 +51,13 @@ public struct Paths {
     public static let bin = local
         .appending("bin")
 
-//    public static let state = local
-//        .appending("state")
+    public static let state = local
+        .appending("state")
+
+    /// Machine-local openloop state (`~/.local/state/openloop`) — this machine's own runtime flags, one naming rule: `state-<what>.json5`.
+    public static let machineStateRoot = state
+        .appending("openloop")
+
     public static let share = local
         .appending("share")
 
@@ -70,8 +75,7 @@ public struct Paths {
         return FilePath(instancePath).appending(dataFolderName)
     }
 
-    public static let tmpRoot = local
-        .appending("state")
+    public static let tmpRoot = state
         .appending("tmp")
 
     // Per-project data folder. Hidden so AI agents stop treating it as part

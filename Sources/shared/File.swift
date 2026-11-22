@@ -19,10 +19,8 @@ public final actor File {
             return false
         }
         defer { fclose(file) }
-        guard _lockExclusive(file) else {
-            assertionFailure("Failed to acquire exclusive lock")
-            return false
-        }
+        // Contended LOCK_EX (two toggles from two tabs) surfaces as a thrown save error — never a debug-only trap.
+        guard _lockExclusive(file) else { return false }
 
         return data.withUnsafeBytes { p in
             fwrite(p.baseAddress, byteSize, data.count, file)
@@ -35,10 +33,8 @@ public final actor File {
             return nil
         }
         defer { fclose(file) }
-        guard _lockShared(file) else {
-            assertionFailure("Failed to acquire shared lock")
-            return nil
-        }
+        // A concurrent writer's LOCK_EX window is an expected miss — the read-tolerant loaders retry; no trap: debug must behave like release.
+        guard _lockShared(file) else { return nil }
 
         let totalSize = _seekToEndAndGetSize(file)
         rewind(file)
@@ -65,7 +61,8 @@ private func _seekToEndAndGetSize(
     }
 
     let size = ftell(file)
-    guard size > 0 else {
+    // size 0 is a legitimate empty file (a crash mid-write truncates first) — only -1 is an ftell() failure.
+    guard size >= 0 else {
         assertionFailure("ftell() failed")
         return 0
     }

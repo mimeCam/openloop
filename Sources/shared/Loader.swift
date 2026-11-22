@@ -166,6 +166,20 @@ public extension FileLoader {
         guard let data = await File(fp.string).read(), data.notEmpty else { return nil }
         return try? dec.decode(Workflow.self, from: data)
     }
+
+    /// Read-tolerant engine-flag load — nil when missing folder/file or unreadable; callers read nil as "not paused" (fail-open).
+    static func loadIdeaEngineStateIfReadable(_ fp: FilePath) async -> IdeaEngineState? {
+        guard let data = await File(fp.string).read(), data.notEmpty else { return nil }
+        return try? dec.decode(IdeaEngineState.self, from: data)
+    }
+
+    static func saveIdeaEngineState(_ state: IdeaEngineState, at fp: FilePath) async throws {
+        let data = try enc.encode(state)
+
+        guard await File(fp.string).write(data) else {
+            throw ValidationError("Failed to write idea engine state to file: \(fp.string)")
+        }
+    }
 }
 
 private func loadAtPath<T: Decodable>(_ fp: FilePath) async throws -> T {

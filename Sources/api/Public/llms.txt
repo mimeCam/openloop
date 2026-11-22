@@ -39,8 +39,11 @@ Touch ANY route under /api/instances/... → update this file in the same change
 - :id = encodeURIComponent(instanceFolderPath). Write bodies are JSON
   (Content-Type: application/json). List/get responses are JSON. Knowledge
   file bodies are raw text. Success: DELETE → 204, instance lifecycle → 200.
-- Every route is under /api/instances/:id/... except the two machine-wide
-  reads: GET /api/ideas and GET /api/agents.
+- Every route is under /api/instances/:id/... except the machine-wide reads
+  (GET /api/ideas, GET /api/agents) and the machine-wide ideas-engine lever
+  (GET /api/ideas/engine, POST /api/ideas/engine/pause|resume). The
+  project-level ideas lever lives with its instance:
+  /api/instances/:id/ideas/engine.
 
 ## Endpoints
 
@@ -65,6 +68,10 @@ Instances — list & lifecycle
                                   needsClean = dbSizeBytes >= the 1 GiB clean
                                   threshold — the server-owned verdict behind the
                                   Clean button
+                                  ideasPaused = this project's ideas are held
+                                  out of the rotation (the home cell's Ideas
+                                  toggle — the /api/instances/:id/ideas/engine
+                                  lever below; missing flag file = false)
   POST   /api/instances/:id/launch    → start the worker for a folder   (200)
   POST   /api/instances/:id/stop      → kill the running process        (200)
   POST   /api/instances/:id/disable   → stop auto-loading on boot       (200)
@@ -115,7 +122,17 @@ Manual runs — launch a workflow by hand, then watch it
   `ask` is optional and defaults to the workflow's saved ask.
 
 Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.html)
-  GET    /api/ideas                     → { ideas:[Idea], paused:[Idea], current:Idea? }
+  GET    /api/ideas                     → { ideas:[Idea], paused:[Idea], current:Idea?,
+                                            engine_paused:Bool,
+                                            project_pauses:{[instancePath]:true} }
+                                  engine_paused = this machine's engine-level pause
+                                  flag (the /api/ideas/engine lever below).
+                                  project_pauses = every HELD project that has
+                                  ideas, instance path → true (absent key/project
+                                  = rotating — the map mirrors the on-disk flag).
+                                  Held ideas STAY in ideas in rotation order —
+                                  clients dim them by matching instance_id
+                                  (/ideas.html chips them "HELD").
                                   Every instance's ideas, joined across projects.
                                   ideas = idle ones, in FORWARD EXECUTION ORDER:
                                   ascending by (last_executed_at ?? created_at) —
@@ -143,13 +160,70 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   first; the pause sticks when it releases.
   POST   /api/instances/:id/ideas/:iid/resume → 200 empty. state := "idle" —
                                   back in the rotation.
+  GET    /api/instances/:id/ideas/engine → { paused:Bool } — this project's
+                                  ideas hold. ("engine" is a fixed word under
+                                  the :iid routes above — routing resolves
+                                  constants first, and idea ids are UUIDs.)
+  POST   /api/instances/:id/ideas/engine/pause | resume → 200 empty. The
+                                  PROJECT-level hold: this project's ideas
+                                  stay on disk (state "idle") but never join
+                                  the rotation — other projects keep
+                                  rotating; a turn already in flight runs to
+                                  its end. Distinct from the per-idea pause
+                                  above (individual ideas, own lane on
+                                  /ideas.html) and from the machine-level
+                                  engine pause below (all projects, this
+                                  machine only). Flag mechanics: same file
+                                  NAME as the machine engine flag, different
+                                  folder —
+                                  <project>/.openloop/state-ideas.json5 vs
+                                  ~/.local/state/openloop/state-ideas.json5.
+                                  The project file is deliberately NOT
+                                  gitignored (the worker's
+                                  .openloop/.gitignore lists `state.json5`
+                                  as an exact name), so the hold TRAVELS
+                                  with the project — a git push or folder
+                                  sync carries it to the other machines,
+                                  whose engines honor it too. Missing or
+                                  garbage file = not held (fail-open).
+                                  Powers the home page cell's Ideas toggle;
+                                  GET /api/ideas reports the holds as
+                                  project_pauses and /ideas.html dims them.
+  GET    /api/ideas/engine              → { paused:Bool } — this machine's
+                                  engine-level flag.
+  POST   /api/ideas/engine/pause        → 200 empty. The ENGINE-level pause on
+                                  THIS machine: no new turns start, and a
+                                  turn already in flight runs to its end (can
+                                  be hours — ask up to 1 h + run up to 12 h;
+                                  /ideas.html shows "finishing current
+                                  turn…" while a claim is live). Independent
+                                  of the per-idea pause above: gate closed →
+                                  nothing runs whatever the idea files say;
+                                  gate open → each idea's own pause still
+                                  applies. The engine never interrupts.
+  POST   /api/ideas/engine/resume       → 200 empty. Back to rotating — the
+                                  next tick (~60 s) claims the queue head.
+                                  Engine-flag mechanics: one tiny
+                                  machine-local file
+                                  ~/.local/state/openloop/state-ideas.json5
+                                  (folder auto-provisioned on first pause,
+                                  with a .gitignore shielding it — nothing
+                                  there ever commits); a MISSING file =
+                                  running, so a fresh machine never starts
+                                  paused and the flag survives api restarts.
+                                  Read fresh every tick, no RAM state; one
+                                  writer (the api process) — no claim
+                                  protocol needed. Per-MACHINE by design:
+                                  with several computers sharing one
+                                  instances folder, each machine's engine is
+                                  paused separately.
   Idea : { id, text, workflow_id, workflow_name?, created_at (unix ms),
            instance_id, state, last_executed_at? (unix ms, nil = never ran),
            steps, mini_subtasks? }
   steps = count of mini_subtasks on disk (the full sediment); mini_subtasks =
   the LAST ≤10 (nil when none) — the same window the executor's prompt uses.
   On disk an idea file additionally carries "mini_subtasks": [String] (a
-  missing key decodes as []; the agent-decided mini-tasks, oldest first —
+  missing key decodes as []; the agent-decided micro-tasks, oldest first —
   the idea's own history, saved BEFORE each workflow run).
   state vocabulary = the IdeaState enum (Model.swift): "idle" | "running" |
   "paused", always explicit on the wire. On disk a missing state key decodes
@@ -160,7 +234,10 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   The executor (IdeaExecutor.swift, booted beside the api) keeps NO RAM
   state — the idea file is the single source of truth, so several computers
   sharing an instances folder pick the same facts up. Ticks every 60 s,
-  ONE idea at a time: any fresh "running" claim (any machine's) holds the
+  ONE idea at a time; each tick first reads this machine's engine flag —
+  paused means the tick returns before any scan (see the engine routes
+  above) — then skips every held project while collecting the pool (the
+  project engine routes above). Any fresh "running" claim (any machine's) holds the
   seat for the whole tick. Per turn: CLAIM (load-modify-save: state
   "running" + last_executed_at = now — the claim IS the stamp; it rotates
   the idea to the back for every machine at once), ask the idea's

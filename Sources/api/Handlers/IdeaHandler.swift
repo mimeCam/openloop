@@ -20,15 +20,23 @@ struct IdeaHandler: Sendable {
 
     func getQueue(req: Request) async throws -> IdeaQueueResponse {
         var all: [IdeaInfo] = []
+        var heldProjects: [String: Bool] = [:]
         for instancePath in try await req.knownInstancePaths() {
-            all += try await collectIdeas(at: instancePath, logger: req.logger)
+            let ideas = try await collectIdeas(at: instancePath, logger: req.logger)
+            all += ideas
+            // only projects that HOLD ideas get an entry — the map mirrors the disk (absent = not held)
+            if ideas.notEmpty, await IdeaExecutor.projectIdeasPaused(at: instancePath) {
+                heldProjects[instancePath] = true
+            }
         }
         let queue = queueOrder(all)
         let paused = pausedIdeas(all)
         let running = all.filter { $0.state == .running }
         assert(queue.count + paused.count + running.count == all.count,
                "every idea is queued, paused, or running")
-        return IdeaQueueResponse(ideas: queue, paused: paused, current: running.first)
+        return IdeaQueueResponse(ideas: queue, paused: paused, current: running.first,
+                                 engine_paused: await IdeaExecutor.enginePaused(),
+                                 project_pauses: heldProjects)
     }
 
     func create(req: Request) async throws -> IdeaResponse {
@@ -61,6 +69,41 @@ struct IdeaHandler: Sendable {
         }
         fresh.state = state
         try await FileLoader.saveIdea(fresh, at: fp)
+        return Response(status: .ok)
+    }
+
+    // MARK: - Engine pause / resume (the machine-level lever — distinct from the per-idea one)
+
+    func engineState(req: Request) async throws -> IdeaEngineStateResponse {
+        IdeaEngineStateResponse(paused: await IdeaExecutor.enginePaused())
+    }
+
+    func enginePause(req: Request) async throws -> Response {
+        try await IdeaExecutor.setEnginePaused(true)
+        return Response(status: .ok)
+    }
+
+    func engineResume(req: Request) async throws -> Response {
+        try await IdeaExecutor.setEnginePaused(false)
+        return Response(status: .ok)
+    }
+
+    // MARK: - Project ideas pause / resume (gate 2 — this project's ideas stay on disk, held out of the rotation)
+
+    func projectEngineState(req: Request) async throws -> IdeaEngineStateResponse {
+        let instancePath = try await req.validatedInstancePath()
+        return IdeaEngineStateResponse(paused: await IdeaExecutor.projectIdeasPaused(at: instancePath))
+    }
+
+    func projectEnginePause(req: Request) async throws -> Response {
+        let instancePath = try await req.validatedInstancePath()
+        try await IdeaExecutor.setProjectIdeasPaused(true, at: instancePath)
+        return Response(status: .ok)
+    }
+
+    func projectEngineResume(req: Request) async throws -> Response {
+        let instancePath = try await req.validatedInstancePath()
+        try await IdeaExecutor.setProjectIdeasPaused(false, at: instancePath)
         return Response(status: .ok)
     }
 
@@ -199,6 +242,13 @@ extension IdeaHandler {
         var ideas: [IdeaInfo]
         var paused: [IdeaInfo]
         var current: IdeaInfo? // the idea whose file says running — any machine's executor claim
+        var engine_paused: Bool // this machine's engine-level pause (the /api/ideas/engine lever)
+        /// instance path → true for every HELD project that has ideas (absent = rotating). Held ideas stay in `ideas` — clients dim them by matching instance_id.
+        var project_pauses: [String: Bool]
+    }
+
+    struct IdeaEngineStateResponse: Content, Sendable {
+        var paused: Bool
     }
 
     private struct IdeaCreateRequest: Content, Sendable {

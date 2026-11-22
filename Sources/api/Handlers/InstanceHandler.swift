@@ -63,7 +63,8 @@ struct InstanceHandler: Sendable {
                 runningGraphRuns: runningRuns.node,
                 runningSessionRuns: runningRuns.session,
                 dbSizeBytes: dbSize,
-                needsClean: dbSize >= LogManager.cleanThresholdBytes
+                needsClean: dbSize >= LogManager.cleanThresholdBytes,
+                ideasPaused: await IdeaExecutor.projectIdeasPaused(at: path)
             ))
         }
 
@@ -240,6 +241,10 @@ extension InstanceHandler {
         var runningSessionRuns: Int = 0
         var dbSizeBytes: Int64 = 0
         var needsClean: Bool = false
+        /// This project's ideas are held out of the rotation (the home cell's
+        /// Ideas toggle — the /api/instances/:id/ideas/engine lever). Missing
+        /// flag file = false (fail-open, same rule as the engine's).
+        var ideasPaused: Bool = false
     }
 
     struct CleanResponse: Content, Sendable {

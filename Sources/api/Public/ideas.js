@@ -6,6 +6,7 @@
     const pollSeconds = 30; // instancePollSeconds in app.js
     const listEl = document.getElementById('ideasList');
     const tagEl = document.getElementById('queueTag');
+    const engineBtn = document.getElementById('engineBtn');
     const cards = {};
     const expandedIdeas = new Set();
     const payloadById = new Map();
@@ -36,9 +37,24 @@
         if (!Array.isArray(data.ideas) || !Array.isArray(data.paused)) {
             throw new Error('Server sent a malformed idea queue.');
         }
+        if (typeof data.engine_paused !== 'boolean') {
+            throw new Error('Server sent a malformed engine flag.');
+        }
+        assertProjectPausesShape(data.project_pauses);
         if (data.current !== undefined) assertCurrentSeat(data.current);
         data.ideas.forEach(assertIdeaShape);
         data.paused.forEach(assertIdeaShape);
+    }
+
+    // project_pauses = { [instancePath]: true } for every HELD project that has ideas —
+    // absent key/project = rotating; the map mirrors the on-disk flag (missing file = not held)
+    function assertProjectPausesShape(map) {
+        if (typeof map !== 'object' || map === null || Array.isArray(map)) {
+            throw new Error('Server sent a malformed project-pauses map.');
+        }
+        for (const v of Object.values(map)) {
+            if (typeof v !== 'boolean') throw new Error('Server sent a malformed project-pauses map.');
+        }
     }
 
     // current is optional on the wire — the encoder omits the key when idle, it never sends null
@@ -117,6 +133,12 @@
     function wfChipHtml(idea) {
         const wf = idea.workflow_name || idea.workflow_id;
         return `<span class="idea-card-wf" title="workflow: ${esc(idea.workflow_id)}">${esc(wf)}</span>`;
+    }
+
+    // MARK: project hold — the per-project lever's client read (dim + chip; the idea STAYS in the server's rotation order)
+    function heldChipHtml(idea) {
+        if (idea.held !== true) return '';
+        return `<span class="idea-slot-badge idea-slot-badge--held" title="This project's ideas are held — no new turns for them until resumed on the home page; other projects keep rotating.">⏸ HELD</span>`;
     }
 
     function projectChipHtml(idea) {
@@ -247,9 +269,48 @@
     async function toggleIdeaState(btn) {
         btn.disabled = true;
         const url = `/api/instances/${encodeURIComponent(btn.dataset.instance)}/ideas/${encodeURIComponent(btn.dataset.id)}/${btn.dataset.action}`;
-        const response = await fetch(url, { method: 'POST' });
-        if (!response.ok) btn.removeAttribute('disabled'); // the 30s poll repaints either way
-        else refresh();
+        await postAndRepaint(url, `${btn.dataset.action} this idea`, refresh);
+        btn.disabled = false;
+    }
+
+    /** POST + repaint + alert — a rejected fetch must never wedge a control disabled; the caller re-enables only AFTER the repaint lands. */
+    async function postAndRepaint(url, verb, repaint) {
+        try {
+            const response = await fetch(url, { method: 'POST' });
+            if (!response.ok) throw new Error(await serverReason(response));
+            await repaint(); // a fast second click must not read a stale aria-pressed
+        } catch (e) {
+            alert(`Couldn't ${verb} — ${e.message}. Nothing changed.`);
+        }
+    }
+
+    // statusText is empty over HTTP/2 — carry the server's own "reason" when it sends one
+    async function serverReason(response) {
+        try { const body = await response.json(); if (body && body.reason) return body.reason; } catch { /* non-JSON body */ }
+        return `Server responded ${response.status}`;
+    }
+
+    // MARK: engine pause — the machine-level lever, distinct from each idea's own
+    // TODO: one chip anatomy + vocabulary on both surfaces (SVG glyphs, data-engine-state, paused banner + HELD lane) — Tanya's UX spec, _reports/from-tanya-donska-uix-designer-38.md.
+    function paintEngine(data) {
+        if (!engineBtn) return;
+        engineBtn.hidden = false;
+        engineBtn.setAttribute('aria-pressed', String(data.engine_paused));
+        // paused with a live claim = "finishing": the turn in flight runs to its end (can be hours)
+        engineBtn.textContent = data.engine_paused
+            ? (data.current ? '▶ resume · finishing current turn…' : '▶ resume · paused')
+            : '⏸ pause engine';
+        engineBtn.title = data.engine_paused
+            ? 'Engine paused on this machine — no new turns start. Click to resume.'
+            : 'Pause the engine on this machine — no new turns start; a turn already running finishes first.';
+    }
+
+    async function toggleEngine() {
+        if (engineBtn.disabled) return;
+        engineBtn.disabled = true;
+        const action = engineBtn.getAttribute('aria-pressed') === 'true' ? 'resume' : 'pause';
+        await postAndRepaint(`/api/ideas/engine/${action}`, `${action} the engine`, refresh);
+        engineBtn.disabled = false;
     }
 
     // MARK: stillness — an unchanged string never re-injects (a re-injected strip re-runs strip-in)
@@ -263,8 +324,9 @@
     function paintedCard(idea, lane) {
         const card = cardFor(idea);
         card.className = laneClass(lane);
+        card.classList.toggle('idea-card--held', idea.held === true);
         paintSlot(card.querySelector('.idea-strip-slot'), stripHtml(idea, lane));
-        paintSlot(card.querySelector('.idea-card-meta-left'), badgeHtml(lane) + wfChipHtml(idea) + projectChipHtml(idea));
+        paintSlot(card.querySelector('.idea-card-meta-left'), badgeHtml(lane) + heldChipHtml(idea) + wfChipHtml(idea) + projectChipHtml(idea));
         paintSlot(card.querySelector('.idea-card-date-slot'), dateSlotHtml(idea, lane));
         paintSlot(card.querySelector('.idea-trail-slot'), trailHtml(idea));
         const prevLane = card.dataset.lane;
@@ -357,14 +419,24 @@
     }
 
     function paint(data) {
+        markHeld(data);
         const lanes = splitLanes(data);
         updateTag(data);
+        paintEngine(data);
         cachePayloads(data);
         if (!lanes.head && !lanes.current && !lanes.paused.length) return renderEmptyTotal();
         if (!painted) buildSkeleton();
         paintQueue(lanes);
         paintPaused(lanes);
         painted = true;
+    }
+
+    // project_pauses rides the poll; paintedCard reads idea.held — one stamp per paint, every lane included
+    function markHeld(data) {
+        const held = data.project_pauses;
+        for (const idea of data.ideas) idea.held = held[idea.instance_id] === true;
+        for (const idea of data.paused) idea.held = held[idea.instance_id] === true;
+        if (data.current) data.current.held = held[data.current.instance_id] === true;
     }
 
     function renderEmptyTotal() {
@@ -392,11 +464,7 @@
     // MARK: fetch + poll
     async function fetchQueue() {
         const response = await fetch('/api/ideas');
-        if (!response.ok) {
-            let reason = '';
-            try { const body = await response.json(); if (body && body.reason) reason = body.reason; } catch { /* non-JSON body */ }
-            throw new Error(reason || `Server responded ${response.status}`);
-        }
+        if (!response.ok) throw new Error(await serverReason(response));
         return response.json();
     }
 
@@ -414,6 +482,7 @@
     function startPolling() {
         setInterval(refresh, pollSeconds * 1000);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+        if (engineBtn) engineBtn.addEventListener('click', toggleEngine);
         listEl.addEventListener('click', e => {
             const hit = e.target instanceof Element ? e.target : null;
             const stateBtn = hit?.closest('.idea-state-btn');
@@ -442,7 +511,7 @@
      * @property {string[]} [mini_subtasks]
      */
 
-    /** @returns {{ ideas: FixtureIdea[], paused: FixtureIdea[], current?: FixtureIdea }} */
+    /** @returns {{ ideas: FixtureIdea[], paused: FixtureIdea[], current?: FixtureIdea, engine_paused: boolean, project_pauses: Record<string, boolean> }} */
     function sanityFixture() {
         return {
             ideas: [
@@ -452,8 +521,17 @@
                 { id: 'b', text: 'did b', workflow_id: 'w', created_at: 200, last_executed_at: 500, instance_id: '/proj/y', state: 'idle', steps: 0 }
             ],
             paused: [{ id: 'p', text: 'park', workflow_id: 'w', created_at: 50, state: 'paused', instance_id: '/proj/x',
-                       steps: 2, mini_subtasks: ['paused one', 'paused two'] }]
+                       steps: 2, mini_subtasks: ['paused one', 'paused two'] }],
+            engine_paused: false,
+            project_pauses: {}
         };
+    }
+
+    // /proj/x held — ideas 'a' and 'p' dim; /proj/y keeps rotating
+    function sanityHeldFixture() {
+        const f = sanityFixture();
+        f.project_pauses = { '/proj/x': true };
+        return f;
     }
 
     function sanityRunningFixture() {
@@ -477,6 +555,12 @@
         mustThrow('an unknown state — no silent parking', () => assertQueueShape({ ...sanityFixture(), ideas: ideas.map(i => ({ ...i, state: 'archived' })) }));
         mustThrow('a steps count smaller than its window', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[1], steps: 1 }] }));
         mustThrow('a missing required key', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: undefined }] }));
+        mustThrow('a missing engine flag', () => { const f = sanityFixture(); delete f.engine_paused; assertQueueShape(f); });
+        mustThrow('a non-boolean engine flag', () => assertQueueShape({ ...sanityFixture(), engine_paused: 'yes' }));
+        mustThrow('a missing project-pauses map', () => { const f = sanityFixture(); delete f.project_pauses; assertQueueShape(f); });
+        mustThrow('a null project-pauses map', () => assertQueueShape({ ...sanityFixture(), project_pauses: null }));
+        mustThrow('an array-shaped project-pauses map', () => assertQueueShape({ ...sanityFixture(), project_pauses: [] }));
+        mustThrow('a non-boolean value in the project-pauses map', () => assertQueueShape({ ...sanityFixture(), project_pauses: { '/p': 'yes' } }));
         console.log('OK: checkWireGate');
     }
 
@@ -525,7 +609,7 @@
         const strip = card.querySelector('.idea-step-strip--executing');
         console.assert(!!strip, 'running: the latest-step strip renders');
         console.assert(strip.getAttribute('role') === 'status', 'running: the arriving sentence is announced once');
-        console.assert(strip.textContent.includes('“Wire the toggle”'), 'running: the newest mini-task rides verbatim, quoted');
+        console.assert(strip.textContent.includes('“Wire the toggle”'), 'running: the newest micro-task rides verbatim, quoted');
         console.assert(card.querySelector('.idea-card-date').textContent.startsWith('since'), 'running: the live card reads "since" (the claim time)');
         const toggle = card.querySelector('.idea-steps-toggle');
         console.assert(!!toggle && toggle.textContent.includes('2 more'), 'running: the toggle counts the steps the strip does not own');
@@ -581,6 +665,35 @@
         expandedIdeas.delete('c');
         host.remove();
         console.log('OK: checkTrail');
+    }
+
+    // The project hold: matching instance_id dims + chips the card; a non-held idea never wears the chip; the paint survives a same-position poll.
+    function checkHeldPaint() {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const fixture = sanityHeldFixture();
+        markHeld(fixture);
+        const heldCard = paintedCard(fixture.ideas[0], 'next');
+        host.append(heldCard);
+        console.assert(heldCard.classList.contains('idea-card--held'), 'held: the card dims');
+        console.assert(heldCard.querySelector('.idea-slot-badge--held')?.textContent.includes('HELD'), 'held: the chip names the state');
+        console.assert(heldCard.classList.contains('idea-card--next'), 'held: the lane class survives alongside');
+        const rotaCard = paintedCard(fixture.ideas[1], 'rot');
+        console.assert(!rotaCard.classList.contains('idea-card--held') && !rotaCard.querySelector('.idea-slot-badge--held'),
+            'held: a rotating project\'s idea never wears the hold');
+        heldCard.querySelector('.idea-slot-badge--held').dataset.sentinel = 'alive';
+        const again = sanityHeldFixture();
+        markHeld(again);
+        paintedCard(again.ideas[0], 'next');
+        console.assert(heldCard.querySelector('.idea-slot-badge--held').dataset.sentinel === 'alive',
+            'held: an unchanged poll keeps the chip element');
+        const released = sanityFixture();
+        markHeld(released);
+        paintedCard(released.ideas[0], 'next');
+        console.assert(!heldCard.classList.contains('idea-card--held') && !heldCard.querySelector('.idea-slot-badge--held'),
+            'held: releasing the project unpaints chip and dim');
+        host.remove();
+        console.log('OK: checkHeldPaint');
     }
 
     function checkSettledLanes() {
@@ -695,13 +808,59 @@
         console.log('OK: checkTagCounts');
     }
 
-    function runSanityChecks() {
+    function checkEnginePaint() {
+        if (!engineBtn) { console.log('OK: checkEnginePaint (no button on this page)'); return; }
+        paintEngine(sanityFixture());
+        console.assert(!engineBtn.hidden, 'engine: the button paints visible');
+        console.assert(engineBtn.textContent === '⏸ pause engine', `engine: running offers pause — got ${engineBtn.textContent}`);
+        console.assert(engineBtn.getAttribute('aria-pressed') === 'false', 'engine: aria-pressed tracks the flag');
+        const finishing = sanityRunningFixture();
+        finishing.engine_paused = true;
+        paintEngine(finishing);
+        console.assert(engineBtn.textContent.includes('finishing current turn'), `engine: paused with a live claim says finishing — got ${engineBtn.textContent}`);
+        console.assert(engineBtn.getAttribute('aria-pressed') === 'true', 'engine: paused sets aria-pressed');
+        const parked = sanityFixture();
+        parked.engine_paused = true;
+        paintEngine(parked);
+        console.assert(engineBtn.textContent.includes('paused') && !engineBtn.textContent.includes('finishing'),
+            `engine: paused with no claim says paused — got ${engineBtn.textContent}`);
+        console.log('OK: checkEnginePaint');
+    }
+
+    // A rejected fetch must never leave a lever disabled — stub fetch+alert, click, check.
+    async function checkToggleResets() {
+        const realFetch = window.fetch, realAlert = window.alert;
+        let alerts = 0;
+        window.fetch = () => Promise.reject(new Error('network down'));
+        window.alert = () => { alerts += 1; };
+        try {
+            const ideaBtn = document.createElement('button');
+            ideaBtn.dataset.instance = '/proj/x';
+            ideaBtn.dataset.id = 'a';
+            ideaBtn.dataset.action = 'pause';
+            await toggleIdeaState(ideaBtn);
+            console.assert(!ideaBtn.disabled, 'toggle: a rejected per-idea POST re-enables the lever');
+            if (engineBtn) {
+                engineBtn.disabled = false;
+                await toggleEngine();
+                console.assert(!engineBtn.disabled, 'engine: a rejected engine POST re-enables the lever');
+            }
+            console.assert(alerts === (engineBtn ? 2 : 1), `toggle: each failure asks for attention — got ${alerts}`);
+        } finally {
+            window.fetch = realFetch;
+            window.alert = realAlert;
+        }
+        console.log('OK: checkToggleResets');
+    }
+
+    async function runSanityChecks() {
         checkWireGate();
         checkLaneSplit();
         checkCardPaint();
         checkBeaconOnCurrentEntry();
         checkRunningPaint();
         checkStateButtons();
+        checkHeldPaint();
         checkTrail();
         checkSettledLanes();
         checkSingleStepLedger();
@@ -710,6 +869,8 @@
         checkDrawerSurvivesPoll();
         checkToggleRepaint();
         checkTagCounts();
+        checkEnginePaint();
+        await checkToggleResets();
         console.log('All ideas-queue sanity checks passed.');
     }
 

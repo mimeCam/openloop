@@ -274,6 +274,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     async function fetchInstances(isAutoRefresh = false) {
         console.log('DEBUG: fetchInstances called, isAutoRefresh:', isAutoRefresh);
+        refreshIdeasEngine(); // fire-and-forget — self-guarded, paints only the toolbar chip; must ride EVEN the early return below, or an open editor stales the lever for the whole session
         if (isAutoRefresh && (currentInlineEditor || expandedInstances.size > 0)) {
             console.log('DEBUG: Skipping fetch due to inline editor or expanded instances');
             return;
@@ -450,6 +451,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 graphMcpAuthMissing: instanceData.graphMcpAuthMissing || 0,
                 dbSizeBytes: instanceData.dbSizeBytes || 0,
                 needsClean: instanceData.needsClean === true,
+                ideasPaused: instanceData.ideasPaused === true,
                 depth: depth,
                 rootPath: rootPath,
                 parentPath: parentMap[path] || null,
@@ -658,7 +660,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         const badgesRowHtml = (personaCountHtml || workflowCountHtml || manualBadgesHtml || childCountHtml || mcpWarnHtml || dbSizeHtml)
-            ? `<div class="instance-badges">${getGraphLinkHtml(instance.fullPath)}${getIdeasLinkHtml()}${mcpWarnHtml}${getNotificationsBadgeHtml(instance.fullPath, instance.unreadNotifications)}${personaCountHtml}${workflowCountHtml}${manualBadgesHtml}${childCountHtml}${dbSizeHtml}</div>`
+            ? `<div class="instance-badges">${getGraphLinkHtml(instance.fullPath)}${getIdeasControlHtml(instance)}${mcpWarnHtml}${getNotificationsBadgeHtml(instance.fullPath, instance.unreadNotifications)}${personaCountHtml}${workflowCountHtml}${manualBadgesHtml}${childCountHtml}${dbSizeHtml}</div>`
             : '';
 
         const iconSaturation = Math.max(25, 50 - depth * 8);
@@ -1560,8 +1562,60 @@ document.addEventListener('DOMContentLoaded', function() {
     let ideaDrafts = {};    // instance path → { text, workflowId } — saved only with a workflow choice; survives the 30s grid re-render
     let ideaWorkflows = {}; // instance path → own workflows (undefined = not fetched yet)
 
-    function getIdeasLinkHtml() {
-        return `<a class="ideas-link" href="/ideas.html" target="_blank" rel="noopener noreferrer" title="The machine-wide idea queue (opens in a new tab)">${ideaBulbSvg} Ideas ↗</a>`;
+    // ── Project ideas hold — the per-cell lever. The old ideas-link slot, turned split control:
+    //    [💡 Ideas] holds/releases THIS project's ideas, [↗] opens the queue deep-linked to it.
+    function ideasToggleTitle(paused) {
+        return paused
+            ? "This project's ideas are held — no new turns for them until resumed; a turn already running finishes first. Other projects keep rotating. Click to resume."
+            : "Hold this project's ideas — no new turns for them until resumed; other projects keep rotating. Click to hold.";
+    }
+
+    function getIdeasControlHtml(instance) {
+        const paused = instance.ideasPaused === true;
+        return `<span class="ideas-control${paused ? ' paused' : ''}">
+            <button type="button" class="ideas-toggle" data-instance-path="${escapeHtml(instance.fullPath)}"
+                aria-pressed="${paused}" title="${ideasToggleTitle(paused)}">${ideaBulbSvg} <span class="ideas-toggle-label">${paused ? 'Ideas ⏸' : 'Ideas'}</span></button>
+            <a class="ideas-queue-link" href="/ideas.html?instance=${encodeURIComponent(instance.fullPath)}" target="_blank" rel="noopener noreferrer"
+                title="This project's ideas in the machine-wide queue (opens in a new tab)">↗</a>
+        </span>`;
+    }
+
+    function paintIdeasToggle(btn, paused) {
+        btn.setAttribute('aria-pressed', String(paused));
+        btn.title = ideasToggleTitle(paused);
+        const label = btn.querySelector('.ideas-toggle-label');
+        if (label) label.textContent = paused ? 'Ideas ⏸' : 'Ideas';
+        btn.closest('.ideas-control')?.classList.toggle('paused', paused);
+    }
+
+    async function refreshProjectIdeas(btn) {
+        try {
+            const response = await fetch(`/api/instances/${encodeURIComponent(btn.dataset.instancePath)}/ideas/engine`);
+            if (!response.ok) return;
+            const data = await response.json();
+            if (typeof data.paused !== 'boolean') return;
+            paintIdeasToggle(btn, data.paused);
+        } catch { /* keep the last paint — the 30s cycle re-renders from the instance list */ }
+    }
+
+    async function toggleProjectIdeas(btn) {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        const action = btn.getAttribute('aria-pressed') === 'true' ? 'resume' : 'pause';
+        try {
+            const response = await fetch(`/api/instances/${encodeURIComponent(btn.dataset.instancePath)}/ideas/engine/${action}`, { method: 'POST' });
+            if (!response.ok) {
+                // statusText is empty over HTTP/2 — carry the server's own "reason"
+                let reason = '';
+                try { const body = await response.json(); if (body && body.reason) reason = body.reason; } catch { /* non-JSON body */ }
+                throw new Error(reason || `Server responded ${response.status}`);
+            }
+            await refreshProjectIdeas(btn); // repaint from the server — a fast second click must not read a stale aria-pressed
+        } catch (e) {
+            alert(`Could not ${action === 'pause' ? 'hold' : 'resume'} this project's ideas — ${e.message}. Nothing changed.`);
+        } finally {
+            btn.disabled = false;
+        }
     }
 
     function ideaCaptureRowHtml(path) {
@@ -1796,6 +1850,56 @@ updates with the instance list, every ${instancePollSeconds} s`;
         if (total > 0 && lastRunningTotal === 0) popOnce(badge);
         lastRunningTotal = total;
     }
+
+    // ── Ideas engine pause — the machine-level lever ("no new turns"; a turn in flight finishes) ──
+    const ideasEngineBtn = document.getElementById('ideas-engine-btn');
+    const ideasEngineLabel = document.getElementById('ideas-engine-label');
+    let ideasEngineKnown = false; // unknown until the first fetch lands — the button stays hidden
+
+    function paintIdeasEngine(paused) {
+        if (!ideasEngineBtn || !ideasEngineLabel) return;
+        ideasEngineBtn.hidden = false;
+        ideasEngineKnown = true;
+        ideasEngineBtn.setAttribute('aria-pressed', String(paused));
+        ideasEngineLabel.textContent = paused ? 'Ideas paused' : 'Ideas';
+        ideasEngineBtn.title = paused
+            ? 'Ideas engine paused on this machine — no new turns start; a turn already running finishes first. Click to resume.'
+            : 'Ideas engine — tends the machine-wide idea queue 24/7. Click to pause (no new turns start; a running turn finishes first).';
+    }
+
+    // TODO: dedicated 30 s engine-flag timer + visibilitychange refresh + BroadcastChannel('openloop-engine') cross-tab convergence — Tanya's UX spec §8.5.
+    async function refreshIdeasEngine() {
+        if (!ideasEngineBtn) return;
+        try {
+            const response = await fetch('/api/ideas/engine');
+            if (!response.ok) return;
+            const data = await response.json();
+            if (typeof data.paused !== 'boolean') return;
+            paintIdeasEngine(data.paused);
+        } catch { /* keep the last paint — the 30s cycle retries */ }
+    }
+
+    async function toggleIdeasEngine() {
+        if (!ideasEngineKnown || ideasEngineBtn.disabled) return;
+        ideasEngineBtn.disabled = true;
+        const action = ideasEngineBtn.getAttribute('aria-pressed') === 'true' ? 'resume' : 'pause';
+        try {
+            const response = await fetch(`/api/ideas/engine/${action}`, { method: 'POST' });
+            if (!response.ok) {
+                // statusText is empty over HTTP/2 — carry the server's own "reason"
+                let reason = '';
+                try { const body = await response.json(); if (body && body.reason) reason = body.reason; } catch { /* non-JSON body */ }
+                throw new Error(reason || `Server responded ${response.status}`);
+            }
+            await refreshIdeasEngine();
+        } catch (e) {
+            alert(`Could not ${action} the ideas engine — ${e.message}.`);
+        } finally {
+            ideasEngineBtn.disabled = false;
+        }
+    }
+
+    ideasEngineBtn?.addEventListener('click', toggleIdeasEngine);
 
     function getPersonaCountHtml(path, state, totalFromFetch) {
         const total = totalFromFetch !== undefined ? totalFromFetch : (personaCache[path] !== undefined ? personaCache[path] : 0);
@@ -2156,6 +2260,14 @@ updates with the instance list, every ${instancePollSeconds} s`;
         if (ideaPickerTrigger) {
             e.stopPropagation();
             toggleIdeaPicker(ideaPickerTrigger.closest('.idea-picker'));
+            return;
+        }
+
+        // the per-cell ideas lever — must never fall through to the row's expand/collapse
+        const ideasToggleBtn = e.target.closest('.ideas-toggle');
+        if (ideasToggleBtn) {
+            e.stopPropagation();
+            toggleProjectIdeas(ideasToggleBtn);
             return;
         }
 
@@ -4139,9 +4251,82 @@ updates with the instance list, every ${instancePollSeconds} s`;
         console.log('OK: checkIdeaCaptureRow');
     }
 
-    function runAppSanityChecks() {
-        checkBindArmedDelete();
+    // The engine toolbar lever: unknown no-ops + stays hidden; a rejected POST never leaves it disabled — fetch+alert stubbed, hermetic.
+    async function checkEngineToolbar() {
+        if (!ideasEngineBtn || !ideasEngineLabel) { console.log('OK: checkEngineToolbar (no button on this page)'); return; }
+        const realFetch = window.fetch, realAlert = window.alert;
+        let alerts = 0;
+        window.fetch = () => Promise.reject(new Error('network down'));
+        window.alert = () => { alerts += 1; };
+        try {
+            ideasEngineKnown = false;
+            ideasEngineBtn.hidden = true;
+            ideasEngineBtn.disabled = false;
+            await toggleIdeasEngine();
+            console.assert(ideasEngineBtn.hidden && !ideasEngineKnown, 'engine: unknown no-ops — invisible, never POSTs');
+            paintIdeasEngine(false);
+            console.assert(!ideasEngineBtn.hidden && ideasEngineLabel.textContent === 'Ideas'
+                && ideasEngineBtn.getAttribute('aria-pressed') === 'false', 'engine: running paints visible + labelled');
+            paintIdeasEngine(true);
+            console.assert(ideasEngineLabel.textContent === 'Ideas paused'
+                && ideasEngineBtn.getAttribute('aria-pressed') === 'true', 'engine: paused swaps label + aria');
+            await toggleIdeasEngine();
+            console.assert(!ideasEngineBtn.disabled && alerts === 1, 'engine: a rejected POST re-enables + alerts');
+        } finally {
+            window.fetch = realFetch;
+            window.alert = realAlert;
+        }
+        console.log('OK: checkEngineToolbar');
+    }
+
+    // The per-cell ideas lever: split control anatomy, paint flip, and a rejected POST never leaves it disabled — fetch+alert stubbed, hermetic.
+    async function checkIdeasCellToggle() {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const path = '/proj/x';
+        host.innerHTML = getIdeasControlHtml({ fullPath: path, ideasPaused: false });
+        const control = host.querySelector('.ideas-control');
+        const btn = host.querySelector('.ideas-toggle');
+        const queueLink = host.querySelector('.ideas-queue-link');
+        console.assert(!!btn && !!queueLink, 'cell: the control is a toggle + a queue deep link');
+        console.assert(btn.dataset.instancePath === path && btn.getAttribute('aria-pressed') === 'false',
+            'cell: the POST target rides as data, the state as aria-pressed');
+        console.assert(queueLink.getAttribute('href') === `/ideas.html?instance=${encodeURIComponent(path)}`,
+            'cell: the deep link points at this project in the queue');
+        console.assert(!control.classList.contains('paused') && btn.textContent.includes('Ideas') && !btn.textContent.includes('⏸'),
+            'cell: rotating paints the plain label');
+        paintIdeasToggle(btn, true);
+        console.assert(control.classList.contains('paused') && btn.getAttribute('aria-pressed') === 'true'
+            && btn.textContent.includes('⏸') && btn.title.includes('held'),
+            'cell: held paints amber class + label + aria + title');
+        paintIdeasToggle(btn, false);
+        console.assert(!control.classList.contains('paused') && !btn.textContent.includes('⏸'), 'cell: resume paints back');
+        const realFetch = window.fetch, realAlert = window.alert;
+        let alerts = 0, posted = '';
+        window.fetch = (url) => { posted = url; return Promise.reject(new Error('network down')); };
+        window.alert = () => { alerts += 1; };
+        try {
+            btn.disabled = false;
+            await toggleProjectIdeas(btn);
+            console.assert(posted.includes(`/api/instances/${encodeURIComponent(path)}/ideas/engine/pause`),
+                `cell: an unheld project POSTs pause — got ${posted}`);
+            console.assert(!btn.disabled && alerts === 1, 'cell: a rejected POST re-enables + alerts');
+            paintIdeasToggle(btn, true);
+            await toggleProjectIdeas(btn);
+            console.assert(posted.includes('/ideas/engine/resume'), 'cell: a held project POSTs resume');
+        } finally {
+            window.fetch = realFetch;
+            window.alert = realAlert;
+        }
+        host.remove();
+        console.log('OK: checkIdeasCellToggle');
+    }
+
+    async function runAppSanityChecks() {
+        await checkBindArmedDelete();
         checkIdeaCaptureRow();
+        await checkEngineToolbar();
+        await checkIdeasCellToggle();
         console.log('All app sanity checks passed.');
     }
 

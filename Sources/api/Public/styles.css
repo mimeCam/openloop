@@ -54,6 +54,13 @@
     box-sizing: border-box;
 }
 
+/* The hidden attribute must always win — any author `display` (.icon-btn's flex,
+.idea-engine-btn's inline-flex, .idea-trail's block) otherwise defeats the UA rule,
+painting controls visible before their first read (both engine chips, open trails). */
+[hidden] {
+    display: none !important;
+}
+
 body {
     font-family: var(--font-body);
     background: var(--bg-gradient);
@@ -176,6 +183,17 @@ body {
 
 .countdown.paused {
     opacity: 0.5;
+}
+
+/* Ideas engine toggle (toolbar) — amber when paused, the queue page's pause language */
+.ideas-engine-btn[aria-pressed="true"] {
+    border-color: rgba(180, 83, 9, 0.45);
+    background: rgba(180, 83, 9, 0.08);
+    color: #b45309;
+}
+
+@media (max-width: 768px) {
+    .ideas-engine-btn { min-height: 44px; min-width: 44px; } /* the 44px hit-area contract — same as the /ideas.html twin */
 }
 
 .app-title {
@@ -923,34 +941,86 @@ body {
     .idea-picker.open .idea-picker-menu { animation: none; }
 }
 
-/* Ideas badge — the green identity trio on .graph-link's pill geometry */
-.ideas-link {
-    font-size: 13px;
-    color: #16a34a;
+/* Ideas control — the old ideas-link slot, turned split control: [💡 Ideas] holds/releases
+   this project's ideas, [↗] deep-links them in the queue. The green identity trio on
+   .graph-link's pill geometry; amber when held — the toolbar engine button's pause language. */
+.ideas-control {
     flex-shrink: 0;
     display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    background: rgba(34, 197, 94, 0.08);
-    padding: 6px 14px;
+    align-items: stretch;
     border-radius: var(--radius-full);
-    font-weight: 500;
     border: 1px solid rgba(34, 197, 94, 0.12);
-    text-decoration: none;
-    cursor: pointer;
-    transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+    background: rgba(34, 197, 94, 0.08);
+    transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
 }
 
-.ideas-link:hover {
+.ideas-control:hover {
     background: rgba(34, 197, 94, 0.16);
     border-color: rgba(34, 197, 94, 0.28);
-    color: #15803d; /* green-700 keeps ≥4.5:1 as the wash darkens */
     transform: translateY(-1px);
 }
 
-.ideas-link:focus-visible {
+.ideas-toggle,
+.ideas-queue-link {
+    display: inline-flex;
+    align-items: center;
+    color: #16a34a;
+    background: none;
+    border: none;
+    text-decoration: none;
+    cursor: pointer;
+    font-weight: 500;
+    transition: color var(--transition-fast);
+}
+
+.ideas-toggle {
+    gap: 5px;
+    padding: 6px 10px 6px 14px;
+    font-size: 13px;
+    font-family: inherit;
+}
+
+.ideas-queue-link {
+    padding: 6px 12px 6px 8px;
+    font-size: 13px;
+    border-left: 1px solid rgba(34, 197, 94, 0.12); /* the split line inside the pill */
+}
+
+.ideas-toggle:hover,
+.ideas-queue-link:hover {
+    color: #15803d; /* green-700 keeps ≥4.5:1 as the wash darkens */
+}
+
+.ideas-toggle:focus-visible,
+.ideas-queue-link:focus-visible {
     outline: 2px solid #16a34a;
-    outline-offset: 2px;
+    outline-offset: -2px;
+}
+
+.ideas-toggle:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* held — amber, same as the toolbar engine button and /ideas.html's chip */
+.ideas-control.paused,
+.ideas-control.paused:hover {
+    background: rgba(180, 83, 9, 0.08);
+    border-color: rgba(180, 83, 9, 0.45);
+}
+
+.ideas-control.paused .ideas-toggle,
+.ideas-control.paused .ideas-queue-link {
+    color: #b45309; /* amber-800 — AA on the amber wash */
+}
+
+.ideas-control.paused .ideas-queue-link {
+    border-left-color: rgba(180, 83, 9, 0.25);
+}
+
+.ideas-control.paused .ideas-toggle:hover,
+.ideas-control.paused .ideas-queue-link:hover {
+    color: #92400e;
 }
 
 @media (max-width: 768px) {
@@ -961,6 +1031,7 @@ body {
     .idea-submit-btn { width: 44px; height: 44px; }
     .idea-bulb { top: 23px; }
     .idea-saved-note { top: 21px; }
+    .ideas-toggle, .ideas-queue-link { min-height: 44px; } /* the 44px hit-area contract */
 }
 
 .manual-count-active {

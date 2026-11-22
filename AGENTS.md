@@ -10,6 +10,4 @@ There are 3 core components:
 `runner` runs a provided worflow that `openloop` sends to it.
 `api` implements a minimal flight control: HTTP API + web frontend (website). It allows for inspection of all openloop instances, workflows each instance executed, and logs for the workflow. Instance in this context means an instance of `openloop`: users run openloop inside project folders, hence there may be many instances running concurrently on the same computer. One instance is responsible for executing workflows in its containing folder.
 
-`ideas`: raw ideas are recorded per instance (`.openloop/ideas/`); a machine-wide 24/7 round-robin tends them one at a time — `GET /api/ideas` + `/ideas.html` show the queue.
-
 There is also `shared` library which contains a lot of all reusable code. Before writting the first line of code familiarize yourself with whats available in it.

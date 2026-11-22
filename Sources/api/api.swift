@@ -153,6 +153,18 @@ private func configure(_ app: Application) async throws {
     instances.grouped(":id", "ideas").post { req async throws in
         try await IdeaHandler().create(req: req)
     }
+    // The project-level ideas lever. "engine" is a fixed word under the :iid
+    // wildcard below: routing-kit resolves constants before parameters, and
+    // idea ids are UUIDs — the literal word never names an idea.
+    instances.grouped(":id", "ideas", "engine").get { req async throws in
+        try await IdeaHandler().projectEngineState(req: req)
+    }
+    instances.grouped(":id", "ideas", "engine").post("pause") { req async throws in
+        try await IdeaHandler().projectEnginePause(req: req)
+    }
+    instances.grouped(":id", "ideas", "engine").post("resume") { req async throws in
+        try await IdeaHandler().projectEngineResume(req: req)
+    }
     instances.grouped(":id", "ideas", ":iid").post("pause") { req async throws in
         try await IdeaHandler().pause(req: req)
     }
@@ -203,6 +215,16 @@ private func configure(_ app: Application) async throws {
     // Graph endpoints
     api.get("ideas") { req async throws in
         try await IdeaHandler().getQueue(req: req)
+    }
+    // The machine-level ideas-engine lever: pause = "no new turns"; a turn in flight runs to its end.
+    api.get("ideas", "engine") { req async throws in
+        try await IdeaHandler().engineState(req: req)
+    }
+    api.post("ideas", "engine", "pause") { req async throws in
+        try await IdeaHandler().enginePause(req: req)
+    }
+    api.post("ideas", "engine", "resume") { req async throws in
+        try await IdeaHandler().engineResume(req: req)
     }
     api.get("agents") { req async throws in
         try await GraphHandler().agents(req: req)

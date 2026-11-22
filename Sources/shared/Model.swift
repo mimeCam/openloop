@@ -97,16 +97,14 @@ public extension IdeaState {
     }
 }
 
-/// `createdAt`/`lastExecutedAt` are reference-date Doubles — unix ms exists only at the API edge.
-/// `state`/`lastExecutedAt`/`miniSubtasks` are `var` — the executor's claim/append/release
-/// load-modify-save and the pause/resume routes are the writers.
+/// `createdAt`/`lastExecutedAt` are reference-date Doubles (unix ms only at the API edge); the `var`s are the load-modify-save writers' seats.
 public struct Idea: Codable {
     public let text: String
     public let workflowId: String
     public let createdAt: Double
     public var state: IdeaState
     public var lastExecutedAt: Double?
-    /// The agent-decided mini-tasks already worked on, oldest first — the file itself is the full history.
+    /// The agent-decided micro-tasks already worked on, oldest first — the file itself is the full history.
     public var miniSubtasks: [String]
 
     public init(text: String, workflowId: String, createdAt: Double,
@@ -124,9 +122,7 @@ public struct Idea: Codable {
         case text, workflowId, createdAt, state, lastExecutedAt, miniSubtasks
     }
 
-    /// Legacy migration: a missing `state` key decodes as `.idle` (and the old
-    /// value "active" reads as idle); a missing `mini_subtasks` decodes as
-    /// `[]`; an unknown state VALUE throws.
+    /// Legacy migration: missing `state` key (or the old value "active") decodes idle; missing `mini_subtasks` decodes `[]`; an unknown state VALUE throws.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         text = try c.decode(String.self, forKey: .text)
@@ -135,6 +131,22 @@ public struct Idea: Codable {
         state = try IdeaState.fromDisk(try c.decodeIfPresent(String.self, forKey: .state))
         lastExecutedAt = try c.decodeIfPresent(Double.self, forKey: .lastExecutedAt)
         miniSubtasks = try c.decodeIfPresent([String].self, forKey: .miniSubtasks) ?? []
+    }
+}
+
+// MARK: -
+
+/// The ideas-pause flag's SHAPE — two seats, one name (`state-ideas.json5`):
+/// the machine-level engine flag at `~/.local/state/openloop/state-ideas.json5`
+/// (missing file = `paused: false` — a fresh machine never starts paused; survives
+/// api restarts) and the per-project hold at `<project>/.openloop/state-ideas.json5`
+/// (deliberately NOT gitignored — it travels with the project like its ideas do).
+public struct IdeaEngineState: Codable, Sendable {
+
+    public let paused: Bool
+
+    public init(paused: Bool) {
+        self.paused = paused
     }
 }
 

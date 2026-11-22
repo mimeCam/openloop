@@ -20,6 +20,7 @@
                 display: flex;
                 align-items: center;
                 gap: 12px;
+                flex-wrap: wrap; /* the engine chip's nowrap label must wrap the row, not overflow it */
             }
             .ideas-back-link {
                 color: var(--text-muted);
@@ -45,6 +46,33 @@
                 font-size: 11px;
                 font-family: var(--font-mono);
                 font-weight: 500;
+            }
+            /* the machine-level engine lever — amber when paused, the page's pause language */
+            .idea-engine-btn {
+                font-family: var(--font-mono);
+                font-size: 11px;
+                color: var(--text-muted);
+                background: var(--bg-secondary);
+                border: 1px solid var(--border-light);
+                border-radius: var(--radius-full);
+                padding: 2px 10px;
+                cursor: pointer;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                line-height: 1.4;
+                white-space: nowrap;
+            }
+            .idea-engine-btn:hover { color: var(--accent-primary); border-color: var(--accent-primary); }
+            .idea-engine-btn:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+            .idea-engine-btn:disabled { opacity: 0.5; cursor: default; }
+            .idea-engine-btn[aria-pressed="true"] {
+                color: #b45309; /* amber-800 — AA on the amber wash */
+                background: rgba(180, 83, 9, 0.08);
+                border-color: rgba(180, 83, 9, 0.45);
+            }
+            @media (max-width: 768px) {
+                .idea-engine-btn { min-height: 44px; } /* the 44px hit-area contract */
             }
             .ideas-column {
                 max-width: 720px;
@@ -274,6 +302,13 @@
                 background: var(--bg-secondary);
                 border: 1px solid var(--border-light);
             }
+            /* the project hold — same amber language as the engine chip; the card dims but stays in lane order */
+            .idea-slot-badge--held {
+                color: #b45309; /* amber-800 — AA on the amber wash */
+                background: rgba(180, 83, 9, 0.08);
+                border: 1px solid rgba(180, 83, 9, 0.45);
+            }
+            .idea-card--held .idea-card-text { color: var(--text-muted); }
             .idea-seat-idle {
                 border: 1px dashed var(--border-medium);
                 border-radius: var(--radius-md);
@@ -370,7 +405,7 @@
                 .ideas-column { padding: 16px; }
                 .idea-card-meta { flex-direction: column; align-items: flex-start; }
                 .idea-steps-toggle { min-height: 44px; min-width: 44px; justify-content: center; } /* the 44px hit-area contract */
-                .idea-state-btn { min-height: 44px; }
+                .idea-state-btn { min-height: 44px; min-width: 44px; } /* both axes — a 44x~24px target is half a promise */
             }
         </style>
     </head>
@@ -382,6 +417,7 @@
                 Ideas
             </span>
             <span class="tag" id="queueTag" aria-live="polite"></span>
+            <button type="button" class="idea-engine-btn" id="engineBtn" hidden aria-pressed="false"></button>
         </div>
         <main class="ideas-column" id="ideasList">
             <div class="ideas-empty"><div class="ideas-empty-title">Loading…</div></div>
