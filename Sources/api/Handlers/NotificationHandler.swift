@@ -28,7 +28,7 @@ struct NotificationHandler: Sendable {
         let items = try Notifications.list(limit: limit, at: instancePath)
         return NotificationsResponse(
             items: try await contents(for: items, at: instancePath),
-            unread_count: items.filter { !$0.read }.count
+            unreadCount: items.filter { !$0.read }.count
         )
     }
 
@@ -64,15 +64,15 @@ private extension NotificationHandler {
         NotificationContent(
             id: n.refId,
             kind: n.kind,
-            instance_path: instancePath,
+            instancePath: instancePath,
             session: sessionRef(of: n),
-            workflow_id: n.workflowId,
-            node_id: n.nodeId,
+            workflowId: n.workflowId,
+            nodeId: n.nodeId,
             title: try await title(of: n, at: instancePath),
             prompt: n.prompt,
             success: n.success,
             took: n.took,
-            ended_at: unixMs(n.endedAt),
+            endedAt: unixMs(n.endedAt),
             read: n.read
         )
     }
@@ -124,20 +124,33 @@ extension NotificationHandler {
     struct NotificationContent: Content, Sendable {
         var id: String
         var kind: String
-        var instance_path: String
+        var instancePath: String
         var session: String?
-        var workflow_id: String?
-        var node_id: String?
+        var workflowId: String?
+        var nodeId: String?
         var title: String
         var prompt: String?
         var success: Bool
         var took: Int?
-        var ended_at: Int64
+        var endedAt: Int64
         var read: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case id, kind, session, title, prompt, success, took, read
+            case instancePath = "instance_path"
+            case workflowId = "workflow_id"
+            case nodeId = "node_id"
+            case endedAt = "ended_at"
+        }
     }
 
     struct NotificationsResponse: Content, Sendable {
         var items: [NotificationContent]
-        var unread_count: Int
+        var unreadCount: Int
+
+        enum CodingKeys: String, CodingKey {
+            case items
+            case unreadCount = "unread_count"
+        }
     }
 }

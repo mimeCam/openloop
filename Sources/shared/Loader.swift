@@ -173,6 +173,16 @@ public extension FileLoader {
         return try? dec.decode(IdeaEngineState.self, from: data)
     }
 
+    /// One retry beats one miss: the first read may hit another writer's flock'd write window
+    /// (`File.read()` is LOCK_SH|LOCK_NB) — sleep briefly, read once more, then answer nil.
+    static func withReadRetry<T: Sendable>(
+        _ delayMs: Int64 = 50, _ read: @Sendable () async -> T?
+    ) async -> T? {
+        if let first = await read() { return first }
+        try? await Task.sleep(for: .milliseconds(delayMs))
+        return await read()
+    }
+
     static func saveIdeaEngineState(_ state: IdeaEngineState, at fp: FilePath) async throws {
         let data = try enc.encode(state)
 
@@ -186,7 +196,6 @@ private func loadAtPath<T: Decodable>(_ fp: FilePath) async throws -> T {
     guard let data = await File(fp.string).read(), data.notEmpty else {
         assertionFailure("Failed to read json file contents: \(fp.string)")
         throw ValidationError("Failed to read json file contents: \(fp.string)")
-//        return nil
     }
 
     do {

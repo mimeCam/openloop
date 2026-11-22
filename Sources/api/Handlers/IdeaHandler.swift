@@ -7,15 +7,13 @@ import Foundation
 #endif
 import shared
 
-let miniSubtaskWindow = 10
-
 struct IdeaHandler: Sendable {
 
     func getAll(req: Request) async throws -> IdeaListResponse {
         let instancePath = try await req.validatedInstancePath()
         var ideas = try await collectIdeas(at: instancePath, logger: req.logger)
-        ideas.sort { $0.created_at > $1.created_at }
-        return IdeaListResponse(instance_id: instancePath, ideas: ideas)
+        ideas.sort { $0.createdAt > $1.createdAt }
+        return IdeaListResponse(instanceId: instancePath, ideas: ideas)
     }
 
     func getQueue(req: Request) async throws -> IdeaQueueResponse {
@@ -35,8 +33,8 @@ struct IdeaHandler: Sendable {
         assert(queue.count + paused.count + running.count == all.count,
                "every idea is queued, paused, or running")
         return IdeaQueueResponse(ideas: queue, paused: paused, current: running.first,
-                                 engine_paused: await IdeaExecutor.enginePaused(),
-                                 project_pauses: heldProjects)
+                                 enginePaused: await IdeaExecutor.enginePaused(),
+                                 projectPauses: heldProjects)
     }
 
     func create(req: Request) async throws -> IdeaResponse {
@@ -44,8 +42,8 @@ struct IdeaHandler: Sendable {
         let body = try req.content.decode(IdeaCreateRequest.self)
         let text = body.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.notEmpty else { throw Abort(.badRequest, reason: "Idea text is empty") }
-        try await ensureOwnWorkflow(body.workflow_id, at: instancePath)
-        return try await persist(text: text, workflowId: body.workflow_id, at: instancePath)
+        try await ensureOwnWorkflow(body.workflowId, at: instancePath)
+        return try await persist(text: text, workflowId: body.workflowId, at: instancePath)
     }
 
     // MARK: - Pause / resume (the web UI's lever on the rotation)
@@ -109,7 +107,7 @@ struct IdeaHandler: Sendable {
 
     // MARK: - The queue contract
 
-    /// Ascending (last_executed_at ?? created_at); the response array order IS the contract (llms.txt).
+    /// Ascending (lastExecutedAt ?? createdAt); the response array order IS the contract (llms.txt).
     func queueOrder(_ ideas: [IdeaInfo]) -> [IdeaInfo] {
         ideas.filter { inRotation($0.state) }
             .sorted { (queueKey($0), $0.id) < (queueKey($1), $1.id) }
@@ -117,11 +115,11 @@ struct IdeaHandler: Sendable {
 
     fileprivate func pausedIdeas(_ ideas: [IdeaInfo]) -> [IdeaInfo] {
         ideas.filter { $0.state == .paused }
-            .sorted { ($0.created_at, $0.id) > ($1.created_at, $1.id) }
+            .sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
     }
 
     private func queueKey(_ idea: IdeaInfo) -> Int64 {
-        idea.last_executed_at ?? idea.created_at
+        idea.lastExecutedAt ?? idea.createdAt
     }
 
     // MARK: - Private
@@ -134,8 +132,8 @@ struct IdeaHandler: Sendable {
         let idea = Idea(text: text, workflowId: workflowId, createdAt: Date().timeIntervalSinceReferenceDate)
         let id = UUID().uuidString
         try await FileLoader.saveIdea(idea, at: dir.appending("\(id).\(json)"))
-        return IdeaResponse(instance_id: instancePath, idea_id: id, text: idea.text,
-                            workflow_id: idea.workflowId, created_at: unixMs(idea.createdAt))
+        return IdeaResponse(instanceId: instancePath, ideaId: id, text: idea.text,
+                            workflowId: idea.workflowId, createdAt: idea.createdAt.refToUnixMs)
     }
 
     func collectIdeas(at instancePath: String, logger: Logger) async throws -> [IdeaInfo] {
@@ -164,11 +162,11 @@ struct IdeaHandler: Sendable {
 
     private func info(file: String, idea: Idea, wfNames: [String: String], at instancePath: String) -> IdeaInfo {
         IdeaInfo(id: String(file.dropLast(".\(json)".count)), text: idea.text,
-                 workflow_id: idea.workflowId, workflow_name: wfNames[idea.workflowId],
-                 created_at: unixMs(idea.createdAt), instance_id: instancePath,
-                 state: idea.state, last_executed_at: idea.lastExecutedAt.map(unixMs),
+                 workflowId: idea.workflowId, workflowName: wfNames[idea.workflowId],
+                 createdAt: idea.createdAt.refToUnixMs, instanceId: instancePath,
+                 state: idea.state, lastExecutedAt: idea.lastExecutedAt.map { $0.refToUnixMs },
                  steps: idea.miniSubtasks.count,
-                 mini_subtasks: idea.miniSubtasks.isEmpty ? nil : Array(idea.miniSubtasks.suffix(miniSubtaskWindow)))
+                 miniSubtasks: idea.miniSubtasks.wireWindow)
     }
 
     fileprivate func ownWorkflowNames(for instancePath: String) async throws -> [String: String] {
@@ -212,39 +210,55 @@ private func inRotation(_ state: IdeaState) -> Bool {
     }
 }
 
-/// Reference-date Double (on disk) → unix ms (API edge only) — house rule.
-private func unixMs(_ refDate: Double) -> Int64 {
-    Int64(Date(timeIntervalSinceReferenceDate: refDate).timeIntervalSince1970 * 1000)
-}
-
 extension IdeaHandler {
+    /// Swift-side camelCase; the wire keeps its snake_case keys via CodingKeys — the per-type twin of `.convertToSnakeCase` codecs.
     struct IdeaInfo: Content, Sendable {
         var id: String
         var text: String
-        var workflow_id: String
-        var workflow_name: String?
-        var created_at: Int64
-        var instance_id: String
+        var workflowId: String
+        var workflowName: String?
+        var createdAt: Int64
+        var instanceId: String
         var state: IdeaState
-        var last_executed_at: Int64?
-        /// Count of `mini_subtasks` on disk — feeds the collapsed steps toggle.
-        var steps: Int
-        /// The LAST ≤10 mini-subtasks (nil when none) — the same window the executor's prompt uses.
-        var mini_subtasks: [String]?
+        var lastExecutedAt: Int64?
+        var steps: Int // full on-disk count — miniSubtasks below is its windowed tail
+        /// The window's entries, each its task text + that micro-task's own verdict (nil until its turn lands).
+        var miniSubtasks: [MiniSubtask]?
+
+        enum CodingKeys: String, CodingKey {
+            case id, text, state, steps
+            case workflowId = "workflow_id"
+            case workflowName = "workflow_name"
+            case createdAt = "created_at"
+            case instanceId = "instance_id"
+            case lastExecutedAt = "last_executed_at"
+            case miniSubtasks = "mini_subtasks"
+        }
     }
 
     struct IdeaListResponse: Content, Sendable {
-        var instance_id: String
+        var instanceId: String
         var ideas: [IdeaInfo]
+
+        enum CodingKeys: String, CodingKey {
+            case ideas
+            case instanceId = "instance_id"
+        }
     }
 
     struct IdeaQueueResponse: Content, Sendable {
         var ideas: [IdeaInfo]
         var paused: [IdeaInfo]
         var current: IdeaInfo? // the idea whose file says running — any machine's executor claim
-        var engine_paused: Bool // this machine's engine-level pause (the /api/ideas/engine lever)
+        var enginePaused: Bool // this machine's engine-level pause (the /api/ideas/engine lever)
         /// instance path → true for every HELD project that has ideas (absent = rotating). Held ideas stay in `ideas` — clients dim them by matching instance_id.
-        var project_pauses: [String: Bool]
+        var projectPauses: [String: Bool]
+
+        enum CodingKeys: String, CodingKey {
+            case ideas, paused, current
+            case enginePaused = "engine_paused"
+            case projectPauses = "project_pauses"
+        }
     }
 
     struct IdeaEngineStateResponse: Content, Sendable {
@@ -253,15 +267,28 @@ extension IdeaHandler {
 
     private struct IdeaCreateRequest: Content, Sendable {
         var text: String
-        var workflow_id: String
+        var workflowId: String
+
+        enum CodingKeys: String, CodingKey {
+            case text
+            case workflowId = "workflow_id"
+        }
     }
 
     struct IdeaResponse: Content, Sendable {
-        var instance_id: String
-        var idea_id: String
+        var instanceId: String
+        var ideaId: String
         var text: String
-        var workflow_id: String
-        var created_at: Int64
+        var workflowId: String
+        var createdAt: Int64
+
+        enum CodingKeys: String, CodingKey {
+            case text
+            case instanceId = "instance_id"
+            case ideaId = "idea_id"
+            case workflowId = "workflow_id"
+            case createdAt = "created_at"
+        }
     }
 }
 
@@ -270,12 +297,12 @@ extension IdeaHandler {
 private let unixMsAtReferenceDate: Int64 = 978_307_200_000
 
 private func isolatedSanitySeedWorkflow(at dir: String) {
-    let wf = dir + "/.openloop/workflows/nightly-guard.\(json)"
+    let wf = FilePath(dir).appending(".openloop/workflows/nightly-guard.\(json)")
     try? FileManager.default.createDirectory(
-        atPath: (wf as NSString).deletingLastPathComponent, withIntermediateDirectories: true
+        atPath: wf.removingLastComponent().string, withIntermediateDirectories: true
     )
     try? "{name: \"Nightly guard\", desc: \"d\", every_secs: 0, agent: \"a\", ask: \"\", levels: [[]]}"
-        .write(toFile: wf, atomically: true, encoding: .utf8)
+        .write(toFile: wf.string, atomically: true, encoding: .utf8)
 }
 
 extension IdeaHandler {
@@ -289,7 +316,7 @@ extension IdeaHandler {
         try await isolatedSanityCheckDirShape(h, dir: dir)
         try await isolatedSanityCheckWorkflowGate(h, dir: dir)
         isolatedSanityCheckQueueOrder(h)
-        assert(unixMs(0) == unixMsAtReferenceDate, "reference-date → unix ms conversion")
+        assert(0.0.refToUnixMs == unixMsAtReferenceDate, "reference-date → unix ms conversion")
         print("OK. ISOLATED_RUN_IDEAS (api) completed.")
     }
 }
@@ -313,11 +340,64 @@ private func isolatedSanityCheckModelRoundtrip(dir: String) async throws {
         let back = try await FileLoader.loadIdeaAtPath(fresh)
         assert(back.state == state && back.lastExecutedAt == 2, "\(state.rawValue) survives the save/load trip")
     }
+    assert(old.miniSubtasks.isEmpty, "a legacy idea has no micro-tasks yet")
+    let failed = FilePath(dir).appending("failed.\(json)")
+    try await FileLoader.saveIdea(
+        Idea(text: "t", workflowId: "w", createdAt: 1,
+             miniSubtasks: [MiniSubtask(id: "s1", task: "the step", result: .failed)]), at: failed
+    )
+    let failedBack = try await FileLoader.loadIdeaAtPath(failed)
+    assert(failedBack.miniSubtasks == [MiniSubtask(id: "s1", task: "the step", result: .failed)],
+           "a micro-task's own verdict survives the save/load trip")
+    let stepped = FilePath(dir).appending("stepped.\(json)")
+    try await FileLoader.saveIdea(
+        Idea(text: "t", workflowId: "w", createdAt: 1,
+             miniSubtasks: [MiniSubtask(id: "s1", task: "did one", result: .ok),
+                            MiniSubtask(id: "s2", task: "boom", result: .failed),
+                            MiniSubtask(id: "s3", task: "in flight")]), // no verdict yet — the turn is still running
+        at: stepped
+    )
+    let steppedRaw = try String(contentsOfFile: stepped.string, encoding: .utf8)
+    assert(steppedRaw.contains("\"id\"") && steppedRaw.contains("\"task\"") && steppedRaw.contains("\"result\""),
+           "entries save as dicts — raw: \(steppedRaw)")
+    let steppedBack = try await FileLoader.loadIdeaAtPath(stepped)
+    assert(steppedBack.miniSubtasks == [MiniSubtask(id: "s1", task: "did one", result: .ok),
+                                         MiniSubtask(id: "s2", task: "boom", result: .failed),
+                                         MiniSubtask(id: "s3", task: "in flight")],
+           "each micro-task carries its OWN verdict through the trip")
+    let mixedDicts = FilePath(dir).appending("mixed-dicts.\(json)")
+    try "{text: \"x\", workflow_id: \"w\", created_at: 1.0, mini_subtasks: [{id: \"m1\", task: \"one\"}, {id: \"m2\", task: \"dict one\", result: \"ok\"}]}"
+        .write(toFile: mixedDicts.string, atomically: true, encoding: .utf8)
+    let mixed = try await FileLoader.loadIdeaAtPath(mixedDicts)
+    assert(mixed.miniSubtasks == [MiniSubtask(id: "m1", task: "one"), MiniSubtask(id: "m2", task: "dict one", result: .ok)],
+           "verdict-less and verdict-carrying dicts decode side by side")
+    let bareLegacy = FilePath(dir).appending("bare-legacy.\(json)")
+    try "{text: \"x\", workflow_id: \"w\", created_at: 1.0, mini_subtasks: [\"bare one\"]}"
+        .write(toFile: bareLegacy.string, atomically: true, encoding: .utf8)
+    do {
+        _ = try await FileLoader.loadIdeaAtPath(bareLegacy)
+        assertionFailure("a bare-string entry (the pre-id shape) must throw, not migrate")
+    } catch { /* desired — entries without ids cannot pair with their run rows */ }
+    let wire = try JSONEncoder().encode(IdeaInfo(
+        id: "i", text: "t", workflowId: "w", workflowName: nil, createdAt: 1,
+        instanceId: "/p", state: .idle, lastExecutedAt: nil,
+        steps: 2, miniSubtasks: [MiniSubtask(id: "w1", task: "did one", result: .ok, output: "all done"),
+                                 MiniSubtask(id: "w2", task: "boom", result: .failed)]))
+    guard let json = String(data: wire, encoding: .utf8) else {
+        return assertionFailure("JSONEncoder output is always valid UTF-8 — got \(wire) bytes")
+    }
+    assert(json.contains("\"id\":\"w1\"") && json.contains("\"task\":\"did one\"") && json.contains("\"result\":\"ok\"")
+               && json.contains("\"output\":\"all done\"")
+               && json.contains("\"task\":\"boom\"") && json.contains("\"result\":\"failed\""),
+           "each micro-task's id + verdict + minimized note ride the wire — got \(json)")
+    assert(json.contains("\"workflow_id\":\"w\"") && json.contains("\"created_at\":1")
+               && json.contains("\"instance_id\":") && json.contains("\"mini_subtasks\":["),
+           "camelCase properties still encode their snake_case wire keys (CodingKeys conversion) — got \(json)")
     print("OK. ISOLATED_RUN_IDEAS (api) C0: legacy decode + field roundtrip.")
 }
 
 private func isolatedSanityCheckDirShape(_ h: IdeaHandler, dir: String) async throws {
-    assert(h.ideasDir(dir).string == dir + "/.openloop/ideas", "ideas dir shape")
+    assert(h.ideasDir(dir) == FilePath(dir).appending(".openloop/ideas"), "ideas dir shape")
     let names = try await h.ownWorkflowNames(for: dir)
     assert(names["nightly-guard"] == "Nightly guard", "workflow name join, got: \(names)")
     print("OK. ISOLATED_RUN_IDEAS (api) C1: dir shape + name join.")
@@ -344,8 +424,8 @@ private func isolatedSanityAssertScheduledRejected(_ h: IdeaHandler, dir: String
 }
 
 private func sanityInfo(_ id: String, _ created: Int64, _ last: Int64?, _ state: IdeaState = .idle) -> IdeaInfo {
-    IdeaInfo(id: id, text: "t", workflow_id: "w", workflow_name: nil, created_at: created,
-             instance_id: "/p", state: state, last_executed_at: last, steps: 0, mini_subtasks: nil)
+    IdeaInfo(id: id, text: "t", workflowId: "w", workflowName: nil, createdAt: created,
+             instanceId: "/p", state: state, lastExecutedAt: last, steps: 0, miniSubtasks: nil)
 }
 
 private func isolatedSanityCheckQueueOrder(_ h: IdeaHandler) {

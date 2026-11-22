@@ -104,7 +104,28 @@ final class IdeaCodableTests: XCTestCase {
         XCTAssertEqual(last, 2, accuracy: 0.0001)
     }
 
-    // MARK: - mini_subtasks (the executor's sediment — the no-wipe contract)
+    // MARK: - the retired idea-level verdict (last_result / last_error) — gone, and old files must still load
+
+    func testFreshIdeaCarriesNoVerdictKeys() async throws {
+        let fp = FilePath(tmp).appending("fresh.\(json)")
+        try await FileLoader.saveIdea(Idea(text: "t", workflowId: "w", createdAt: 1), at: fp)
+        let raw = try String(contentsOfFile: fp.string, encoding: .utf8)
+        XCTAssertFalse(raw.contains("last_result") || raw.contains("last_error"),
+                       "an idea carries no verdict of its own — raw: \(raw)")
+        let back = try await FileLoader.loadIdeaAtPath(fp)
+        XCTAssertEqual(back.miniSubtasks, [], "the verdict lives on micro-tasks; a fresh idea has none")
+    }
+
+    func testRetiredIdeaLevelVerdictKeysAreIgnored() async throws {
+        let fp = FilePath(tmp).appending("retired.\(json)")
+        try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0, last_result: \"failed\", last_error: \"boom\" }"
+            .write(toFile: fp.string, atomically: true, encoding: .utf8)
+        let back = try await FileLoader.loadIdeaAtPath(fp)
+        XCTAssertEqual(back.text, "x", "a file from the retired shape still loads")
+        XCTAssertEqual(back.miniSubtasks, [], "the retired keys decode into nothing — micro-tasks are the only verdict seat")
+    }
+
+    // MARK: - mini_subtasks (the executor's sediment — one dict per micro-task, no-wipe contract)
 
     func testMissingMiniSubtasksDecodesEmpty() async throws {
         let fp = FilePath(tmp).appending("no-subtasks.\(json)")
@@ -115,31 +136,90 @@ final class IdeaCodableTests: XCTestCase {
     }
 
     func testRawSaveContainsMiniSubtasksKey() async throws {
-        let idea = Idea(text: "t", workflowId: "w", createdAt: 1, miniSubtasks: ["step one"])
+        let idea = Idea(text: "t", workflowId: "w", createdAt: 1, miniSubtasks: [MiniSubtask(id: "s1", task: "step one")])
         let fp = FilePath(tmp).appending("subtasks.\(json)")
         try await FileLoader.saveIdea(idea, at: fp)
         let raw = try String(contentsOfFile: fp.string, encoding: .utf8)
         XCTAssertTrue(raw.contains("\"mini_subtasks\""), "the encoder must snake_case the key — raw: \(raw)")
+        XCTAssertTrue(raw.contains("\"id\""), "each entry saves its pairing id — raw: \(raw)")
+        XCTAssertTrue(raw.contains("\"task\""), "each entry saves as a dict keyed by task — raw: \(raw)")
+    }
+
+    func testSubtaskVerdictRoundTrip() async throws {
+        let idea = Idea(text: "t", workflowId: "w", createdAt: 1, miniSubtasks: [
+            MiniSubtask(id: "s1", task: "did one", result: .ok),
+            MiniSubtask(id: "s2", task: "boom", result: .failed),
+            MiniSubtask(id: "s3", task: "in flight") // no verdict yet — its turn is still running
+        ])
+        let fp = FilePath(tmp).appending("verdicts.\(json)")
+        try await FileLoader.saveIdea(idea, at: fp)
+        let back = try await FileLoader.loadIdeaAtPath(fp)
+        XCTAssertEqual(back.miniSubtasks, idea.miniSubtasks, "each micro-task carries its OWN verdict through the trip")
+        let raw = try String(contentsOfFile: fp.string, encoding: .utf8)
+        XCTAssertEqual(raw.components(separatedBy: "\"result\"").count - 1, 2,
+                       "only the two landed verdicts ride the file — the in-flight entry stays verdict-less — raw: \(raw)")
+    }
+
+    func testSubtaskMinimizedOutputRoundTrip() async throws {
+        let idea = Idea(text: "t", workflowId: "w", createdAt: 1, miniSubtasks: [
+            MiniSubtask(id: "s1", task: "did one", result: .ok, output: "all done"),
+            MiniSubtask(id: "s2", task: "pending note", result: .ok), // run finished, note not written yet
+            MiniSubtask(id: "s3", task: "in flight")
+        ])
+        let fp = FilePath(tmp).appending("notes.\(json)")
+        try await FileLoader.saveIdea(idea, at: fp)
+        let back = try await FileLoader.loadIdeaAtPath(fp)
+        XCTAssertEqual(back.miniSubtasks, idea.miniSubtasks, "the minimized note survives the trip")
+        let raw = try String(contentsOfFile: fp.string, encoding: .utf8)
+        XCTAssertEqual(raw.components(separatedBy: "\"output\"").count - 1, 1,
+                       "only the written note rides the file — nil stays absent, not null — raw: \(raw)")
+    }
+
+    func testUnknownSubtaskResultValueIsRejected() async throws {
+        let fp = FilePath(tmp).appending("unknown-entry-result.\(json)")
+        try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0, mini_subtasks: [{id: \"s1\", task: \"a\", result: \"succesful\"}] }"
+            .write(toFile: fp.string, atomically: true, encoding: .utf8)
+        do {
+            _ = try await FileLoader.loadIdeaAtPath(fp)
+            XCTFail("an unknown result VALUE inside an entry must throw, never read as ok")
+        } catch { /* desired — a typo can never masquerade as success */ }
     }
 
     func testSubtasksSurviveLoadModifySave() async throws {
-        let idea = Idea(text: "t", workflowId: "w", createdAt: 1, miniSubtasks: ["one", "two"])
+        let idea = Idea(text: "t", workflowId: "w", createdAt: 1,
+                        miniSubtasks: [MiniSubtask(id: "s1", task: "one", result: .ok),
+                                       MiniSubtask(id: "s2", task: "two", result: .failed)])
         let fp = FilePath(tmp).appending("grow.\(json)")
         try await FileLoader.saveIdea(idea, at: fp)
         var fresh = try await FileLoader.loadIdeaAtPath(fp)
-        fresh.miniSubtasks.append("three") // the executor's append
-        fresh.lastExecutedAt = 9           // the executor's stamp
+        fresh.miniSubtasks.append(MiniSubtask(id: "s3", task: "three")) // the executor's append — verdict-less until its run ends
+        fresh.lastExecutedAt = 9                                         // the executor's stamp
         try await FileLoader.saveIdea(fresh, at: fp)
         let back = try await FileLoader.loadIdeaAtPath(fp)
-        XCTAssertEqual(back.miniSubtasks, ["one", "two", "three"], "a re-save must never wipe the sediment")
+        XCTAssertEqual(back.miniSubtasks, [MiniSubtask(id: "s1", task: "one", result: .ok),
+                                           MiniSubtask(id: "s2", task: "two", result: .failed),
+                                           MiniSubtask(id: "s3", task: "three")],
+                       "a re-save must never wipe the sediment, its ids, or its verdicts")
         XCTAssertEqual(back.lastExecutedAt ?? 0, 9, accuracy: 0.0001)
     }
 
-    func testLegacyFileWithSubtasksDecodes() async throws {
-        let fp = FilePath(tmp).appending("legacy-subtasks.\(json)")
+    func testBareStringEntryIsRejected() async throws {
+        let fp = FilePath(tmp).appending("bare-string-subtask.\(json)")
         try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0, mini_subtasks: [\"already done\"] }"
             .write(toFile: fp.string, atomically: true, encoding: .utf8)
-        let back = try await FileLoader.loadIdeaAtPath(fp)
-        XCTAssertEqual(back.miniSubtasks, ["already done"])
+        do {
+            _ = try await FileLoader.loadIdeaAtPath(fp)
+            XCTFail("a bare-string entry (the pre-id shape) must throw — ids are required, never guessed")
+        } catch { /* desired — an entry without its id cannot pair with its run row */ }
+    }
+
+    func testEntryWithoutIdIsRejected() async throws {
+        let fp = FilePath(tmp).appending("idless-subtask.\(json)")
+        try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0, mini_subtasks: [{task: \"a\", result: \"ok\"}] }"
+            .write(toFile: fp.string, atomically: true, encoding: .utf8)
+        do {
+            _ = try await FileLoader.loadIdeaAtPath(fp)
+            XCTFail("an entry missing its `id` must throw — the id is the pairing key, never optional")
+        } catch { /* desired — an id-less entry cannot pair with its run row */ }
     }
 }

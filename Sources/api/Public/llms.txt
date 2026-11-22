@@ -221,10 +221,23 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
            instance_id, state, last_executed_at? (unix ms, nil = never ran),
            steps, mini_subtasks? }
   steps = count of mini_subtasks on disk (the full sediment); mini_subtasks =
-  the LAST ≤10 (nil when none) — the same window the executor's prompt uses.
-  On disk an idea file additionally carries "mini_subtasks": [String] (a
-  missing key decodes as []; the agent-decided micro-tasks, oldest first —
-  the idea's own history, saved BEFORE each workflow run).
+  the LAST ≤3 micro-tasks as {id, task, result?, output?} (nil when none) — the same
+  window the executor's prompt uses. id = the micro-task's stable identity:
+  a UUID minted when the entry lands, the pairing key with its logs.db run
+  row (an entry missing its id fails the file's decode). The micro-task is
+  the unit of work and the ONLY verdict seat: result = "ok" | "failed",
+  ABSENT until that micro-task's turn lands (the in-flight entry).
+  output = that run's MINIMIZED note,
+  written by a separate agent pass right after the run: a short status that
+  either says the micro-task is done or names the most important things it
+  left undone — the text the next ask reads as history. output is ABSENT
+  until that pass lands; result "ok" + no output is the resumable state
+  "run finished, note not written", so a reboot never loses a finished run.
+  An unknown result VALUE fails the file's decode (extend MiniSubtaskResult).
+  /ideas.html shows a failed micro-task in red — its own strip and its own
+  trail row — and counts failed steps in its header tag; the idea itself
+  carries no verdict. (The retired idea-level last_result/last_error keys are
+  simply ignored by the decoder, so old files load unchanged.)
   state vocabulary = the IdeaState enum (Model.swift): "idle" | "running" |
   "paused", always explicit on the wire. On disk a missing state key decodes
   as "idle", and the legacy value "active" decodes as "idle". An unknown
@@ -240,19 +253,46 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   project engine routes above). Any fresh "running" claim (any machine's) holds the
   seat for the whole tick. Per turn: CLAIM (load-modify-save: state
   "running" + last_executed_at = now — the claim IS the stamp; it rotates
-  the idea to the back for every machine at once), ask the idea's
-  workflow's own agent for the next minimal subtask (idea text + last ≤10
-  mini_subtasks in the prompt), append the reply to the idea file, run the
+  the idea to the back for every machine at once), RESUME FIRST — settle any
+  window entry a previous turn left between its run and its writes (a missing
+  verdict is stamped from the row its workflow recorded in logs.db, paired
+  by the entry's id; a
+  verdict-less note — result "ok", no output — is minimized from that row),
+  ask the idea's workflow's own agent for the next minimal subtask (idea text +
+  the last ≤3 mini_subtasks, each beside its history: the saved minimized
+  output when there is one, else the raw outcome its workflow recorded in
+  logs.db — a step with no row reads "NO RECORDED OUTCOME — this run may be
+  incomplete", a row whose success flag reads false renders RUN FAILED with
+  its text, so continuing unfinished work is a legitimate next micro-task),
+  append the reply to the idea file as {id, task} — a fresh UUID, verdict-less
+  until its turn ends (the completed run stamps result "ok" on that same
+  entry), run the
   workflow via openloop-runner (the awaited subprocess RETURNING is the
-  completion signal — no polling; the run's logs, run_ends row and
-  notification land as any manual run's), then RELEASE flips "running"
+  completion signal — no polling; the entry's id rides the run as the
+  OPENLOOP_MICROTASK_ID env var — never the prompt — and the runner stamps it
+  on the run's logs.db row together with the run's honest success flag, so
+  recovery and history pair row ↔ micro-task by id, exact ask text as the
+  fallback that lets a manual run pair in; the run's logs, run_ends row and
+  notification land as any manual run's), then MINIMIZE — a separate agent
+  pass (the same agent, the raw output staged in a throwaway /context file,
+  MCP-free like a RUN item's summary) turns the run's output into a short
+  status note saved as that micro-task's output: either all done, or the most
+  important things left undone — the history the next ask reads. A failed or
+  interrupted pass leaves output nil and retries on the next turn; the raw
+  text stays in logs.db meanwhile. Then RELEASE flips "running"
   back to "idle" — a pause written mid-turn sticks. A "running" claim
   older than 14 h is a dead executor's: any machine reclaims it.
-  Failure policy: any failure (gone/scheduled workflow, empty agent reply,
-  dead run, deadline — 1 h per ask, 12 h per run) logs a warning and
-  rotates the same way (the claim stamp already moved the idea to the
-  back); the queue is the retry. Global-share ideas are never scheduled
-  (the share is a library, not a run target).
+  Failure policy: a dead run (or the run deadline) logs a warning and stamps
+  result "failed" on the micro-task's OWN mini_subtasks entry (shown in red on
+  /ideas.html — the fact of the error stays visible for later investigation);
+  the error text itself lives in the workflow's logs.db row. An ask-phase
+  failure (gone/scheduled workflow, unusable agent reply, ask deadline)
+  happens BEFORE any micro-task exists, so nothing is stamped — the warning
+  log carries the reason. Either way the idea rotates the same way
+  (the claim stamp already moved the idea to the back); the queue is the
+  retry. A turn that never claimed (a lost race, a
+  pause, a share idea) stamps nothing. Global-share ideas are never
+  scheduled (the share is a library, not a run target).
 
 Logs — execution history (paginated: offset, count)
   GET /api/instances/:id/logs/personas?personaId=&offset=0&count=5

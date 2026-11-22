@@ -177,6 +177,7 @@ body {
     min-width: 28px;
 }
 
+/* TODO: AA miss — #7c5cff on white = 4.35:1 < 4.5:1 at 12px; fix rides the OpenLoopCountdown migration (icon carries the accent, digits stay muted). */
 .countdown.warning {
     color: var(--accent-primary);
 }
@@ -927,7 +928,7 @@ body {
 
 .idea-error {
     font-size: 12px;
-    color: #dc2626;
+    color: var(--danger-text); /* the house danger trio — was #dc2626, a near-miss sibling */
     background: var(--danger-fill-rest);
     border: 1px solid var(--danger-border-rest);
     border-radius: var(--radius-sm);

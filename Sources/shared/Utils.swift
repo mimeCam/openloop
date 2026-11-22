@@ -199,7 +199,7 @@ public extension Double {
 
 public extension Float {
     var time5: String {
-        String.timeN(self, 2)
+        String.timeN(self, 5)
     }
 }
 
@@ -288,31 +288,8 @@ public extension PathIO {
         let path = removingFileProtocolPrefix(path: inputPath)
 
         var didDeleteAllContent = true
-//        let files = fm.enumerator(atPath: path)
 
-        // Aparently FileManager does recursive deletions for dirs.
-//        while let itemName = files?.nextObject() as? String {
-//            let itemPath = path.appending("/\(itemName)")
-//
-//            var isDirectory = ObjCBool(false)
-//            fm.fileExists(atPath: itemPath, isDirectory: &isDirectory)
-//
-//            let isDeleted: Bool
-//            if isDirectory.boolValue {
-//                isDeleted = deleteDirectoryAndItsContents(atPath: itemPath)
-//            } else {
-//                do {
-//                    try fm.removeItem(atPath: itemPath)
-//
-//                    isDeleted = true
-//                } catch {
-//                    isDeleted = false
-//                }
-//            }
-//
-//            didDeleteAllContent = didDeleteAllContent && isDeleted
-//        }
-
+        // FileManager's removeItem already does recursive deletions for dirs.
         do {
             try fm.removeItem(atPath: path)
         } catch {
@@ -338,13 +315,10 @@ private let fm = FileManager.default
 private extension PathIO {
 
     static func removingFileProtocolPrefix(path inputPath: String) -> String {
-//        inputPath.replacingOccurrences(of: "file:///", with: "/")
         inputPath.replacingOccurrences(of: "file://", with: "")
     }
 
     static func isExistent(atPath inputPath: String, isDirectory: inout Bool) -> Bool {
-//        path.suffix(from: )
-//        path.starts(with: "file:///")
         let path = removingFileProtocolPrefix(path: inputPath)
 
         var directory = ObjCBool(false)
@@ -379,7 +353,6 @@ public func minsToNanos(_ m: UInt64) -> UInt64 {
 @inlinable
 public func secsToNanos(_ s: UInt64) -> UInt64 {
     s * 1_000_000_000
-//    s * 1_000 * 1_000 * 1_000
 }
 
 @inlinable

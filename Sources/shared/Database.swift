@@ -1,5 +1,4 @@
 import Foundation
-import Logging
 import SQLite
 #if canImport(System)
 @preconcurrency import System
@@ -7,14 +6,93 @@ import SQLite
 @preconcurrency import SystemPackage
 #endif
 
-private let log = PrintLog(module: "Database")
-
 private func getConnection(_ dbPath: String) throws -> Connection {
     let db = try Connection(dbPath)
     db.busyTimeout = 3
     try db.execute("PRAGMA journal_mode=WAL;")
     try db.execute("PRAGMA synchronous=NORMAL;")
     return db
+}
+
+// The column list both log fetchers SELECT — its order is mapLogRow's contract.
+private let logRowColumns =
+    "l.success, l.took, l.started_at, l.ended_at, l.workflow_id, l.persona_id, l.agent, m.input, m.output, m.id, l.session, l.level, m.task_id"
+
+/// One fetched row before its parents — the shape both fetchers map identically.
+private struct LogRowData {
+    let success: Bool
+    let took: Int
+    let startedAt: Double
+    let endedAt: Double
+    let workflowId: String
+    let personaId: String?
+    let agent: String
+    let input: String
+    let output: String
+    let messageId: Int64
+    let session: String?
+    let level: Int?
+    let taskId: String?
+}
+
+/// NOT NULL columns must decode — nil means a corrupt row or schema drift, never a zero to
+/// smuggle through (a silent `started_at: 0` would poison the newest-wins history pairing).
+/// Nullable columns (`persona_id`, `session`, `level`) stay honest optionals.
+private func mapLogRow(_ row: [Binding?]) -> LogRowData? {
+    guard let success = row[0] as? Int64,
+          let took = row[1] as? Int64,
+          let startedAt = row[2] as? Double,
+          let endedAt = row[3] as? Double,
+          let workflowId = row[4] as? String,
+          let agent = row[6] as? String,
+          let input = row[7] as? String,
+          let output = row[8] as? String,
+          let messageId = row[9] as? Int64
+    else {
+        assertionFailure("corrupt log row — NOT NULL columns must decode: \(row)")
+        return nil
+    }
+    return LogRowData(
+        success: success != 0, took: Int(took),
+        startedAt: startedAt, endedAt: endedAt,
+        workflowId: workflowId, personaId: row[5] as? String, agent: agent,
+        input: input, output: output, messageId: messageId,
+        session: row[10] as? String, level: (row[11] as? Int64).map { Int($0) },
+        taskId: row[12] as? String
+    )
+}
+
+/// Rows → RunLogs, fetching each message's parents once — both fetchers share this pass.
+private func assembleRunLogs(logRows: [LogRowData], on db: Connection) throws -> [RunLog] {
+    var parentsByMessage: [Int64: [RunLog.Message.Parent]] = [:]
+    return try logRows.map { row in
+        runLog(from: row, parents: try parentsFor(row.messageId, cache: &parentsByMessage, on: db))
+    }
+}
+
+private func runLog(from row: LogRowData, parents: [RunLog.Message.Parent]) -> RunLog {
+    RunLog(
+        success: row.success, took: row.took,
+        startedAt: row.startedAt, endedAt: row.endedAt,
+        workflowId: row.workflowId, personaId: row.personaId, agent: row.agent,
+        msg: RunLog.Message(input: row.input, output: row.output, parents: parents, taskId: row.taskId),
+        session: row.session, level: row.level
+    )
+}
+
+private func parentsFor(
+    _ messageId: Int64,
+    cache: inout [Int64: [RunLog.Message.Parent]],
+    on db: Connection
+) throws -> [RunLog.Message.Parent] {
+    if let cached = cache[messageId] { return cached }
+    let stmt = try db.prepare("SELECT parent_id, text FROM parents WHERE message_id = ?;", messageId)
+    let parents: [RunLog.Message.Parent] = stmt.compactMap { row in
+        guard let id = row[0] as? String, let text = row[1] as? String else { return nil }
+        return RunLog.Message.Parent(id: id, text: text)
+    }
+    cache[messageId] = parents
+    return parents
 }
 
 public struct LogManager {
@@ -58,7 +136,8 @@ public struct LogManager {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             log_id TEXT NOT NULL,
             input TEXT NOT NULL,
-            output TEXT NOT NULL
+            output TEXT NOT NULL,
+            task_id TEXT
         );
         """)
 
@@ -115,6 +194,7 @@ public struct LogManager {
     private static func migrateLegacy(on db: Connection) throws {
         _ = try? db.run("ALTER TABLE logs ADD COLUMN session TEXT;") // column exists → no-op
         _ = try? db.run("ALTER TABLE logs ADD COLUMN level INTEGER;") // column exists → no-op
+        _ = try? db.run("ALTER TABLE messages ADD COLUMN task_id TEXT;") // column exists → no-op
         try db.run("CREATE INDEX IF NOT EXISTS idx_logs_session ON logs(session);")
         try migrateRemoveInstancePath(on: db)
     }
@@ -165,32 +245,16 @@ public struct LogManager {
     public static func saveLog(
         _ runLog: RunLog, at instancePath: String
     ) throws {
-        log.info("Starting saveLog")
-        log.info("workflowId: \(runLog.workflowId)")
-        log.info("agent: \(runLog.agent)")
-        log.info("success: \(runLog.success)")
-
-        let dbPath = FilePath(instancePath)
-            .appending(Paths.dataFolderName)
-            .appending("logs.db")
-            .string
-        log.info("dbPath: \(dbPath)")
-
-        let db = try getConnection(dbPath)
-        log.info("Got connection")
-
+        let db = try getConnection(try logsDbPath(at: instancePath))
         try db.transaction {
-            log.info("Inserting message into messages table")
             try db.run(
-                "INSERT INTO messages (log_id, input, output) VALUES (?, ?, ?);",
+                "INSERT INTO messages (log_id, input, output, task_id) VALUES (?, ?, ?, ?);",
                 runLog.workflowId,
                 runLog.msg.input,
-                runLog.msg.output
+                runLog.msg.output,
+                runLog.msg.taskId
             )
             let messageId = db.lastInsertRowid
-            log.info("Message inserted with messageId: \(messageId)")
-
-            log.info("Inserting \(runLog.msg.parents.count) parents")
             for parent in runLog.msg.parents {
                 try db.run(
                     "INSERT INTO parents (message_id, parent_id, text) VALUES (?, ?, ?);",
@@ -199,12 +263,7 @@ public struct LogManager {
                     parent.text
                 )
             }
-            log.info("Parents inserted")
-
-            log.info("Inserting log into logs table")
-            let logId = UUID().uuidString
-            try insertLog(runLog, messageId: messageId, logId: logId, on: db)
-            log.info("Log inserted successfully")
+            try insertLog(runLog, messageId: messageId, logId: UUID().uuidString, on: db)
         }
     }
 
@@ -213,44 +272,27 @@ public struct LogManager {
         personaId: String? = nil,
         workflowId: String? = nil
     ) throws -> Int {
-        log.info("Starting countLogs")
-        log.info("instancePath: \(instancePath)")
-        log.info("personaId: \(personaId ?? "nil")")
-        log.info("workflowId: \(workflowId ?? "nil")")
-
-        let dbPath = FilePath(instancePath)
-            .appending(Paths.dataFolderName)
-            .appending("logs.db")
-            .string
-        log.info("dbPath: \(dbPath)")
-
-        let db = try getConnection(dbPath)
-        log.info("Got connection")
-
-        var baseQuery = "SELECT COUNT(*) as count FROM logs l"
+        let db = try getConnection(try logsDbPath(at: instancePath))
+        var query = "SELECT COUNT(*) as count FROM logs l"
         var binds: [Binding] = []
 
         if let personaId {
-            baseQuery += " WHERE l.persona_id = ?"
+            query += " WHERE l.persona_id = ?"
             binds.append(personaId)
         } else {
-            baseQuery += " WHERE l.persona_id IS NULL"
+            query += " WHERE l.persona_id IS NULL"
         }
 
         if let workflowId {
-            baseQuery += " AND l.workflow_id = ?"
+            query += " AND l.workflow_id = ?"
             binds.append(workflowId)
         }
 
-        let finalQuery = baseQuery + ";"
-
-        guard let count = try db.scalar(finalQuery, binds) as? Int64 else {
+        guard let count = try db.scalar(query + ";", binds) as? Int64 else {
             assertionFailure("countLogs: COUNT(*) must return one integer row")
             return 0
         }
-        let resultCount = Int(count)
-        log.info("Complete. Count: \(resultCount)")
-        return resultCount
+        return Int(count)
     }
 
     public static func fetchLogs(
@@ -260,216 +302,48 @@ public struct LogManager {
         offset: Int = 0,
         limit: Int = 1000
     ) throws -> [RunLog] {
-        log.info("Starting fetchLogs")
-        log.info("instancePath: \(instancePath)")
-        log.info("personaId: \(personaId ?? "nil")")
-        log.info("workflowId: \(workflowId ?? "nil")")
-
-        let dbPath = FilePath(instancePath)
-            .appending(Paths.dataFolderName)
-            .appending("logs.db")
-            .string
-        log.info("dbPath: \(dbPath)")
-
-        let db = try getConnection(dbPath)
-        log.info("Got connection")
-
-        var baseQuery = "SELECT l.success, l.took, l.started_at, l.ended_at, l.workflow_id, l.persona_id, l.agent, m.input, m.output, m.id, l.session, l.level FROM logs l JOIN messages m ON l.message_id = m.id"
-
-        if personaId != nil {
-            baseQuery += " WHERE l.persona_id = ?"
+        let db = try getConnection(try logsDbPath(at: instancePath))
+        var query = "SELECT \(logRowColumns) FROM logs l JOIN messages m ON l.message_id = m.id"
+        var binds: [Binding] = []
+        if let personaId {
+            query += " WHERE l.persona_id = ?"
+            binds.append(personaId)
         } else {
-            baseQuery += " WHERE l.persona_id IS NULL"
+            query += " WHERE l.persona_id IS NULL"
         }
-
-        if workflowId != nil {
-            baseQuery += " AND l.workflow_id = ?"
+        if let workflowId {
+            query += " AND l.workflow_id = ?"
+            binds.append(workflowId)
         }
+        query += " ORDER BY l.started_at DESC LIMIT ? OFFSET ?;"
+        binds.append(limit)
+        binds.append(offset)
+        let stmt = try db.prepare(query, binds)
+        return try assembleRunLogs(logRows: stmt.compactMap(mapLogRow), on: db)
+    }
 
-        let finalQuery = baseQuery + " ORDER BY l.started_at DESC LIMIT ? OFFSET ?;"
-
-        struct LogRowData {
-            let success: Bool
-            let took: Int
-            let startedAt: Double
-            let endedAt: Double
-            let workflowId: String
-            let personaId: String?
-            let agent: String
-            let input: String
-            let output: String
-            let messageId: Int64
-            let session: String?
-            let level: Int?
-        }
-
-        log.info("Executing query...")
-
-        var logRows: [LogRowData] = []
-        var stmt: Statement
-
-        if let personaId, let workflowId {
-            stmt = try db.prepare(finalQuery, personaId, workflowId, limit, offset)
-        } else if let personaId {
-            stmt = try db.prepare(finalQuery, personaId, limit, offset)
-        } else if let workflowId {
-            stmt = try db.prepare(finalQuery, workflowId, limit, offset)
-        } else {
-            stmt = try db.prepare(finalQuery, limit, offset)
-        }
-
-        for (index, row) in stmt.enumerated() {
-            let success = (row[0] as? Int64 ?? 0) != 0
-            let took = Int(row[1] as? Int64 ?? 0)
-            let startedAt = row[2] as? Double ?? 0
-            let endedAt = row[3] as? Double ?? 0
-            let workflowId = row[4] as? String ?? ""
-            let personaId = row[5] as? String
-            let agent = row[6] as? String ?? ""
-            let input = row[7] as? String ?? ""
-            let output = row[8] as? String ?? ""
-            let messageId = row[9] as? Int64 ?? 0
-            let session = row[10] as? String
-            let level = (row[11] as? Int64).map { Int($0) }
-
-            log.info("Row #\(index + 1) data - success: \(success), took: \(took), workflowId: \(workflowId), agent: \(agent), messageId: \(messageId), personaId: \(personaId ?? "NULL")")
-
-            logRows.append(LogRowData(
-                success: success,
-                took: took,
-                startedAt: startedAt,
-                endedAt: endedAt,
-                workflowId: workflowId,
-                personaId: personaId,
-                agent: agent,
-                input: input,
-                output: output,
-                messageId: messageId,
-                session: session,
-                level: level
-            ))
-        }
-
-        log.info("Query complete. Processing \(logRows.count) logRows into results")
-
-        var parentsMap: [Int64: [RunLog.Message.Parent]] = [:]
-        var results: [RunLog] = []
-
-        for logRow in logRows {
-            log.info("Processing logRow with messageId: \(logRow.messageId)")
-            if parentsMap[logRow.messageId] == nil {
-                parentsMap[logRow.messageId] = []
-                log.info("Fetching parents for messageId: \(logRow.messageId)")
-
-                var parents: [RunLog.Message.Parent] = []
-                let parentStmt = try db.prepare("SELECT parent_id, text FROM parents WHERE message_id = ?;", logRow.messageId)
-                for parentRow in parentStmt {
-                    if let parentId = parentRow[0] as? String,
-                       let text = parentRow[1] as? String {
-                        log.info("Found parent - id: \(parentId), text: \(text)")
-                        parents.append(RunLog.Message.Parent(id: parentId, text: text))
-                    }
-                }
-                parentsMap[logRow.messageId] = parents
-                log.info("Found \(parents.count) parents")
-            }
-
-            let parents = parentsMap[logRow.messageId] ?? []
-            log.info("Creating RunLog with \(parents.count) parents")
-            let runLog = RunLog(
-                success: logRow.success,
-                took: logRow.took,
-                startedAt: logRow.startedAt,
-                endedAt: logRow.endedAt,
-                workflowId: logRow.workflowId,
-                personaId: logRow.personaId,
-                agent: logRow.agent,
-                msg: RunLog.Message(input: logRow.input, output: logRow.output, parents: parents),
-                session: logRow.session,
-                level: logRow.level
-            )
-            results.append(runLog)
-        }
-
-        log.info("Complete. Returning \(results.count) results")
-        return results
+    public static func fetchLogsIfStored(
+        instancePath: String, personaId: String? = nil,
+        workflowId: String? = nil, limit: Int = 1000
+    ) -> [RunLog] {
+        if (try? existingDbPath(at: instancePath)) == nil { return [] }
+        return (try? fetchLogs(instancePath: instancePath, personaId: personaId,
+                               workflowId: workflowId, limit: limit)) ?? []
     }
 
     public static func fetchLogsBySession(
         instancePath: String,
         session: String
     ) throws -> [RunLog] {
-        log.info("fetchLogsBySession session: \(session)")
-        let dbPath = FilePath(instancePath)
-            .appending(Paths.dataFolderName)
-            .appending("logs.db")
-            .string
-        let db = try getConnection(dbPath)
-
+        let db = try getConnection(try logsDbPath(at: instancePath))
         let query = """
-        SELECT l.success, l.took, l.started_at, l.ended_at, l.workflow_id, l.persona_id, l.agent, m.input, m.output, m.id, l.session, l.level
+        SELECT \(logRowColumns)
         FROM logs l JOIN messages m ON l.message_id = m.id
         WHERE l.session = ?
         ORDER BY l.started_at ASC;
         """
-
-        struct LogRowData {
-            let success: Bool; let took: Int
-            let startedAt: Double; let endedAt: Double
-            let workflowId: String; let personaId: String?
-            let agent: String
-            let input: String; let output: String
-            let messageId: Int64; let session: String?; let level: Int?
-        }
-
-        var logRows: [LogRowData] = []
         let stmt = try db.prepare(query, session)
-        for row in stmt {
-            logRows.append(LogRowData(
-                success: (row[0] as? Int64 ?? 0) != 0,
-                took: Int(row[1] as? Int64 ?? 0),
-                startedAt: row[2] as? Double ?? 0,
-                endedAt: row[3] as? Double ?? 0,
-                workflowId: row[4] as? String ?? "",
-                personaId: row[5] as? String,
-                agent: row[6] as? String ?? "",
-                input: row[7] as? String ?? "",
-                output: row[8] as? String ?? "",
-                messageId: row[9] as? Int64 ?? 0,
-                session: row[10] as? String,
-                level: (row[11] as? Int64).map { Int($0) }
-            ))
-        }
-
-        var parentsMap: [Int64: [RunLog.Message.Parent]] = [:]
-        var results: [RunLog] = []
-        for logRow in logRows {
-            if parentsMap[logRow.messageId] == nil {
-                var parents: [RunLog.Message.Parent] = []
-                let pStmt = try db.prepare("SELECT parent_id, text FROM parents WHERE message_id = ?;", logRow.messageId)
-                for pRow in pStmt {
-                    if let pid = pRow[0] as? String, let txt = pRow[1] as? String {
-                        parents.append(RunLog.Message.Parent(id: pid, text: txt))
-                    }
-                }
-                parentsMap[logRow.messageId] = parents
-            }
-            let parents = parentsMap[logRow.messageId] ?? []
-            results.append(RunLog(
-                success: logRow.success,
-                took: logRow.took,
-                startedAt: logRow.startedAt,
-                endedAt: logRow.endedAt,
-                workflowId: logRow.workflowId,
-                personaId: logRow.personaId,
-                agent: logRow.agent,
-                msg: RunLog.Message(input: logRow.input, output: logRow.output, parents: parents),
-                session: logRow.session,
-                level: logRow.level
-            ))
-        }
-        log.info("fetchLogsBySession complete. \(results.count) logs")
-        return results
+        return try assembleRunLogs(logRows: stmt.compactMap(mapLogRow), on: db)
     }
 
     public static func insertRunEnd(_ end: RunEnd, at instancePath: String) throws {

@@ -12,9 +12,6 @@
         />
         <link rel="stylesheet" href="styles.css" />
         <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-        <script src="lang.js"></script>
-        <script src="panel.js"></script>
-        <script src="app.js"></script>
     </head>
     <body>
         <header class="toolbar">
@@ -178,5 +175,12 @@
             <div id="help-panel-content" class="help-panel-content"></div>
         </div>
         <div id="help-backdrop" class="help-backdrop"></div>
+        <!-- Local scripts load at the end of <body>, like graph.html and
+             workflow-log.html: panel.js's sanity suite touches <body>, which
+             does not exist yet while <head> is being parsed. -->
+        <script src="lang.js"></script>
+        <script src="panel.js"></script>
+        <script src="bubble.js"></script>
+        <script src="app.js"></script>
     </body>
 </html>

@@ -1,9 +1,6 @@
 document.addEventListener('DOMContentLoaded', function() {
-    console.log('DEBUG: DOMContentLoaded, app.js loaded');
     const content = document.getElementById('content');
     const refreshBtn = document.getElementById('refreshBtn');
-    console.log('DEBUG: content element:', content);
-    console.log('DEBUG: refreshBtn element:', refreshBtn);
 
     const instancePollSeconds = 30;
     const countdownTickMs = 1000;
@@ -273,10 +270,8 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     async function fetchInstances(isAutoRefresh = false) {
-        console.log('DEBUG: fetchInstances called, isAutoRefresh:', isAutoRefresh);
         refreshIdeasEngine(); // fire-and-forget — self-guarded, paints only the toolbar chip; must ride EVEN the early return below, or an open editor stales the lever for the whole session
         if (isAutoRefresh && (currentInlineEditor || expandedInstances.size > 0)) {
-            console.log('DEBUG: Skipping fetch due to inline editor or expanded instances');
             return;
         }
 
@@ -285,12 +280,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 content.innerHTML = '<div class="loading">Loading instances...<div class="loading-hint">To launch an instance, run <code>openloop</code> from your project folder in the terminal</div><div class="loading-hint">Instances are launched by running <code>openloop</code> - launch button appears for stopped/unused instances</div></div>';
             }
 
-            console.log('DEBUG: Fetching /api/instances...');
             const response = await fetch('/api/instances');
-            console.log('DEBUG: Response received, status:', response.status);
             const data = await response.json();
-
-            console.log('DEBUG: Raw API response:', data);
 
             updateNotifBubble(data.instances || []);
             updateRunningBubble(data.instances || []);
@@ -306,7 +297,7 @@ document.addEventListener('DOMContentLoaded', function() {
             console.error('Failed to fetch instances:', error);
             console.error('Error details:', error.message, error.stack);
             if (!isAutoRefresh) {
-                content.innerHTML = `<div class="error">Failed to load instances: ${error.message}</div>`;
+                content.innerHTML = `<div class="error">Failed to load instances: ${escapeHtml(error.message)}</div>`;
             }
         }
     }
@@ -433,7 +424,6 @@ document.addEventListener('DOMContentLoaded', function() {
             const stateAvailable = state && state.lastLoopAtUnixMs !== null;
             if (stateAvailable) {
                 instanceStateCache[path] = state;
-                console.log('DEBUG: Instance state for', path, ':', state);
             }
             const { depth, rootPath } = computeDepthAndRoot(path);
             return {
@@ -561,7 +551,7 @@ document.addEventListener('DOMContentLoaded', function() {
         `;
 
         tree.instances.filter(i => i.expanded).forEach(instance => {
-            const node = document.querySelector(`.instance-node[data-path="${escapeHtml(instance.fullPath)}"]`);
+            const node = document.querySelector(`.instance-node[data-path="${CSS.escape(instance.fullPath)}"]`);
             if (node) {
                 loadManualWorkflowsForInstance(instance.fullPath, node);
             }
@@ -582,12 +572,13 @@ document.addEventListener('DOMContentLoaded', function() {
         const [btnLabel, btnClass, btnAction] = configEnabled
             ? ['Disable', 'warn', 'disable']
             : processRunning ? ['Stop', 'caution', 'stop'] : ['Delete', 'danger', 'delete'];
-        const enc = encodeURIComponent(instancePath);
         const dotClass = processRunning ? 'online' : 'offline';
+        // No inline handler: the path rides as data (attribute-escaped) and the
+        // delegated content listener resolves it — a path with a quote can't
+        // break out of a JS string, because there is no JS string.
         return `<div class="instance-action-strip">
             <span class="status-dot ${dotClass}"></span>
-            <button class="instance-action-btn ${btnClass}"
-                onclick="event.stopPropagation(); lifecycleAction('${btnAction}', '${enc}')">${btnLabel}</button>
+            <button class="instance-action-btn ${btnClass}" data-action="${btnAction}" data-instance-path="${escapeHtml(instancePath)}">${btnLabel}</button>
         </div>`;
     }
 
@@ -671,7 +662,7 @@ document.addEventListener('DOMContentLoaded', function() {
             <div class="instance-node ${instance.expanded ? 'expanded' : ''}"
                  role="treeitem"
                  aria-expanded="${instance.expanded}"
-                 data-path="${instance.fullPath}"
+                 data-path="${escapeHtml(instance.fullPath)}"
                  data-depth="${depth}"
                  style="--indent:${depth};--hue:${hue};--depth:${depth}">
                 <div class="instance-row" style="background-color: ${bgColor}">
@@ -913,13 +904,13 @@ document.addEventListener('DOMContentLoaded', function() {
             const manualWorkflows = await fetchManualWorkflows(path);
             instanceManualWorkflows[path] = manualWorkflows;
 
-            const container = node.querySelector('.manual-workflows-list[data-instance-path="' + escapeHtml(path) + '"]');
+            const container = node.querySelector('.manual-workflows-list[data-instance-path="' + CSS.escape(path) + '"]');
             if (container) {
                 container.innerHTML = renderManualWorkflowsHtml(manualWorkflows, path);
             }
         } catch (error) {
             console.error('Failed to load manual workflows:', error);
-            const container = node.querySelector('.manual-workflows-list[data-instance-path="' + escapeHtml(path) + '"]');
+            const container = node.querySelector('.manual-workflows-list[data-instance-path="' + CSS.escape(path) + '"]');
             if (container) {
                 container.innerHTML = '<div class="subview-empty">Failed to load manual workflows</div>';
             }
@@ -1034,7 +1025,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 await launchManualWorkflow(instancePath, workflowId, ask);
                 closeManualWorkflowLauncher();
 
-                const instanceNode = document.querySelector('.instance-node[data-path="' + escapeHtml(instancePath) + '"]');
+                const instanceNode = document.querySelector('.instance-node[data-path="' + CSS.escape(instancePath) + '"]');
                 if (instanceNode) {
                     await loadManualWorkflowsForInstance(instancePath, instanceNode);
                 }
@@ -1306,7 +1297,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function renderExpandLink(log, instancePath) {
         if (!log.session) return '';
         const url = `/workflow-log.html?instance=${encodeURIComponent(instancePath)}&session=${encodeURIComponent(log.session)}`;
-        return `<a href="${url}" target="_blank" class="log-expand-link">expand ↗</a>`;
+        return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="log-expand-link">expand ↗</a>`;
     }
 
     function renderWorkflowLogsHtml(logs, instancePath) {
@@ -1964,9 +1955,9 @@ updates with the instance list, every ${instancePollSeconds} s`;
         if (!instance.needsClean) return '';
         const enc = encodeURIComponent(instance.fullPath);
         const inFlight = cleaningPaths.has(enc);
-        return `<button class="instance-action-btn danger clean-btn"${inFlight ? ' disabled' : ''}
-            aria-label="Clean logs older than 1 month"
-            onclick="event.stopPropagation(); cleanOldLogs('${enc}', ${bytes})">${inFlight ? 'Cleaning…' : 'Clean'}</button>`;
+        // Same data-* contract as the lifecycle buttons — no inline JS carrying a path.
+        return `<button class="instance-action-btn danger clean-btn" data-instance-path="${escapeHtml(instance.fullPath)}" data-bytes="${escapeHtml(bytes)}"${inFlight ? ' disabled' : ''}
+            aria-label="Clean logs older than 1 month">${inFlight ? 'Cleaning…' : 'Clean'}</button>`;
     }
 
     async function fetchPersonaLogs(path, personaId = null, offset = 0, count = 5) {
@@ -2013,7 +2004,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
     }
 
     async function refreshInstanceContent(path) {
-        const node = document.querySelector(`.instance-node[data-path="${escapeHtml(path)}"]`);
+        const node = document.querySelector(`.instance-node[data-path="${CSS.escape(path)}"]`);
         if (!node || !node.classList.contains('expanded')) return;
 
         const [personas, workflows] = await Promise.all([
@@ -2071,6 +2062,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
         startCountdown();
     }
 
+    // TODO: migrate this trio onto OpenLoopCountdown (Public/countdown.js) — kills the duplication, the six-paints-per-five-seconds off-by-one, and the interval/ticker drift in one sweep.
     function updateCountdown() {
         const el = document.getElementById('refreshCountdown');
         if (!el) return;
@@ -2118,6 +2110,23 @@ updates with the instance list, every ${instancePollSeconds} s`;
 
         document.querySelectorAll('.idea-picker.open').forEach(p => { if (!p.contains(e.target)) closeIdeaPicker(p); });
 
+        // Lifecycle buttons (Disable/Stop/Delete) and the Clean button carry
+        // their target as data-*; this one delegated listener replaces inline
+        // onclick handlers, so a path with a quote is just data, never code.
+        const lifecycleBtn = e.target.closest('.instance-action-btn[data-action]');
+        if (lifecycleBtn) {
+            e.stopPropagation();
+            window.lifecycleAction(lifecycleBtn.dataset.action, encodeURIComponent(lifecycleBtn.dataset.instancePath));
+            return;
+        }
+
+        const cleanBtn = e.target.closest('.clean-btn');
+        if (cleanBtn) {
+            e.stopPropagation();
+            window.cleanOldLogs(encodeURIComponent(cleanBtn.dataset.instancePath), Number(cleanBtn.dataset.bytes));
+            return;
+        }
+
         const parentSectionHeader = e.target.closest('.parent-section-header');
         if (parentSectionHeader && parentSectionHeader.closest('.expanded-content')) {
             e.stopPropagation();
@@ -2152,7 +2161,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
         if (manualRefreshBtn) {
             e.stopPropagation();
             const instancePath = manualRefreshBtn.dataset.instancePath;
-            const node = document.querySelector(`.instance-node[data-path="${escapeHtml(instancePath)}"]`);
+            const node = document.querySelector(`.instance-node[data-path="${CSS.escape(instancePath)}"]`);
             if (node) {
                 const container = node.querySelector('.manual-workflows-list');
                 if (container) {
@@ -2192,7 +2201,11 @@ updates with the instance list, every ${instancePollSeconds} s`;
             const bubbleContent = bubble.querySelector('.log-bubble-content');
             if (bubbleContent) {
                 const text = bubbleContent.textContent;
-                navigator.clipboard.writeText(text).then(() => {
+                // Shared clipboard dialect: the API when the context has it,
+                // execCommand fallback otherwise — on insecure origins (LAN IP
+                // over http) navigator.clipboard is undefined and a bare call
+                // throws before .catch() can run, killing the button silently.
+                OpenLoopBubble.copyText(text).then(() => {
                     copyBtn.classList.add('copied');
                     setTimeout(() => copyBtn.classList.remove('copied'), 1500);
                 }).catch(err => {
@@ -2335,9 +2348,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
         }
     });
 
-    console.log('DEBUG: About to call fetchInstances()');
     fetchInstances();
-    console.log('DEBUG: About to call startAutoRefresh()');
     startAutoRefresh();
 
     async function fetchMarkdown(filename) {
@@ -4026,12 +4037,14 @@ updates with the instance list, every ${instancePollSeconds} s`;
     }
 
     function highlightMatch(text, query) {
-        if (!query) return text;
+        // Escape-first: the text is user-typed (persona/workflow names) and this
+        // string is assigned to innerHTML — only the <mark> we add may be markup.
+        if (!query) return escapeHtml(text);
         const idx = text.toLowerCase().indexOf(query);
-        if (idx === -1) return text;
-        return text.slice(0, idx)
-             + '<mark>' + text.slice(idx, idx + query.length) + '</mark>'
-             + text.slice(idx + query.length);
+        if (idx === -1) return escapeHtml(text);
+        return escapeHtml(text.slice(0, idx))
+             + '<mark>' + escapeHtml(text.slice(idx, idx + query.length)) + '</mark>'
+             + escapeHtml(text.slice(idx + query.length));
     }
 
     function shouldShowNoResults(query, anyVisible, unloadedRemaining) {
@@ -4049,7 +4062,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
             item.style.display = visible ? '' : 'none';
             if (visible) anyVisible = true;
             const label = item.querySelector('.persona-selector-name');
-            if (label) label.innerHTML = (query && visible) ? highlightMatch(label.textContent, query) : label.textContent;
+            if (label) label.innerHTML = highlightMatch(label.textContent, query);
         });
         toggleNoResults(panel, query, shouldShowNoResults(query, anyVisible, hasUnloadedParentSections(panel)));
     }
@@ -4322,9 +4335,117 @@ updates with the instance list, every ${instancePollSeconds} s`;
         console.log('OK: checkIdeasCellToggle');
     }
 
+    // ── Sanity: search highlighting is escape-first — the text is user-typed and lands in innerHTML.
+    function checkHighlightMatchEscapes() {
+        const marked = highlightMatch('<b>pwned</b>', 'pwned');
+        console.assert(marked === '&lt;b&gt;<mark>pwned</mark>&lt;/b&gt;',
+            `highlightMatch: only the match may be markup, the surrounding text stays escaped — got ${marked}`);
+        console.assert(highlightMatch('a & b < c', '') === 'a &amp; b &lt; c',
+            'highlightMatch: no query returns the text escaped, never raw');
+        console.assert(highlightMatch('no match here', 'zzz') === 'no match here',
+            'highlightMatch: a miss returns the text unchanged (and escaped)');
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        host.innerHTML = highlightMatch('<img src=x onerror=alert(1)>', 'alert');
+        console.assert(!host.querySelector('img'), 'highlightMatch: an injected tag never becomes an element');
+        const marks = host.querySelectorAll('mark');
+        console.assert(marks.length === 1 && marks[0].textContent === 'alert',
+            'highlightMatch: the matched run is the only element in the result');
+        host.remove();
+        console.log('OK: checkHighlightMatchEscapes');
+    }
+
+    // ── Sanity: data-path round-trips through escapeHtml in the attribute and CSS.escape in the
+    // selector — HTML escaping is not CSS escaping, so a path with & or " must use both dialects.
+    function checkPathSelectorEscapes() {
+        const path = '/proj/we"ird&path';
+        const host = document.createElement('div');
+        content.appendChild(host);
+        try {
+            host.innerHTML = renderInstanceNode({
+                fullPath: path, name: 'we"ird&path', depth: 0, rootPath: path, parentPath: null,
+                expanded: false, state: null, configEnabled: null, processRunning: null,
+                manualActive: 0, manualCompleted: 0, unreadNotifications: 0,
+                graphMcpAuthMissing: 0, dbSizeBytes: 0, needsClean: false, ideasPaused: false,
+                childCount: 0, personas: [], workflows: []
+            });
+            const node = host.querySelector('.instance-node');
+            console.assert(node && node.dataset.path === path,
+                'path: renderInstanceNode keeps a quote in the path inside data-path');
+            const found = host.querySelector(`.instance-node[data-path="${CSS.escape(path)}"]`);
+            console.assert(found === node,
+                'path: the CSS.escape selector finds the node the escaped attribute produced');
+        } finally {
+            host.remove();
+        }
+        console.log('OK: checkPathSelectorEscapes');
+    }
+
+    // ── Sanity: lifecycle/clean buttons carry their target as data-* and are resolved by the
+    // delegated content listener — no inline onclick means no JS-string breakout.
+    async function checkDelegatedInstanceActions() {
+        const path = "/proj/we\"ird'o";
+        const realLifecycle = window.lifecycleAction, realClean = window.cleanOldLogs;
+        let lifecycleArgs = null, cleanArgs = null;
+        window.lifecycleAction = (action, enc) => { lifecycleArgs = [action, enc]; };
+        window.cleanOldLogs = (enc, bytes) => { cleanArgs = [enc, bytes]; };
+        const host = document.createElement('div');
+        content.appendChild(host);
+        try {
+            host.innerHTML = renderActionStrip(true, false, path) + getCleanBtnHtml({ fullPath: path, needsClean: true }, 1234);
+            console.assert(!host.innerHTML.includes('onclick'), 'actions: no inline handler carries a path');
+            const btn = host.querySelector('.instance-action-btn[data-action]');
+            console.assert(btn && btn.dataset.instancePath === path,
+                'actions: the action and the raw path ride as data');
+            if (btn) btn.click();
+            console.assert(lifecycleArgs && lifecycleArgs[0] === 'disable' && lifecycleArgs[1] === encodeURIComponent(path),
+                'actions: a tap reaches lifecycleAction with the action + encoded path');
+            const clean = host.querySelector('.clean-btn');
+            console.assert(clean && clean.dataset.instancePath === path && clean.dataset.bytes === '1234',
+                'actions: the clean button carries the path + byte count as data');
+            if (clean) clean.click();
+            console.assert(cleanArgs && cleanArgs[0] === encodeURIComponent(path) && cleanArgs[1] === 1234,
+                'actions: a tap reaches cleanOldLogs with the encoded path + bytes');
+        } finally {
+            window.lifecycleAction = realLifecycle;
+            window.cleanOldLogs = realClean;
+            host.remove();
+        }
+        console.log('OK: checkDelegatedInstanceActions');
+    }
+
+    // ── Sanity: the log copy button goes through the shared clipboard dialect (API with an
+    // execCommand fallback), so it survives insecure origins instead of throwing on a missing API.
+    async function checkLogCopyButton() {
+        const host = document.createElement('div');
+        content.appendChild(host);
+        let wrote = null;
+        try {
+            host.innerHTML = '<div class="log-bubble"><div class="log-bubble-content">copy me</div>' +
+                '<button class="log-copy-btn">copy</button></div>';
+            Object.defineProperty(navigator, 'clipboard', {
+                configurable: true,
+                value: { writeText: t => { wrote = t; return Promise.resolve(); } }
+            });
+            const btn = host.querySelector('.log-copy-btn');
+            btn.click();
+            await new Promise(r => setTimeout(r, 0));
+            console.assert(wrote === 'copy me', 'copy: the tap writes the log text through OpenLoopBubble.copyText');
+            console.assert(btn.classList.contains('copied'), 'copy: a successful write flashes the copied state');
+        } finally {
+            delete navigator.clipboard;
+            host.remove();
+        }
+        console.log('OK: checkLogCopyButton');
+    }
+
     async function runAppSanityChecks() {
         await checkBindArmedDelete();
         checkIdeaCaptureRow();
+        checkHighlightMatchEscapes();
+        checkPathSelectorEscapes();
+        await checkDelegatedInstanceActions();
+        await checkLogCopyButton();
         await checkEngineToolbar();
         await checkIdeasCellToggle();
         console.log('All app sanity checks passed.');

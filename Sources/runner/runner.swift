@@ -55,7 +55,7 @@ struct runner: ParsableCommand {
                 )
             } catch {
                 let msg = errorMessage(error)
-                assertionFailure("ERR. \(msg)")
+                assertionFailure(msg)
                 log.err(msg)
                 runner.exit(withError: error)
             }
@@ -117,11 +117,14 @@ private func start(
 
     let tb = TimedBenchmark()
 
+    // Only the top-level row pairs with a micro-task — nested workflows run inside its turn, not beside it.
+    let taskId = isTop ? ProcessInfo.processInfo.environment[microtaskIdEnv] : nil
+
     func saveLog(
-        _ m: WorkflowRunLog.Message
+        _ m: WorkflowRunLog.Message,
+        success: Bool
     ) async throws {
         let elapsed = tb.intervalSinceInitialized
-        let success = m.output.notEmpty
 
         let log = WorkflowRunLog(
             success: success,
@@ -158,8 +161,10 @@ private func start(
             WorkflowRunLog.Message(
                 input: validAsk,
                 output: res,
-                parents: contextParents
-            )
+                parents: contextParents,
+                taskId: taskId
+            ),
+            success: true
         )
 
         // Top-level run ended in success — a notification write must never
@@ -178,9 +183,11 @@ private func start(
         try? await saveLog(
             WorkflowRunLog.Message(
                 input: validAsk,
-                output: "ERR. \(msg)",
-                parents: contextParents
-            )
+                output: msg,
+                parents: contextParents,
+                taskId: taskId
+            ),
+            success: false
         )
 
         // Must run BEFORE runner.exit — the process dies inside exit(withError:).

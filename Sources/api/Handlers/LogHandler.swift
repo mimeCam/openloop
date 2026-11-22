@@ -43,8 +43,8 @@ struct LogHandler: Sendable {
                 let logEntry = PersonaLogEntry(
                     success: log.success,
                     took: log.took,
-                    started_at: startedAtUnixMs,
-                    ended_at: endedAtUnixMs,
+                    startedAt: startedAtUnixMs,
+                    endedAt: endedAtUnixMs,
                     id: log.workflowId,
                     workflowId: log.workflowId,
                     personaId: log.personaId,
@@ -78,7 +78,7 @@ struct LogHandler: Sendable {
         let safeOffset = max(0, offset)
 
         return PersonaLogsResponse(
-            instance_id: instancePath,
+            instanceId: instancePath,
             logs: logs,
             stats: stats,
             offset: safeOffset,
@@ -101,7 +101,7 @@ struct LogHandler: Sendable {
         }
 
         let levels = extractLevels(from: logs)
-        return SessionLogsResponse(instance_id: instancePath, session: session, levels: levels, logs: logs)
+        return SessionLogsResponse(instanceId: instancePath, session: session, levels: levels, logs: logs)
     }
 
     private func toSessionLogEntry(_ log: RunLog) -> SessionLogEntry {
@@ -109,7 +109,7 @@ struct LogHandler: Sendable {
         let endedAtMs = Int64(Date(timeIntervalSinceReferenceDate: log.endedAt).timeIntervalSince1970 * 1000)
         return SessionLogEntry(
             success: log.success, took: log.took,
-            started_at: startedAtMs, ended_at: endedAtMs,
+            startedAt: startedAtMs, endedAt: endedAtMs,
             id: log.workflowId, workflowId: log.workflowId,
             personaId: log.personaId, agent: log.agent,
             level: log.level, session: log.session,
@@ -167,8 +167,8 @@ struct LogHandler: Sendable {
                 let logEntry = WorkflowLogEntry(
                     success: log.success,
                     took: log.took,
-                    started_at: startedAtUnixMs,
-                    ended_at: endedAtUnixMs,
+                    startedAt: startedAtUnixMs,
+                    endedAt: endedAtUnixMs,
                     id: log.workflowId,
                     workflowId: log.workflowId,
                     agent: log.agent,
@@ -190,8 +190,8 @@ struct LogHandler: Sendable {
         let safeOffset = max(0, offset)
 
         return WorkflowLogsResponse(
-            instance_id: instancePath,
-            workflow_id: workflowId,
+            instanceId: instancePath,
+            workflowId: workflowId,
             logs: logs,
             offset: safeOffset,
             count: count,
@@ -204,13 +204,19 @@ extension LogHandler {
     struct PersonaLogEntry: Content, Sendable {
         var success: Bool
         var took: Int
-        var started_at: Int64
-        var ended_at: Int64
+        var startedAt: Int64
+        var endedAt: Int64
         var id: String
         var workflowId: String
         var personaId: String?
         var agent: String
         var msg: PersonaLogMessage
+
+        enum CodingKeys: String, CodingKey {
+            case success, took, id, workflowId, personaId, agent, msg
+            case startedAt = "started_at"
+            case endedAt = "ended_at"
+        }
     }
 
     struct PersonaLogMessage: Content, Sendable {
@@ -231,33 +237,50 @@ extension LogHandler {
     }
 
     struct PersonaLogsResponse: Content, Sendable {
-        var instance_id: String
+        var instanceId: String
         var logs: [PersonaLogEntry]
         var stats: [String: PersonaStats]
         var offset: Int
         var count: Int
         var total: Int
+
+        enum CodingKeys: String, CodingKey {
+            case logs, stats, offset, count, total
+            case instanceId = "instance_id"
+        }
     }
 
     struct WorkflowLogEntry: Content, Sendable {
         var success: Bool
         var took: Int
-        var started_at: Int64
-        var ended_at: Int64
+        var startedAt: Int64
+        var endedAt: Int64
         var id: String
         var workflowId: String
         var agent: String
         var session: String?
         var msg: PersonaLogMessage
+
+        enum CodingKeys: String, CodingKey {
+            case success, took, id, workflowId, agent, session, msg
+            case startedAt = "started_at"
+            case endedAt = "ended_at"
+        }
     }
 
     struct WorkflowLogsResponse: Content, Sendable {
-        var instance_id: String
-        var workflow_id: String
+        var instanceId: String
+        var workflowId: String
         var logs: [WorkflowLogEntry]
         var offset: Int
         var count: Int
         var total: Int
+
+        enum CodingKeys: String, CodingKey {
+            case logs, offset, count, total
+            case instanceId = "instance_id"
+            case workflowId = "workflow_id"
+        }
     }
 
     struct LevelInfo: Content, Sendable {
@@ -269,8 +292,8 @@ extension LogHandler {
     struct SessionLogEntry: Content, Sendable {
         var success: Bool
         var took: Int
-        var started_at: Int64
-        var ended_at: Int64
+        var startedAt: Int64
+        var endedAt: Int64
         var id: String
         var workflowId: String
         var personaId: String?
@@ -278,12 +301,23 @@ extension LogHandler {
         var level: Int?
         var session: String?
         var msg: PersonaLogMessage
+
+        enum CodingKeys: String, CodingKey {
+            case success, took, id, workflowId, personaId, agent, level, session, msg
+            case startedAt = "started_at"
+            case endedAt = "ended_at"
+        }
     }
 
     struct SessionLogsResponse: Content, Sendable {
-        var instance_id: String
+        var instanceId: String
         var session: String
         var levels: [LevelInfo]
         var logs: [SessionLogEntry]
+
+        enum CodingKeys: String, CodingKey {
+            case session, levels, logs
+            case instanceId = "instance_id"
+        }
     }
 }

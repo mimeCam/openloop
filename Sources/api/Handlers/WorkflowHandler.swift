@@ -20,7 +20,7 @@ struct WorkflowHandler: Sendable {
             .appending("workflows")
 
         guard PathIO.isDirectoryExistent(atPath: workflowsPath.string) else {
-            return WorkflowListResponse(instance_id: instancePath, workflows: [])
+            return WorkflowListResponse(instanceId: instancePath, workflows: [])
         }
 
         var workflows: [WorkflowInfo] = []
@@ -42,7 +42,7 @@ struct WorkflowHandler: Sendable {
             }
         }
 
-        return WorkflowListResponse(instance_id: instancePath, workflows: workflows)
+        return WorkflowListResponse(instanceId: instancePath, workflows: workflows)
     }
 
     func getOne(req: Request) async throws -> WorkflowResponse {
@@ -64,11 +64,11 @@ struct WorkflowHandler: Sendable {
         }
 
         return WorkflowResponse(
-            instance_id: instancePath,
-            workflow_id: workflowId,
+            instanceId: instancePath,
+            workflowId: workflowId,
             name: workflow.name,
             desc: workflow.desc,
-            every_secs: workflow.everySecs,
+            everySecs: workflow.everySecs,
             agent: workflow.agent,
             ask: workflow.ask,
             levels: workflow.levels
@@ -98,7 +98,7 @@ struct WorkflowHandler: Sendable {
         let updatedWorkflow = Workflow(
             name: updateRequest.name ?? existingWorkflow.name,
             desc: updateRequest.desc ?? existingWorkflow.desc,
-            everySecs: updateRequest.every_secs ?? existingWorkflow.everySecs,
+            everySecs: updateRequest.everySecs ?? existingWorkflow.everySecs,
             agent: updateRequest.agent ?? existingWorkflow.agent,
             ask: updateRequest.ask ?? existingWorkflow.ask,
             levels: updateRequest.levels ?? existingWorkflow.levels
@@ -107,11 +107,11 @@ struct WorkflowHandler: Sendable {
         try await FileLoader.saveWorkflow(updatedWorkflow, at: filePath)
 
         return WorkflowResponse(
-            instance_id: instancePath,
-            workflow_id: workflowId,
+            instanceId: instancePath,
+            workflowId: workflowId,
             name: updatedWorkflow.name,
             desc: updatedWorkflow.desc,
-            every_secs: updatedWorkflow.everySecs,
+            everySecs: updatedWorkflow.everySecs,
             agent: updatedWorkflow.agent,
             ask: updatedWorkflow.ask,
             levels: updatedWorkflow.levels
@@ -145,7 +145,7 @@ struct WorkflowHandler: Sendable {
         let workflow = Workflow(
             name: createRequest.name ?? "New Workflow",
             desc: createRequest.desc ?? "",
-            everySecs: createRequest.every_secs ?? 0,
+            everySecs: createRequest.everySecs ?? 0,
             agent: createRequest.agent ?? "",
             ask: createRequest.ask ?? "",
             levels: createRequest.levels ?? [[]]
@@ -154,11 +154,11 @@ struct WorkflowHandler: Sendable {
         try await FileLoader.saveWorkflow(workflow, at: filePath)
 
         return WorkflowResponse(
-            instance_id: instancePath,
-            workflow_id: workflowId,
+            instanceId: instancePath,
+            workflowId: workflowId,
             name: workflow.name,
             desc: workflow.desc,
-            every_secs: workflow.everySecs,
+            everySecs: workflow.everySecs,
             agent: workflow.agent,
             ask: workflow.ask,
             levels: workflow.levels
@@ -196,37 +196,59 @@ extension WorkflowHandler {
     }
 
     struct WorkflowListResponse: Content, Sendable {
-        var instance_id: String
+        var instanceId: String
         var workflows: [WorkflowInfo]
+
+        enum CodingKeys: String, CodingKey {
+            case workflows
+            case instanceId = "instance_id"
+        }
     }
 
     struct WorkflowResponse: Content, Sendable {
-        var instance_id: String
-        var workflow_id: String
+        var instanceId: String
+        var workflowId: String
         var name: String
         var desc: String
-        var every_secs: Int
+        var everySecs: Int
         var agent: String
         var ask: String
         var levels: [[String]]
+
+        enum CodingKeys: String, CodingKey {
+            case name, desc, agent, ask, levels
+            case instanceId = "instance_id"
+            case workflowId = "workflow_id"
+            case everySecs = "every_secs"
+        }
     }
 
     struct WorkflowUpdateRequest: Content, Sendable {
         var name: String?
         var desc: String?
         var levels: [[String]]?
-        var every_secs: Int?
+        var everySecs: Int?
         var agent: String?
         var ask: String?
+
+        enum CodingKeys: String, CodingKey {
+            case name, desc, levels, agent, ask
+            case everySecs = "every_secs"
+        }
     }
 
     struct WorkflowCreateRequest: Content, Sendable {
         var id: String?
         var name: String?
         var desc: String?
-        var every_secs: Int?
+        var everySecs: Int?
         var agent: String?
         var ask: String?
         var levels: [[String]]?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, desc, agent, ask, levels
+            case everySecs = "every_secs"
+        }
     }
 }

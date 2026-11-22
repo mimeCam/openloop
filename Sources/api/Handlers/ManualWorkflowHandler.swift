@@ -69,7 +69,7 @@ struct ManualWorkflowHandler: Sendable {
 
         let roots = Paths.dirsToHome(from: FilePath(instancePath))
         let errors = await WorkflowValidator.validate(
-            workflowId: body.workflow_id,
+            workflowId: body.workflowId,
             ask: body.ask,
             roots: roots
         )
@@ -89,7 +89,7 @@ struct ManualWorkflowHandler: Sendable {
         let launchRequest = try req.content.decode(ManualWorkflowLaunchRequest.self)
 
         // Validate workflow exists
-        let workflowId = launchRequest.workflow_id
+        let workflowId = launchRequest.workflowId
         let filePath = resolveWorkflowFile(
             id: workflowId, instancePath: instancePath
         )
@@ -141,9 +141,9 @@ struct ManualWorkflowHandler: Sendable {
 
         return ManualWorkflowResponse(
             id: runId,
-            workflow_id: workflowId,
+            workflowId: workflowId,
             ask: workflowInfo.ask,
-            started_at: workflowInfo.startedAt,
+            startedAt: workflowInfo.startedAt,
             status: "running",
             output: nil
         )
@@ -159,9 +159,9 @@ struct ManualWorkflowHandler: Sendable {
             workflows: workflows.map { info in
                 ManualWorkflowResponse(
                     id: info.id,
-                    workflow_id: info.workflowId,
+                    workflowId: info.workflowId,
                     ask: info.ask,
-                    started_at: info.startedAt,
+                    startedAt: info.startedAt,
                     status: info.status,
                     output: info.output
                 )
@@ -180,9 +180,9 @@ struct ManualWorkflowHandler: Sendable {
 
         return ManualWorkflowResponse(
             id: info.id,
-            workflow_id: info.workflowId,
+            workflowId: info.workflowId,
             ask: info.ask,
-            started_at: info.startedAt,
+            startedAt: info.startedAt,
             status: info.status,
             output: info.output
         )
@@ -244,11 +244,17 @@ private func resolveWorkflowFile(id: String, instancePath: String) -> FilePath? 
 extension ManualWorkflowHandler {
     struct ManualWorkflowResponse: Content, Sendable {
         var id: String
-        var workflow_id: String
+        var workflowId: String
         var ask: String
-        var started_at: Date
+        var startedAt: Date
         var status: String
         var output: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, ask, status, output
+            case workflowId = "workflow_id"
+            case startedAt = "started_at"
+        }
     }
 
     struct ManualWorkflowListResponse: Content, Sendable {
@@ -256,8 +262,13 @@ extension ManualWorkflowHandler {
     }
 
     struct ManualWorkflowLaunchRequest: Content, Sendable {
-        var workflow_id: String
+        var workflowId: String
         var ask: String?
+
+        enum CodingKeys: String, CodingKey {
+            case ask
+            case workflowId = "workflow_id"
+        }
     }
 
     struct ManualWorkflowValidationResponse: Content, Sendable {

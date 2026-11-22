@@ -235,6 +235,7 @@
         drawEdges(); // a fold↔free flip changes card heights
     }
 
+    // TODO: migrate this trio onto OpenLoopCountdown (Public/countdown.js) — same wipe of duplication/off-by-one/drift as flagged in app.js.
     function updateCountdown() {
         const el = $('refreshCountdown');
         if (!el) return;
@@ -1852,10 +1853,12 @@
     // tip status change on every splice, so the same refresh that rewrites
     // the rows rewrites this line too (fixes the stale "N runs" after
     // follow-ups, required after deletes).
-    function refreshThreadHeaderMeta(thread) {
+    function refreshThreadHeaderMeta(thread, scope) {
         if (!thread.length) return;
-        const meta = $('detail-panel-inner').querySelector('.detail-panel-title .detail-panel-meta');
-        if (meta) meta.textContent = runViewHeaderMeta(thread[0], thread);
+        const meta = (scope || $('detail-panel-inner'))?.querySelector('.detail-panel-title .detail-panel-meta');
+        // runViewHeaderMeta returns markup (runMeta's .live token is an element,
+        // not text) — paint it as HTML, exactly like the first-paint template.
+        if (meta) meta.innerHTML = runViewHeaderMeta(thread[0], thread);
     }
 
     function bindThreadMessages(el) {
@@ -3308,6 +3311,14 @@
         console.assert(runViewHeaderMeta(thread[0], thread).startsWith('3 runs · '), 'threadMeta: counts the whole thread');
         const spliced = [thread[0], thread[2]]; // r2 deleted — r3 reparented to r1
         console.assert(runViewHeaderMeta(spliced[0], spliced).startsWith('2 runs · '), 'threadMeta: recounts after the splice');
+        // A refresh paints markup, not text: the live status token must land as
+        // a styled <span class="live"> element, never as its literal source.
+        const host = document.createElement('div');
+        host.innerHTML = '<div class="detail-panel-title"><div class="detail-panel-meta"></div></div>';
+        refreshThreadHeaderMeta([{ id: 'r1', root_run_id: 'r1', status: 'progress', created_at: now, completed_at: null }], host);
+        const meta = host.querySelector('.detail-panel-meta');
+        console.assert(meta.querySelector('span.live')?.textContent === 'progress' && !meta.textContent.includes('<span'),
+            'threadMeta: a refreshed header paints the live token as an element, never raw markup');
         console.log('OK: thread header meta recount');
     }
 

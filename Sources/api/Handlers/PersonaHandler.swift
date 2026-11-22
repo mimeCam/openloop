@@ -20,7 +20,7 @@ struct PersonaHandler: Sendable {
             .appending("personas")
         
         guard PathIO.isDirectoryExistent(atPath: personasPath.string) else {
-            return PersonaListResponse(instance_id: instancePath, personas: [])
+            return PersonaListResponse(instanceId: instancePath, personas: [])
         }
         
         var personas: [PersonaInfo] = []
@@ -42,7 +42,7 @@ struct PersonaHandler: Sendable {
             }
         }
         
-        return PersonaListResponse(instance_id: instancePath, personas: personas)
+        return PersonaListResponse(instanceId: instancePath, personas: personas)
     }
     
     func getOne(req: Request) async throws -> PersonaResponse {
@@ -64,8 +64,8 @@ struct PersonaHandler: Sendable {
         }
         
         return PersonaResponse(
-            instance_id: instancePath,
-            persona_id: personaId,
+            instanceId: instancePath,
+            personaId: personaId,
             name: persona.name,
             role: persona.role,
             about: persona.about,
@@ -74,7 +74,7 @@ struct PersonaHandler: Sendable {
             agent: persona.agent
         )
     }
-    
+
     func update(req: Request) async throws -> PersonaResponse {
         guard let rawInstancePath = req.parameters.get("id"),
               let rawPersonaId = req.parameters.get("pid") else {
@@ -107,8 +107,8 @@ struct PersonaHandler: Sendable {
         try await FileLoader.savePersona(updatedPersona, at: filePath)
         
         return PersonaResponse(
-            instance_id: instancePath,
-            persona_id: personaId,
+            instanceId: instancePath,
+            personaId: personaId,
             name: updatedPersona.name,
             role: updatedPersona.role,
             about: updatedPersona.about,
@@ -154,8 +154,8 @@ struct PersonaHandler: Sendable {
         }
         
         return PersonaResponse(
-            instance_id: instancePath,
-            persona_id: personaId,
+            instanceId: instancePath,
+            personaId: personaId,
             name: persona.name,
             role: persona.role,
             about: persona.about,
@@ -164,7 +164,7 @@ struct PersonaHandler: Sendable {
             agent: persona.agent
         )
     }
-    
+
     func delete(req: Request) async throws -> HTTPStatus {
         guard let rawInstancePath = req.parameters.get("id"),
               let rawPersonaId = req.parameters.get("pid") else {
@@ -196,19 +196,30 @@ extension PersonaHandler {
     }
 
     struct PersonaListResponse: Content, Sendable {
-        var instance_id: String
+        var instanceId: String
         var personas: [PersonaInfo]
+
+        enum CodingKeys: String, CodingKey {
+            case personas
+            case instanceId = "instance_id"
+        }
     }
 
     struct PersonaResponse: Content, Sendable {
-        var instance_id: String
-        var persona_id: String
+        var instanceId: String
+        var personaId: String
         var name: String
         var role: String
         var about: String
         var task: String
         var avatar: String?
         var agent: String?
+
+        enum CodingKeys: String, CodingKey {
+            case name, role, about, task, avatar, agent
+            case instanceId = "instance_id"
+            case personaId = "persona_id"
+        }
     }
 
     struct PersonaUpdateRequest: Content, Sendable {

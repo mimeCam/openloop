@@ -20,7 +20,10 @@
     function escapeHtml(text) {
         var div = document.createElement('div');
         div.textContent = text;
-        return div.innerHTML;
+        // innerHTML's text-node serialization leaves '"' alone, and this value
+        // lands in data-file attributes — escape it or a filename closes the
+        // attribute and can inject new ones.
+        return div.innerHTML.replace(/"/g, '&quot;');
     }
 
     function initEditor() {

@@ -153,9 +153,7 @@ private func configure(_ app: Application) async throws {
     instances.grouped(":id", "ideas").post { req async throws in
         try await IdeaHandler().create(req: req)
     }
-    // The project-level ideas lever. "engine" is a fixed word under the :iid
-    // wildcard below: routing-kit resolves constants before parameters, and
-    // idea ids are UUIDs — the literal word never names an idea.
+    // The project-level ideas lever — "engine" is a fixed word under :iid: routing-kit resolves constants before parameters, and idea ids are UUIDs.
     instances.grouped(":id", "ideas", "engine").get { req async throws in
         try await IdeaHandler().projectEngineState(req: req)
     }

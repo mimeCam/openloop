@@ -110,8 +110,8 @@ struct GraphHandler: Sendable {
             throw Abort(.badRequest, reason: "prompt must not be empty")
         }
         return toContent(try await runLogFor(
-            nodeId: nodeId, prompt: body.prompt, parentRunId: body.parent_run_id,
-            refNodeIds: dedupeNodeIds(body.node_ids), at: instancePath
+            nodeId: nodeId, prompt: body.prompt, parentRunId: body.parentRunId,
+            refNodeIds: dedupeNodeIds(body.nodeIds), at: instancePath
         ))
     }
 
@@ -162,7 +162,7 @@ struct GraphHandler: Sendable {
             throw Abort(.notFound, reason: "Node not found: \(nodeId)")
         }
         let rows = try GraphStore.fetchRunLogs(nodeId: nodeId, at: instancePath)
-        return GraphRunLogsResponse(logs: rows.map(toContent), squeeze_ops: await squeezeRegistry.snapshot())
+        return GraphRunLogsResponse(logs: rows.map(toContent), squeezeOps: await squeezeRegistry.snapshot())
     }
 
     func delete(req: Request) async throws -> GraphNodesResponse {
@@ -182,7 +182,7 @@ private extension GraphHandler {
         guard PathIO.isDirectoryExistent(atPath: instancePath) else {
             throw Abort(.badRequest, reason: "Instance dir not found: \(instancePath)")
         }
-        guard normalized(body.mcp) != nil || normalized(body.mcp_auth) == nil else {
+        guard normalized(body.mcp) != nil || normalized(body.mcpAuth) == nil else {
             throw Abort(.badRequest, reason: "mcp_auth requires an MCP URL")
         }
     }
@@ -194,7 +194,7 @@ private extension GraphHandler {
         try GraphStore.createTables(at: instancePath)
         try GraphStore.insertNode(node, at: instancePath)
         try storeCreateAuth(node, body, instancePath: instancePath)
-        try reparentTarget(of: body.insert_before, to: node.id, at: instancePath)
+        try reparentTarget(of: body.insertBefore, to: node.id, at: instancePath)
         await graphRunRegistry.add(node.id)
         detachLifecycle(node, runId: UUID().uuidString, script: script, instancePath: instancePath)
         return toContent(node, secrets: SecretStore.load(at: instancePath))
@@ -210,7 +210,7 @@ private extension GraphHandler {
             output: nil,
             took: nil,
             mcp: normalized(body.mcp),
-            mcpRequiresAuth: normalized(body.mcp) != nil && normalized(body.mcp_auth) != nil,
+            mcpRequiresAuth: normalized(body.mcp) != nil && normalized(body.mcpAuth) != nil,
             createdAt: Date().timeIntervalSinceReferenceDate,
             completedAt: nil
         )
@@ -219,7 +219,7 @@ private extension GraphHandler {
     // The create-time key goes to the machine-local secrets store keyed by
     // the new node's URL (validated above: a key without a URL is a 400).
     func storeCreateAuth(_ node: GraphNode, _ body: GraphCreateRequest, instancePath: String) throws {
-        guard let url = node.mcp, url.notEmpty, let auth = normalized(body.mcp_auth) else { return }
+        guard let url = node.mcp, url.notEmpty, let auth = normalized(body.mcpAuth) else { return }
         try SecretStore.setSecret(auth, for: url, at: instancePath)
     }
 
@@ -229,7 +229,7 @@ private extension GraphHandler {
 
     func applyUpdates(nodeId: String, body: GraphUpdateRequest, instancePath: String) throws {
         if let mcp = body.mcp { try GraphStore.updateMcp(id: nodeId, mcp: normalized(mcp), at: instancePath) }
-        if let auth = body.mcp_auth { try applyMcpAuthUpdate(nodeId: nodeId, auth: auth, instancePath: instancePath) }
+        if let auth = body.mcpAuth { try applyMcpAuthUpdate(nodeId: nodeId, auth: auth, instancePath: instancePath) }
         if let name = body.name { try GraphStore.updateName(id: nodeId, name: normalized(name), at: instancePath) }
         if let active = body.active { try GraphStore.updateActive(id: nodeId, active: active, at: instancePath) }
         if let agent = body.agent { try applyAgentUpdate(nodeId: nodeId, agent: agent, instancePath: instancePath) }
@@ -270,7 +270,7 @@ private extension GraphHandler {
         if let personas = body.personas {
             try GraphStore.updatePersonas(id: nodeId, personas: personas, at: instancePath)
         }
-        if let assignedNodeIds = body.assigned_node_ids {
+        if let assignedNodeIds = body.assignedNodeIds {
             try GraphStore.updateAssignedNodeIds(
                 id: nodeId,
                 assignedNodeIds: dedupeNodeIds(assignedNodeIds),
@@ -345,7 +345,7 @@ private extension GraphHandler {
         _ body: GraphCreateRequest,
         instancePath: String
     ) throws -> String? {
-        guard let target = body.insert_before else { return body.parent_id }
+        guard let target = body.insertBefore else { return body.parentId }
         let nodes = try GraphStore.fetchNodes(at: instancePath)
         guard let existing = nodes.first(where: { $0.id == target }) else {
             throw Abort(.badRequest, reason: "Node not found: \(target)")
@@ -602,7 +602,7 @@ private extension GraphHandler {
         try GraphStore.deleteRunLog(id: runId, at: instancePath)
         return GraphRunLogsResponse(
             logs: try GraphStore.fetchRunLogs(nodeId: anchor, at: instancePath).map(toContent),
-            squeeze_ops: await squeezeRegistry.snapshot()
+            squeezeOps: await squeezeRegistry.snapshot()
         )
     }
 
@@ -635,7 +635,7 @@ private extension GraphHandler {
         try GraphStore.deleteRunThread(id: runId, at: instancePath)
         return GraphRunLogsResponse(
             logs: try GraphStore.fetchRunLogs(nodeId: anchor, at: instancePath).map(toContent),
-            squeeze_ops: await squeezeRegistry.snapshot()
+            squeezeOps: await squeezeRegistry.snapshot()
         )
     }
 
@@ -662,12 +662,12 @@ private extension GraphHandler {
 
     func toContent(_ log: GraphRunLog) -> GraphRunLogContent {
         GraphRunLogContent(
-            id: log.id, node_id: log.nodeId, prompt: log.prompt, status: log.status,
+            id: log.id, nodeId: log.nodeId, prompt: log.prompt, status: log.status,
             output: log.output, took: log.took,
-            created_at: unixMs(log.createdAt), completed_at: log.completedAt.map(unixMs),
-            parent_run_id: log.parentRunId, summary: log.summary, root_run_id: log.rootRunId,
-            audit: log.audit, audit_status: log.auditStatus,
-            squeeze_operation_id: log.squeezeOperationId
+            createdAt: unixMs(log.createdAt), completedAt: log.completedAt.map(unixMs),
+            parentRunId: log.parentRunId, summary: log.summary, rootRunId: log.rootRunId,
+            audit: log.audit, auditStatus: log.auditStatus,
+            squeezeOperationId: log.squeezeOperationId
         )
     }
 
@@ -678,14 +678,14 @@ private extension GraphHandler {
     // fresh-clone state the UI surfaces as "set the key on this computer".
     func toContent(_ node: GraphNode, counts: RunCounts = RunCounts(), runnable: Bool = false, secrets: [String: String] = [:]) -> GraphNodeContent {
         GraphNodeContent(
-            id: node.id, parent_id: node.parentId, prompt: node.prompt, agent: node.agent,
+            id: node.id, parentId: node.parentId, prompt: node.prompt, agent: node.agent,
             status: node.status, output: node.output, took: node.took, mcp: node.mcp,
-            mcp_requires_auth: node.mcpRequiresAuth,
-            mcp_auth_local: node.mcp.flatMap { secrets[$0] }?.notEmpty == true,
-            summary: node.summary, personas: node.personas, assigned_node_ids: node.assignedNodeIds,
+            mcpRequiresAuth: node.mcpRequiresAuth,
+            mcpAuthLocal: node.mcp.flatMap { secrets[$0] }?.notEmpty == true,
+            summary: node.summary, personas: node.personas, assignedNodeIds: node.assignedNodeIds,
             active: node.active, name: node.name, runnable: runnable,
             runs: RunCountsContent(total: counts.total, success: counts.success, failed: counts.failed, active: counts.active),
-            created_at: unixMs(node.createdAt), completed_at: node.completedAt.map(unixMs)
+            createdAt: unixMs(node.createdAt), completedAt: node.completedAt.map(unixMs)
         )
     }
 
@@ -1064,25 +1064,35 @@ private func stageAndDetachSqueeze(
 extension GraphHandler {
     struct GraphNodeContent: Content, Sendable {
         var id: String
-        var parent_id: String?
+        var parentId: String?
         var prompt: String
         var agent: String
         var status: String
         var output: String?
         var took: Int?
         var mcp: String?
-        var mcp_requires_auth: Bool
-        var mcp_auth_local: Bool
+        var mcpRequiresAuth: Bool
+        var mcpAuthLocal: Bool
         var summary: String?
         var personas: [String]
         /// Standing assignment ids — roots only, dormant once parented (see ChainResolver).
-        var assigned_node_ids: [String]
+        var assignedNodeIds: [String]
         var active: Bool
         var name: String?
         var runnable: Bool
         var runs: RunCountsContent
-        var created_at: Int64
-        var completed_at: Int64?
+        var createdAt: Int64
+        var completedAt: Int64?
+
+        enum CodingKeys: String, CodingKey {
+            case id, prompt, agent, status, output, took, mcp, summary, personas, active, name, runnable, runs
+            case parentId = "parent_id"
+            case mcpRequiresAuth = "mcp_requires_auth"
+            case mcpAuthLocal = "mcp_auth_local"
+            case assignedNodeIds = "assigned_node_ids"
+            case createdAt = "created_at"
+            case completedAt = "completed_at"
+        }
     }
 
     struct RunCountsContent: Content, Sendable {
@@ -1094,42 +1104,69 @@ extension GraphHandler {
 
     struct GraphRunLogContent: Content, Sendable {
         var id: String
-        var node_id: String
+        var nodeId: String
         var prompt: String
         var status: String
         var output: String?
         var took: Int?
-        var created_at: Int64
-        var completed_at: Int64?
-        var parent_run_id: String?
+        var createdAt: Int64
+        var completedAt: Int64?
+        var parentRunId: String?
         var summary: String?
-        var root_run_id: String?
+        var rootRunId: String?
         /// Advisory scope-audit verdict (nil = not audited — renders neutral, never clean).
         var audit: String?
         /// "analyzing" while the detached audit runs; nil otherwise.
-        var audit_status: String?
+        var auditStatus: String?
         /// nil = plain; otherwise the squeeze operation holding this row.
-        var squeeze_operation_id: Int?
+        var squeezeOperationId: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case id, prompt, status, output, took, summary, audit
+            case nodeId = "node_id"
+            case createdAt = "created_at"
+            case completedAt = "completed_at"
+            case parentRunId = "parent_run_id"
+            case rootRunId = "root_run_id"
+            case auditStatus = "audit_status"
+            case squeezeOperationId = "squeeze_operation_id"
+        }
     }
 
     struct GraphRunLogsResponse: Content, Sendable {
         var logs: [GraphRunLogContent]
         /// The live squeeze operation per thread root — a row whose id differs is a stale marker.
-        var squeeze_ops: [String: Int]
+        var squeezeOps: [String: Int]
+
+        enum CodingKeys: String, CodingKey {
+            case logs
+            case squeezeOps = "squeeze_ops"
+        }
     }
 
     struct GraphRunRequest: Content, Sendable {
         var prompt: String
-        var parent_run_id: String?
+        var parentRunId: String?
         /// `#node` mention ids — resolveNodeRefs resolves them through the ladder.
-        var node_ids: [String]?
+        var nodeIds: [String]?
+
+        enum CodingKeys: String, CodingKey {
+            case prompt
+            case parentRunId = "parent_run_id"
+            case nodeIds = "node_ids"
+        }
     }
 
     struct GraphSqueezeRequest: Content, Sendable {
         /// The turns to merge — order never matters, the server derives the chain order.
-        var run_ids: [String]
+        var runIds: [String]
         /// Optional user steer for the merge — rides the squeeze prompt as a suffix and becomes the replacement rows' prompt.
         var note: String?
+
+        enum CodingKeys: String, CodingKey {
+            case note
+            case runIds = "run_ids"
+        }
     }
 
     struct GraphRunSummaryRequest: Content, Sendable {
@@ -1144,7 +1181,7 @@ extension GraphHandler {
         var nodes: [GraphNodeContent]
     }
 
-    /// Straight copies off the node file — secrets-free; `chain_mcp_count` = resolved-chain MCP URL count.
+    /// Straight copies off the node file — secrets-free; `chainMcpCount` = resolved-chain MCP URL count.
     struct GraphLadderNodeEntry: Content, Sendable {
         var id: String
         var name: String?
@@ -1152,11 +1189,20 @@ extension GraphHandler {
         var status: String
         var active: Bool
         var source: String
-        var source_path: String
-        var chain_mcp_count: Int
-        var parent_id: String?
-        var created_at: Int64
-        var assigned_node_ids: [String]
+        var sourcePath: String
+        var chainMcpCount: Int
+        var parentId: String?
+        var createdAt: Int64
+        var assignedNodeIds: [String]
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, agent, status, active, source
+            case sourcePath = "source_path"
+            case chainMcpCount = "chain_mcp_count"
+            case parentId = "parent_id"
+            case createdAt = "created_at"
+            case assignedNodeIds = "assigned_node_ids"
+        }
     }
 
     struct GraphLadderNodesResponse: Content, Sendable {
@@ -1165,23 +1211,36 @@ extension GraphHandler {
 
     struct GraphCreateRequest: Content, Sendable {
         var prompt: String
-        var parent_id: String?
-        var insert_before: String?
+        var parentId: String?
+        var insertBefore: String?
         var agent: String
         var mcp: String?
-        var mcp_auth: String?
+        var mcpAuth: String?
+
+        enum CodingKeys: String, CodingKey {
+            case prompt, agent, mcp
+            case parentId = "parent_id"
+            case insertBefore = "insert_before"
+            case mcpAuth = "mcp_auth"
+        }
     }
 
     struct GraphUpdateRequest: Content, Sendable {
         var mcp: String?
-        var mcp_auth: String?
+        var mcpAuth: String?
         var summary: String?
         var personas: [String]?
         /// Standing assignment ids — [] clears; dead ids log one line and are skipped at run time.
-        var assigned_node_ids: [String]?
+        var assignedNodeIds: [String]?
         var active: Bool?
         var name: String?
         var agent: String?
+
+        enum CodingKeys: String, CodingKey {
+            case mcp, summary, personas, active, name, agent
+            case mcpAuth = "mcp_auth"
+            case assignedNodeIds = "assigned_node_ids"
+        }
     }
 
     struct AgentEntry: Content, Sendable {
@@ -1239,11 +1298,11 @@ private extension GraphHandler {
                     status: node.status,
                     active: node.active,
                     source: source,
-                    source_path: path,
-                    chain_mcp_count: resolver.resolve(node: node, at: path).mcpUrlCount(),
-                    parent_id: node.parentId,
-                    created_at: unixMs(node.createdAt),
-                    assigned_node_ids: node.assignedNodeIds
+                    sourcePath: path,
+                    chainMcpCount: resolver.resolve(node: node, at: path).mcpUrlCount(),
+                    parentId: node.parentId,
+                    createdAt: unixMs(node.createdAt),
+                    assignedNodeIds: node.assignedNodeIds
                 ))
             }
         }
@@ -1321,7 +1380,7 @@ extension GraphHandler {
         // G1 fix: without a sweep here a stale session row showed "in progress…" forever after a restart — only the graph page healed
         await sweepInterruptedTolerantly(instancePath: instancePath, logger: req.logger)
         let rows = try GraphStore.fetchRunLogs(nodeId: session, at: instancePath)
-        return GraphRunLogsResponse(logs: rows.map(toContent), squeeze_ops: await squeezeRegistry.snapshot())
+        return GraphRunLogsResponse(logs: rows.map(toContent), squeezeOps: await squeezeRegistry.snapshot())
     }
 
     func sessionRun(req: Request) async throws -> GraphRunLogContent {
@@ -1333,7 +1392,7 @@ extension GraphHandler {
         }
         return toContent(try await sessionRunLog(
             session: session, prompt: body.prompt,
-            parentRunId: body.parent_run_id, refNodeIds: dedupeNodeIds(body.node_ids), at: instancePath
+            parentRunId: body.parentRunId, refNodeIds: dedupeNodeIds(body.nodeIds), at: instancePath
         ))
     }
 
@@ -1654,7 +1713,7 @@ extension GraphHandler {
     private func squeezeIds(_ req: Request) throws -> (ids: [String], note: String?) {
         let body = try req.content.decode(GraphSqueezeRequest.self)
         let note = body.note?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (dedupeNodeIds(body.run_ids), note.flatMap { $0.notEmpty ? $0 : nil })
+        return (dedupeNodeIds(body.runIds), note.flatMap { $0.notEmpty ? $0 : nil })
     }
 
     private func squeeze(runIds: [String], note: String?, anchor: String, script: FilePath, at instancePath: String) async throws -> GraphRunLogsResponse {
@@ -1674,7 +1733,7 @@ extension GraphHandler {
         }
         return GraphRunLogsResponse(
             logs: try GraphStore.fetchRunLogs(nodeId: anchor, at: instancePath).map(toContent),
-            squeeze_ops: await squeezeRegistry.snapshot()
+            squeezeOps: await squeezeRegistry.snapshot()
         )
     }
 

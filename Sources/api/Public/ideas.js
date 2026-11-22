@@ -4,9 +4,19 @@
 
     const highlightInstance = new URLSearchParams(window.location.search).get('instance');
     const pollSeconds = 30; // instancePollSeconds in app.js
+    const chipTitle = `Refresh now · auto-refreshes every ${pollSeconds}s`;
+    const chipFailTitle = `Couldn't refresh — retrying every ${pollSeconds}s`;
     const listEl = document.getElementById('ideasList');
     const tagEl = document.getElementById('queueTag');
     const engineBtn = document.getElementById('engineBtn');
+    /** @typedef {{ start: () => void, reset: () => void, fail: () => void }} ChipClock */
+    /** @typedef {(el: HTMLElement, seconds: number, opts?: object) => ChipClock} ChipFactory */
+    // countdown.js exposes its factory as a window global — typed once here at the seam.
+    const chipFactory = /** @type {Window & { OpenLoopCountdown: ChipFactory }} */ (/** @type {unknown} */ (window)).OpenLoopCountdown;
+    const chipFound = document.getElementById('refreshCountdown');
+    if (!(chipFound instanceof HTMLButtonElement)) throw new Error('ideas: #refreshCountdown button missing — the countdown chip is required markup');
+    const chipBtn = chipFound; // the rebinding carries the guard-narrowed type into closures (tsc resets instanceof narrowing in functions)
+    /** @type {ChipClock} */ let countdown;
     const cards = {};
     const expandedIdeas = new Set();
     const payloadById = new Map();
@@ -46,8 +56,7 @@
         data.paused.forEach(assertIdeaShape);
     }
 
-    // project_pauses = { [instancePath]: true } for every HELD project that has ideas —
-    // absent key/project = rotating; the map mirrors the on-disk flag (missing file = not held)
+    // project_pauses = { [instancePath]: true } for every HELD project — absent = rotating; the map mirrors the on-disk flag.
     function assertProjectPausesShape(map) {
         if (typeof map !== 'object' || map === null || Array.isArray(map)) {
             throw new Error('Server sent a malformed project-pauses map.');
@@ -80,7 +89,23 @@
             if (typeof idea[key] !== kind) throw new Error(`Server idea field \`${key}\` is missing or not a ${kind}.`);
         }
         assertState(idea.state);
+        assertSubtasksShape(idea);
         if (idea.steps < subtasksOf(idea).length) throw new Error('Server idea `steps` contradicts its subtask window.');
+    }
+
+    // each window entry = { id, task, result?, output? } — id is the micro-task's stable pairing key, result its own verdict (absent until its turn lands), output its minimized note.
+    function assertSubtasksShape(idea) {
+        for (const step of subtasksOf(idea)) {
+            if (typeof step !== 'object' || step === null || typeof step.id !== 'string' || typeof step.task !== 'string') {
+                throw new Error('Server sent a malformed micro-task.');
+            }
+            if (step.result !== undefined && step.result !== 'ok' && step.result !== 'failed') {
+                throw new Error(`Unknown micro-task result: ${step.result}`);
+            }
+            if (step.output !== undefined && typeof step.output !== 'string') {
+                throw new Error('Server sent a malformed micro-task output.');
+            }
+        }
     }
 
     function splitLanes(data) {
@@ -160,13 +185,22 @@
         return dateChipHtml(idea, lane) + trailToggleHtml(idea) + stateBtnHtml(idea);
     }
 
-    // MARK: subtask strip — the wire's last element is the newest subtask
+    // MARK: subtask strip — the wire's last element is the newest micro-task
 
     // the wire omits the key when an idea has no subtasks — nil ⟺ empty (IdeaHandler.swift)
     function subtasksOf(idea) {
         const list = idea.mini_subtasks ?? [];
         if (!Array.isArray(list)) throw new Error('Server sent a malformed subtask list.');
         return list;
+    }
+
+    function taskOf(step) {
+        return step.task;
+    }
+
+    // the micro-task is the unit of work — its own result is the only failure verdict
+    function failedStep(step) {
+        return step.result === 'failed';
     }
 
     function stripHtml(idea, lane) {
@@ -182,12 +216,19 @@
         </div>`;
     }
 
+    // the run's minimized note — what the workflow left done or undone, written after the run
+    function outcomeHtml(step, cls) {
+        return step.output ? `<span class="${cls}">${esc(step.output)}</span>` : '';
+    }
+
     function latestStripHtml(latest, live) {
-        const skin = live ? ' idea-step-strip--executing' : '';
+        const failed = failedStep(latest);
+        const skin = live ? ' idea-step-strip--executing' : (failed ? ' idea-step-strip--failed' : '');
         const role = live ? ' role="status"' : ''; // stale cards must not announce
         return `<div class="idea-step-strip${skin}"${role}>
-            <span class="idea-step-strip-label">${live ? 'Latest step' : 'Last step'}</span>
-            <span class="idea-step-strip-body">“${esc(latest)}”</span>
+            <span class="idea-step-strip-label">${live ? 'Latest step' : 'Last step'}${failed ? ' ✗' : ''}</span>
+            <span class="idea-step-strip-body">“${esc(taskOf(latest))}”</span>
+            ${outcomeHtml(latest, 'idea-step-outcome')}
         </div>`;
     }
 
@@ -201,11 +242,15 @@
     }
 
     function trailRowsHtml(idea) {
-        const windowTexts = subtasksOf(idea);
+        const windowSteps = subtasksOf(idea);
         const totalSteps = idea.steps; // row i is the (i+1)-newest step ever — its number counts down from here
-        return windowTexts.slice().reverse().map((text, i) =>
-            `<div class="idea-trail-row"><span class="idea-trail-idx">#${totalSteps - i}</span><span class="idea-trail-text">${esc(text)}</span></div>`
-        ).join('') + trailCaptionHtml(windowTexts.length, totalSteps);
+        return windowSteps.slice().reverse().map((step, i) => {
+            const failed = failedStep(step);
+            const cls = failed ? ' idea-trail-row--failed' : '';
+            const mark = failed ? '<span class="idea-trail-failed-mark" title="this micro-task failed">✗</span>' : '';
+            const outcome = outcomeHtml(step, 'idea-trail-outcome');
+            return `<div class="idea-trail-row${cls}"><span class="idea-trail-idx">#${totalSteps - i}</span><span class="idea-trail-text">${mark}${esc(taskOf(step))}${outcome}</span></div>`;
+        }).join('') + trailCaptionHtml(windowSteps.length, totalSteps);
     }
 
     function trailCaptionHtml(shown, total) {
@@ -268,10 +313,15 @@
     /** @param {HTMLButtonElement} btn */
     async function toggleIdeaState(btn) {
         btn.disabled = true;
+        chipBusy(true);
         const url = `/api/instances/${encodeURIComponent(btn.dataset.instance)}/ideas/${encodeURIComponent(btn.dataset.id)}/${btn.dataset.action}`;
         await postAndRepaint(url, `${btn.dataset.action} this idea`, refresh);
         btn.disabled = false;
+        chipBusy(false);
     }
+
+    /** @param {boolean} busy */
+    function chipBusy(busy) { chipBtn.disabled = busy; }
 
     /** POST + repaint + alert — a rejected fetch must never wedge a control disabled; the caller re-enables only AFTER the repaint lands. */
     async function postAndRepaint(url, verb, repaint) {
@@ -308,9 +358,11 @@
     async function toggleEngine() {
         if (engineBtn.disabled) return;
         engineBtn.disabled = true;
+        chipBusy(true);
         const action = engineBtn.getAttribute('aria-pressed') === 'true' ? 'resume' : 'pause';
         await postAndRepaint(`/api/ideas/engine/${action}`, `${action} the engine`, refresh);
         engineBtn.disabled = false;
+        chipBusy(false);
     }
 
     // MARK: stillness — an unchanged string never re-injects (a re-injected strip re-runs strip-in)
@@ -405,8 +457,13 @@
     }
 
     function updateTag(data) {
+        tagEl.title = 'Failures counted in the visible window (each idea’s latest 3 steps).';
         const parts = [`${data.ideas.length} queued`];
         if (data.current) parts.push('1 running'); // one idea at a time — any machine's executor claim
+        // the wire carries only each idea's last ≤3 micro-tasks — this counts the failures in view
+        const failed = [...data.ideas, ...data.paused, ...(data.current ? [data.current] : [])]
+            .reduce((sum, idea) => sum + subtasksOf(idea).filter(failedStep).length, 0);
+        if (failed) parts.push(`${failed} failed step${failed === 1 ? '' : 's'}`);
         if (data.paused.length) parts.push(`${data.paused.length} paused`);
         tagEl.textContent = parts.join(' · ');
     }
@@ -450,6 +507,7 @@
             <div class="ideas-empty-icon">💡</div>
             <div class="ideas-empty-title">No ideas in the queue</div>
             <div class="ideas-empty-body">Type a raw idea in any project's cell on the home page — it joins this machine-wide queue, and the runner tends it one small step at a time, round-robin. The runner sleeps when the queue is empty — it never idles anxiously.</div>
+            <div class="ideas-empty-cadence">Auto-refreshes every ${pollSeconds} seconds — no need to reload.</div>
             <div class="empty-hint">Ideas live in <code>/.openloop/ideas/</code></div>
             <a class="ideas-empty-btn" href="/">← Back to home page</a>
         </div>`;
@@ -457,13 +515,15 @@
 
     function errorStateHtml(message) {
         return `<div class="ideas-error">${esc(message)}
+            <div class="ideas-error-retry">Retrying every ${pollSeconds} seconds.</div>
             <div><a class="ideas-back-btn ideas-empty-btn" href="/">← Back to home page</a></div>
         </div>`;
     }
 
     // MARK: fetch + poll
     async function fetchQueue() {
-        const response = await fetch('/api/ideas');
+        const fetchTimeoutMs = 5000; // a hung request must reach the chip's failure state, not hold it at "0s" forever
+        const response = await fetch('/api/ideas', { signal: AbortSignal.timeout(fetchTimeoutMs) });
         if (!response.ok) throw new Error(await serverReason(response));
         return response.json();
     }
@@ -473,16 +533,48 @@
             const data = await fetchQueue();
             assertQueueShape(data);
             paint(data);
+            countdown.reset();
         } catch (err) {
-            if (!painted) listEl.innerHTML = errorStateHtml(err.message);
-            // keep the last good paint — a dead poll must not blank the page
+            countdown.fail();
+            paintError(err);
         }
     }
 
+    // a dead poll keeps the last good paint — only a never-painted page shows the error state; the instanceof guard keeps a non-Error throw from crashing catch
+    /** @param {unknown} err */
+    function paintError(err) {
+        if (painted || !listEl) return;
+        listEl.innerHTML = errorStateHtml(err instanceof Error ? err.message : String(err));
+    }
+
+    /** @param {HTMLButtonElement} chip @returns {HTMLElement} */
+    function chipDigits(chip) {
+        const el = chip.querySelector('.countdown-chip-digits');
+        if (!(el instanceof HTMLElement)) throw new Error('ideas: .countdown-chip-digits missing — the countdown chip is required markup');
+        return el;
+    }
+
+    /** @param {HTMLButtonElement} chip */
+    function makeCountdown(chip) {
+        const cd = chipFactory(chip, pollSeconds, {
+            digits: chipDigits(chip), onZero: refresh, title: chipTitle, failTitle: chipFailTitle
+        });
+        cd.start();
+        chip.addEventListener('click', manualRefresh);
+        return cd;
+    }
+
+    async function manualRefresh() {
+        chipBtn.disabled = true;
+        await refresh();
+        chipBtn.disabled = false;
+    }
+
     function startPolling() {
-        setInterval(refresh, pollSeconds * 1000);
+        countdown = makeCountdown(chipBtn);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
         if (engineBtn) engineBtn.addEventListener('click', toggleEngine);
+        if (!listEl) return; // a page without the list has nothing left to wire
         listEl.addEventListener('click', e => {
             const hit = e.target instanceof Element ? e.target : null;
             const stateBtn = hit?.closest('.idea-state-btn');
@@ -497,7 +589,7 @@
 
     /**
      * The client-side mirror of IdeaHandler.swift's IdeaInfo — the encoder omits nil optionals,
-     * so a key is never present-and-null; `steps` is the FULL subtask count, `mini_subtasks` the last ≤10.
+     * so a key is never present-and-null; `steps` is the FULL subtask count, `mini_subtasks` the last ≤3.
      * @typedef {object} FixtureIdea
      * @property {string} id
      * @property {string} text
@@ -508,7 +600,7 @@
      * @property {IdeaStateWire} state
      * @property {number} [last_executed_at]
      * @property {number} steps
-     * @property {string[]} [mini_subtasks]
+     * @property {{ id: string, task: string, result?: 'ok'|'failed', output?: string }[]} [mini_subtasks] — the window's micro-tasks, oldest first; `id` is the pairing key, `result` is absent until that micro-task's turn lands, `output` is its minimized note (absent until the post-run pass lands)
      */
 
     /** @returns {{ ideas: FixtureIdea[], paused: FixtureIdea[], current?: FixtureIdea, engine_paused: boolean, project_pauses: Record<string, boolean> }} */
@@ -517,11 +609,11 @@
             ideas: [
                 { id: 'a', text: '<img src=x onerror=alert(1)>', workflow_id: 'w', created_at: 100, instance_id: '/proj/x', state: 'idle', steps: 0 },
                 { id: 'c', text: 'did c', workflow_id: 'w', created_at: 300, last_executed_at: 400, instance_id: '/proj/y', state: 'idle',
-                  steps: 12, mini_subtasks: ['one', 'two', 'three'] },
+                  steps: 12, mini_subtasks: [{ id: 'm1', task: 'one', result: 'ok' }, { id: 'm2', task: 'two' }, { id: 'm3', task: 'three', result: 'failed' }] },
                 { id: 'b', text: 'did b', workflow_id: 'w', created_at: 200, last_executed_at: 500, instance_id: '/proj/y', state: 'idle', steps: 0 }
             ],
             paused: [{ id: 'p', text: 'park', workflow_id: 'w', created_at: 50, state: 'paused', instance_id: '/proj/x',
-                       steps: 2, mini_subtasks: ['paused one', 'paused two'] }],
+                       steps: 2, mini_subtasks: [{ id: 'p1', task: 'paused one' }, { id: 'p2', task: 'paused two' }] }],
             engine_paused: false,
             project_pauses: {}
         };
@@ -538,7 +630,7 @@
         const claimedAtMs = 1700000000000;
         const f = sanityFixture();
         f.current = { ...f.ideas[0], state: 'running', last_executed_at: claimedAtMs, steps: 3,
-                      mini_subtasks: ['step one', 'step two', 'Wire the toggle'] };
+                      mini_subtasks: [{ id: 'r1', task: 'step one' }, { id: 'r2', task: 'step two', result: 'ok' }, { id: 'r3', task: 'Wire the toggle' }] };
         return f;
     }
 
@@ -561,7 +653,76 @@
         mustThrow('a null project-pauses map', () => assertQueueShape({ ...sanityFixture(), project_pauses: null }));
         mustThrow('an array-shaped project-pauses map', () => assertQueueShape({ ...sanityFixture(), project_pauses: [] }));
         mustThrow('a non-boolean value in the project-pauses map', () => assertQueueShape({ ...sanityFixture(), project_pauses: { '/p': 'yes' } }));
+        mustThrow('an unknown micro-task result', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: 1, mini_subtasks: [{ id: 'x', task: 'a', result: 'meh' }] }] }));
+        mustThrow('a bare-string micro-task (the pre-id shape)', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: 1, mini_subtasks: ['bare'] }] }));
+        mustThrow('a micro-task without its id', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: 1, mini_subtasks: [{ task: 'a' }] }] }));
+        mustThrow('a micro-task without its task text', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: 1, mini_subtasks: [{ id: 'x', result: 'ok' }] }] }));
+        assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: 2, mini_subtasks: [{ id: 'x', task: 'in flight' }, { id: 'y', task: 'done', result: 'ok' }] }] });
+        assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: 1, mini_subtasks: [{ id: 'x', task: 'a', result: 'ok', output: 'all done' }] }] });
+        mustThrow('a non-string micro-task output', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: 1, mini_subtasks: [{ id: 'x', task: 'a', result: 'ok', output: 42 }] }] }));
         console.log('OK: checkWireGate');
+    }
+
+    // A failed micro-task paints red on ITS strip and ITS trail row — the idea itself never does.
+    function checkFailedStepPaint() {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const base = { ...sanityFixture().ideas[1], id: 'doomed', steps: 2,
+                       mini_subtasks: [{ id: 'f1', task: 'did fine', result: 'ok' }, { id: 'f2', task: 'the step that died', result: 'failed' }] };
+        const card = paintedCard(base, 'rot');
+        host.append(card);
+        const strip = card.querySelector('.idea-step-strip');
+        console.assert(strip.classList.contains('idea-step-strip--failed'), 'verdict: the failed newest micro-task paints its strip red');
+        console.assert(strip.textContent.includes('✗') && strip.textContent.includes('the step that died'),
+            'verdict: the strip marks and names the failed micro-task');
+        expandedIdeas.add('doomed');
+        paintedCard(base, 'rot');
+        const rows = Array.from(card.querySelectorAll('.idea-trail-row'));
+        console.assert(rows.length === 2 && rows[0].classList.contains('idea-trail-row--failed') && rows[0].textContent.includes('✗'),
+            'verdict: the failed micro-task paints its OWN trail row red');
+        console.assert(rows.length === 2 && !rows[1].classList.contains('idea-trail-row--failed'),
+            'verdict: a healthy micro-task in the same window stays neutral');
+        expandedIdeas.delete('doomed');
+        const xss = { ...base, id: 'xss-step', mini_subtasks: [{ id: 'x1', task: '<img src=x onerror=alert(1)>', result: 'failed' }] };
+        const xssCard = paintedCard(xss, 'rot');
+        host.append(xssCard);
+        console.assert(!xssCard.querySelector('.idea-step-strip img'), 'verdict: raw micro-task text never reaches the DOM');
+        const healthy = paintedCard({ ...sanityFixture().ideas[0], id: 'healthy-step', mini_subtasks: [{ id: 'h1', task: 'fine', result: 'ok' }] }, 'next');
+        host.append(healthy);
+        console.assert(!healthy.querySelector('.idea-step-strip--failed'), 'verdict: an ok micro-task paints nothing red');
+        const inFlight = paintedCard({ ...sanityFixture().ideas[0], id: 'in-flight-step', mini_subtasks: [{ id: 'i1', task: 'running now' }] }, 'next');
+        host.append(inFlight);
+        console.assert(!inFlight.querySelector('.idea-step-strip--failed'), 'verdict: an in-flight micro-task paints nothing red');
+        console.assert(!card.querySelector('.idea-error') && !xssCard.querySelector('.idea-error'),
+            'verdict: no idea-level error block exists any more');
+        host.remove();
+        console.log('OK: checkFailedStepPaint');
+    }
+
+    // The minimized note paints on the strip and its own trail row; an entry without one paints nothing extra.
+    function checkOutcomePaint() {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const noted = { ...sanityFixture().ideas[1], id: 'noted', steps: 2,
+                        mini_subtasks: [{ id: 'n1', task: 'did one', result: 'ok' },
+                                        { id: 'n2', task: 'did two', result: 'ok', output: 'all done — two is wired' }] };
+        const card = paintedCard(noted, 'rot');
+        host.append(card);
+        const strip = card.querySelector('.idea-step-outcome');
+        console.assert(Boolean(strip) && strip.textContent.includes('all done'),
+            'outcome: the newest step\'s note paints on the strip');
+        expandedIdeas.add('noted');
+        paintedCard(noted, 'rot');
+        const outcomes = Array.from(card.querySelectorAll('.idea-trail-outcome'));
+        console.assert(outcomes.length === 1 && outcomes[0].textContent.includes('all done'),
+            'outcome: a note paints under its own trail row — and only where one exists');
+        expandedIdeas.delete('noted');
+        const plain = paintedCard({ ...sanityFixture().ideas[0], id: 'plain', mini_subtasks: [{ id: 'pl1', task: 'bare' }] }, 'next');
+        host.append(plain);
+        console.assert(!plain.querySelector('.idea-step-outcome') && !plain.querySelector('.idea-trail-outcome'),
+            'outcome: an entry without a note renders no outcome line');
+        host.remove();
+        console.log('OK: checkOutcomePaint');
     }
 
     function checkLaneSplit() {
@@ -607,12 +768,12 @@
         const card = paintedCard(sanityRunningFixture().current, 'current');
         host.append(card);
         const strip = card.querySelector('.idea-step-strip--executing');
-        console.assert(!!strip, 'running: the latest-step strip renders');
+        console.assert(Boolean(strip), 'running: the latest-step strip renders');
         console.assert(strip.getAttribute('role') === 'status', 'running: the arriving sentence is announced once');
         console.assert(strip.textContent.includes('“Wire the toggle”'), 'running: the newest micro-task rides verbatim, quoted');
         console.assert(card.querySelector('.idea-card-date').textContent.startsWith('since'), 'running: the live card reads "since" (the claim time)');
         const toggle = card.querySelector('.idea-steps-toggle');
-        console.assert(!!toggle && toggle.textContent.includes('2 more'), 'running: the toggle counts the steps the strip does not own');
+        console.assert(Boolean(toggle) && toggle.textContent.includes('2 more'), 'running: the toggle counts the steps the strip does not own');
         expandedIdeas.add('a');
         paintedCard(sanityRunningFixture().current, 'current');
         const rows = Array.from(card.querySelectorAll('.idea-trail-row')).map(r => r.textContent);
@@ -652,7 +813,7 @@
         const card = paintedCard(fixture.ideas[1], 'rot');
         host.append(card);
         const toggle = card.querySelector('.idea-steps-toggle');
-        console.assert(!!toggle, 'trail: a stepped card grows a toggle');
+        console.assert(Boolean(toggle), 'trail: a stepped card grows a toggle');
         console.assert(toggle.textContent.includes('11 more'), "trail: the count is the full history minus the strip's one");
         console.assert(card.querySelector('.idea-trail').hidden, 'trail: collapsed until asked');
         expandedIdeas.add('c');
@@ -660,7 +821,7 @@
         console.assert(!card.querySelector('.idea-trail').hidden, 'trail: unfolds in place');
         const idxs = Array.from(card.querySelectorAll('.idea-trail-idx')).map(e => e.textContent);
         console.assert(idxs.join(',') === '#12,#11,#10', `trail: newest first, numbered from the first ever — got ${idxs.join(',')}`);
-        console.assert(!!card.querySelector('.idea-trail-caption'), 'trail: the capped window states its cut');
+        console.assert(Boolean(card.querySelector('.idea-trail-caption')), 'trail: the capped window states its cut');
         console.assert(!paintedCard(fixture.ideas[0], 'next').querySelector('.idea-steps-toggle'), 'trail: zero steps — no dead control');
         expandedIdeas.delete('c');
         host.remove();
@@ -702,11 +863,11 @@
         const card = paintedCard(sanityFixture().paused[0], 'paused');
         host.append(card);
         const strip = card.querySelector('.idea-step-strip');
-        console.assert(!!strip && strip.textContent.includes('Last step') && strip.textContent.includes('“paused two”'),
+        console.assert(Boolean(strip) && strip.textContent.includes('Last step') && strip.textContent.includes('“paused two”'),
             'settled: the newest subtask rides the strip, labeled as history');
         console.assert(!strip.hasAttribute('role') && !strip.classList.contains('idea-step-strip--executing'),
             'settled: no live-region role, no executing skin — stale cards must not announce');
-        console.assert(!!card.querySelector('.idea-steps-toggle') &&
+        console.assert(Boolean(card.querySelector('.idea-steps-toggle')) &&
             card.querySelector('.idea-steps-toggle').textContent.includes('1 more'),
             'settled: the toggle counts the sediment the strip does not own');
         expandedIdeas.add('p');
@@ -721,7 +882,7 @@
     function checkSingleStepLedger() {
         const host = document.createElement('div');
         document.body.appendChild(host);
-        const one = { ...sanityFixture().ideas[1], id: 'one', steps: 1, mini_subtasks: ['only'] };
+        const one = { ...sanityFixture().ideas[1], id: 'one', steps: 1, mini_subtasks: [{ id: 'o1', task: 'only' }] };
         const card = paintedCard(one, 'rot');
         host.append(card);
         console.assert(card.querySelector('.idea-steps-toggle').textContent.includes('0 more'),
@@ -738,7 +899,7 @@
     function checkSubtaskEscaping() {
         const host = document.createElement('div');
         document.body.appendChild(host);
-        const xss = { ...sanityFixture().ideas[1], id: 'xss', steps: 2, mini_subtasks: ['<img src=x onerror=alert(1)>', 'ok'] };
+        const xss = { ...sanityFixture().ideas[1], id: 'xss', steps: 2, mini_subtasks: [{ id: 'e1', task: '<img src=x onerror=alert(1)>' }, { id: 'e2', task: 'ok', result: 'ok' }] };
         const card = paintedCard(xss, 'rot');
         host.append(card);
         console.assert(!card.querySelector('.idea-step-strip img'), 'esc: strip subtask text never reaches the DOM raw');
@@ -773,7 +934,7 @@
         const card = paintedCard(idea, 'current');
         host.append(card);
         expandedIdeas.add('a');
-        const grew = { ...idea, steps: 4, mini_subtasks: [...idea.mini_subtasks, 'step four'] };
+        const grew = { ...idea, steps: 4, mini_subtasks: [...idea.mini_subtasks, { id: 'r4', task: 'step four' }] };
         paintedCard(grew, 'current');
         console.assert(!card.querySelector('.idea-trail').hidden && card.querySelectorAll('.idea-trail-row').length === 4,
             'poll: an open drawer stays open through a changing poll');
@@ -792,7 +953,7 @@
         const card = paintedCard(fixture.paused[0], 'paused');
         host.append(card);
         toggleTrail(card.querySelector('.idea-steps-toggle'));
-        console.assert(!!card.querySelector('.idea-state-btn'), 'toggle: the pause/resume lever survives the trail toggle');
+        console.assert(Boolean(card.querySelector('.idea-state-btn')), 'toggle: the pause/resume lever survives the trail toggle');
         console.assert(card.querySelector('.idea-steps-toggle').getAttribute('aria-expanded') === 'true',
             'toggle: the flip lands on aria-expanded');
         expandedIdeas.delete('p');
@@ -805,6 +966,7 @@
         console.assert(tagEl.textContent.includes('1 running'), `tag: the live claim counts as running — got ${tagEl.textContent}`);
         updateTag(sanityFixture());
         console.assert(!tagEl.textContent.includes('running'), `tag: idle — no running count — got ${tagEl.textContent}`);
+        console.assert(tagEl.textContent.includes('1 failed step'), `tag: a failed micro-task counts as a failed step — got ${tagEl.textContent}`);
         console.log('OK: checkTagCounts');
     }
 
@@ -825,6 +987,47 @@
         console.assert(engineBtn.textContent.includes('paused') && !engineBtn.textContent.includes('finishing'),
             `engine: paused with no claim says paused — got ${engineBtn.textContent}`);
         console.log('OK: checkEnginePaint');
+    }
+
+    // drives a countdown's interval by hand — the check never waits wall-clock seconds
+    /** @returns {{ tick: (n: number) => void, restore: () => void }} */
+    function captureTicker() {
+        const real = window.setInterval;
+        let tickFn = /** @type {() => void} */ (() => {});
+        window.setInterval = fn => { tickFn = /** @type {() => void} */ (fn); return 0; };
+        return { tick: n => { for (let i = 0; i < n; i += 1) tickFn(); }, restore: () => { window.setInterval = real; } };
+    }
+
+    /** @param {Element | null} candidate @param {string} what @returns {HTMLElement} */
+    function need(candidate, what) { if (!(candidate instanceof HTMLElement)) throw new Error('ideas sanity: missing ' + what); return candidate; }
+
+    async function checkCountdownWiring() {
+        const realFetch = window.fetch, liveCountdown = countdown;
+        let calls = 0;
+        window.fetch = /** @type {typeof fetch} */ (/** @type {unknown} */ (() => {
+            calls += 1;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(sanityFixture()) });
+        }));
+        const host = document.createElement('div');
+        host.innerHTML = chipBtn.outerHTML; // the real chip anatomy, off the live DOM
+        document.body.append(host);
+        const chip = need(host.firstElementChild, 'chip'), digits = need(chip.querySelector('.countdown-chip-digits'), 'digits');
+        const timer = captureTicker();
+        try {
+            countdown = chipFactory(chip, pollSeconds, { digits, onZero: refresh });
+            countdown.start();
+            timer.tick(pollSeconds);
+            console.assert(calls === 1, `wiring: one period fires exactly one fetch — got ${calls}`);
+            await new Promise(resolve => setTimeout(resolve, 0)); // let refresh()'s microtasks land
+            console.assert(digits.textContent === `${pollSeconds}s` && !chip.classList.contains('is-failed'),
+                `wiring: a good poll repaints the full period — got ${digits.textContent}`);
+        } finally {
+            countdown = liveCountdown;
+            timer.restore();
+            window.fetch = realFetch;
+            host.remove();
+        }
+        console.log('OK: checkCountdownWiring');
     }
 
     // A rejected fetch must never leave a lever disabled — stub fetch+alert, click, check.
@@ -855,6 +1058,8 @@
 
     async function runSanityChecks() {
         checkWireGate();
+        checkFailedStepPaint();
+        checkOutcomePaint();
         checkLaneSplit();
         checkCardPaint();
         checkBeaconOnCurrentEntry();
@@ -870,12 +1075,12 @@
         checkToggleRepaint();
         checkTagCounts();
         checkEnginePaint();
+        await checkCountdownWiring();
         await checkToggleResets();
         console.log('All ideas-queue sanity checks passed.');
     }
 
-    if (ISOLATED_RUN) runSanityChecks();
-
+    startPolling(); // wire the clock before the first poll — countdown must never be read null
     refresh();
-    startPolling();
+    if (ISOLATED_RUN) runSanityChecks(); // after wiring — the suite must see the live clock
 })();

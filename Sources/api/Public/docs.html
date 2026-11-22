@@ -103,7 +103,7 @@
                     const navHtml = contentsData.map(item => `
                         <a href="?doc=${encodeURIComponent(item.id)}" 
                            class="docs-nav-item${currentDoc === item.id ? ' active' : ''}"
-                           data-doc="${item.id}">
+                           data-doc="${escapeHtml(item.id)}">
                             ${escapeHtml(item.title)}
                         </a>
                     `).join('');
@@ -156,7 +156,9 @@
                 function escapeHtml(text) {
                     const div = document.createElement('div');
                     div.textContent = text;
-                    return div.innerHTML;
+                    // text-node serialization leaves '"' alone; escape it so the
+                    // helper stays safe if a caller ever lands it in an attribute.
+                    return div.innerHTML.replace(/"/g, '&quot;');
                 }
 
                 window.addEventListener('popstate', (e) => {

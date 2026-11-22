@@ -86,7 +86,7 @@ private func prepare() async throws {
 private let dotGitignoreContent = """
 *.log
 logs*
-state.json5
+state*.json5
 *.tmp
 secrets.json5
 """

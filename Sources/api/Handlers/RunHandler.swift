@@ -9,14 +9,20 @@ struct RunHandler: Sendable {
         }
         let id = rawId.removingPercentEncoding ?? rawId
         let wid = rawWid.removingPercentEncoding ?? rawWid
-        return RunListResponse(instance_id: id, workflow_id: wid, runs: [])
+        return RunListResponse(instanceId: id, workflowId: wid, runs: [])
     }
 }
 
 extension RunHandler {
     struct RunListResponse: Content, Sendable {
-        var instance_id: String
-        var workflow_id: String
+        var instanceId: String
+        var workflowId: String
         var runs: [String]
+
+        enum CodingKeys: String, CodingKey {
+            case runs
+            case instanceId = "instance_id"
+            case workflowId = "workflow_id"
+        }
     }
 }

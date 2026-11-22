@@ -97,6 +97,52 @@ public extension IdeaState {
     }
 }
 
+/// One micro-task's verdict — the turn's own outcome, never the idea's (a micro-task IS the unit of work); an unknown disk VALUE throws, exactly like IdeaState.
+public enum MiniSubtaskResult: String, Codable, Sendable {
+    case ok
+    case failed
+}
+
+public extension MiniSubtaskResult {
+    /// Disk read: a missing key = that turn has not landed yet; any unknown value throws.
+    static func fromDisk(_ raw: String?) throws -> MiniSubtaskResult? {
+        guard let raw else { return nil }
+        switch raw {
+        case ok.rawValue: return .ok
+        case failed.rawValue: return .failed
+        default: throw DecodingError.dataCorrupted(.init(
+            codingPath: [], debugDescription: "Unknown micro-task result `\(raw)`"
+        ))
+        }
+    }
+}
+
+/// One recorded micro-task: its stable id, its agent-decided text, its OWN turn's verdict (nil until landed), and the run's minimized note — `ok` with no `output` is the resumable "note not written" state.
+public struct MiniSubtask: Codable, Equatable, Sendable {
+    /// The pairing key with the run row (`messages.task_id`) — a UUID minted at append time, never the task text.
+    public let id: String
+    public let task: String
+    public var result: MiniSubtaskResult?
+    public var output: String?
+
+    public init(id: String, task: String, result: MiniSubtaskResult? = nil, output: String? = nil) {
+        self.id = id
+        self.task = task
+        self.result = result
+        self.output = output
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, task, result, output }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        task = try c.decode(String.self, forKey: .task)
+        result = try MiniSubtaskResult.fromDisk(try c.decodeIfPresent(String.self, forKey: .result))
+        output = try c.decodeIfPresent(String.self, forKey: .output)
+    }
+}
+
 /// `createdAt`/`lastExecutedAt` are reference-date Doubles (unix ms only at the API edge); the `var`s are the load-modify-save writers' seats.
 public struct Idea: Codable {
     public let text: String
@@ -104,12 +150,12 @@ public struct Idea: Codable {
     public let createdAt: Double
     public var state: IdeaState
     public var lastExecutedAt: Double?
-    /// The agent-decided micro-tasks already worked on, oldest first — the file itself is the full history.
-    public var miniSubtasks: [String]
+    /// The micro-tasks already worked on, oldest first — each entry its id, its text, its turn's own verdict, and the run's minimized note; the file itself is the full history.
+    public var miniSubtasks: [MiniSubtask]
 
     public init(text: String, workflowId: String, createdAt: Double,
                 state: IdeaState = .idle, lastExecutedAt: Double? = nil,
-                miniSubtasks: [String] = []) {
+                miniSubtasks: [MiniSubtask] = []) {
         self.text = text
         self.workflowId = workflowId
         self.createdAt = createdAt
@@ -122,7 +168,7 @@ public struct Idea: Codable {
         case text, workflowId, createdAt, state, lastExecutedAt, miniSubtasks
     }
 
-    /// Legacy migration: missing `state` key (or the old value "active") decodes idle; missing `mini_subtasks` decodes `[]`; an unknown state VALUE throws.
+    /// Legacy migration: missing `state` key (or the old value "active") decodes idle; missing `mini_subtasks` decodes `[]`; an entry missing its `id`, or an unknown state/result VALUE throws. The retired idea-level `last_result`/`last_error` keys are simply ignored — the decoder never reads them.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         text = try c.decode(String.self, forKey: .text)
@@ -130,17 +176,36 @@ public struct Idea: Codable {
         createdAt = try c.decode(Double.self, forKey: .createdAt)
         state = try IdeaState.fromDisk(try c.decodeIfPresent(String.self, forKey: .state))
         lastExecutedAt = try c.decodeIfPresent(Double.self, forKey: .lastExecutedAt)
-        miniSubtasks = try c.decodeIfPresent([String].self, forKey: .miniSubtasks) ?? []
+        miniSubtasks = try c.decodeIfPresent([MiniSubtask].self, forKey: .miniSubtasks) ?? []
+    }
+}
+
+// MARK: - Ideas time + window helpers (one conversion each, one cut — api and executor share them)
+
+/// Reference-date Double (the on-disk unit) → unix ms — unix ms lives at the API edge only (house rule, above).
+public extension Double {
+    var refToUnixMs: Int64 {
+        Int64(Date(timeIntervalSinceReferenceDate: self).timeIntervalSince1970 * 1000)
+    }
+}
+
+/// Unix ms (the API edge) → reference-date Double — the inverse of `Double.refToUnixMs`.
+public extension Int64 {
+    var unixMsToRefDate: Double {
+        Date(timeIntervalSince1970: Double(self) / 1000).timeIntervalSinceReferenceDate
+    }
+}
+
+/// The newest `n` entries, oldest first — the executor's prompt window and the wire's `mini_subtasks` are the same cut (llms.txt).
+public extension Array where Element == MiniSubtask {
+    func windowed(_ n: Int) -> [MiniSubtask] {
+        Array(suffix(n))
     }
 }
 
 // MARK: -
 
-/// The ideas-pause flag's SHAPE — two seats, one name (`state-ideas.json5`):
-/// the machine-level engine flag at `~/.local/state/openloop/state-ideas.json5`
-/// (missing file = `paused: false` — a fresh machine never starts paused; survives
-/// api restarts) and the per-project hold at `<project>/.openloop/state-ideas.json5`
-/// (deliberately NOT gitignored — it travels with the project like its ideas do).
+/// The ideas-pause flag's SHAPE — two seats, one name (`state-ideas.json5`): the machine engine flag (`~/.local/state/openloop/`) and the per-project hold (`<project>/.openloop/`, deliberately NOT gitignored — travels with the project).
 public struct IdeaEngineState: Codable, Sendable {
 
     public let paused: Bool
@@ -152,6 +217,10 @@ public struct IdeaEngineState: Codable, Sendable {
 
 // MARK: -
 
+/// The env var carrying a micro-task's `MiniSubtask.id` from the api's executor into `runner` (it never touches the prompt); one symbol, two processes, llms.txt mirrors the name.
+public let microtaskIdEnv = "OPENLOOP_MICROTASK_ID"
+
+/// `success` is the run's honest verdict — `runner` writes it from its own success/failure path, never from "did the run produce text".
 public struct RunLog: Codable {
     public let success: Bool
     public let took: Int
@@ -170,14 +239,18 @@ public struct RunLog: Codable {
         public let input: String
         public let output: String
         public let parents: [Parent]
+        /// The micro-task this run served (`messages.task_id`) — nil on manual runs and persona steps.
+        public let taskId: String?
 
         public init(
             input: String, output: String,
-            parents: [Parent]
+            parents: [Parent],
+            taskId: String? = nil
         ) {
             self.input = input
             self.output = output
             self.parents = parents
+            self.taskId = taskId
         }
 
         public struct Parent: Codable {
