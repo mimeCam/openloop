@@ -63,10 +63,7 @@ struct ManualWorkflowInfo: Sendable, Content {
 struct ManualWorkflowHandler: Sendable {
 
     func validate(req: Request) async throws -> Response {
-        guard let rawInstancePath = req.parameters.get("id") else {
-            throw Abort(.badRequest)
-        }
-        let instancePath = rawInstancePath.removingPercentEncoding ?? rawInstancePath
+        let instancePath = try req.routeParam("id")
         try throwIfGlobalShare(instancePath, what: "validation")
         let body = try req.content.decode(ManualWorkflowLaunchRequest.self)
 
@@ -87,11 +84,7 @@ struct ManualWorkflowHandler: Sendable {
     }
 
     func launch(req: Request) async throws -> ManualWorkflowResponse {
-        guard let rawInstancePath = req.parameters.get("id") else {
-            throw Abort(.badRequest)
-        }
-
-        let instancePath = rawInstancePath.removingPercentEncoding ?? rawInstancePath
+        let instancePath = try req.routeParam("id")
         try throwIfGlobalShare(instancePath, what: "launch")
         let launchRequest = try req.content.decode(ManualWorkflowLaunchRequest.self)
 
@@ -126,7 +119,7 @@ struct ManualWorkflowHandler: Sendable {
         // Launch in detached task
         Task.detached {
             do {
-                let output = try await runManualWorkflow(
+                let output = try await AgentBridge.runWorkflowViaRunner(
                     instancePath: instancePath,
                     workflowId: workflowId,
                     ask: launchRequest.ask ?? workflow.ask
@@ -157,10 +150,7 @@ struct ManualWorkflowHandler: Sendable {
     }
 
     func getAll(req: Request) async throws -> ManualWorkflowListResponse {
-        guard let rawInstancePath = req.parameters.get("id") else {
-            throw Abort(.badRequest)
-        }
-        let instancePath = rawInstancePath.removingPercentEncoding ?? rawInstancePath
+        let instancePath = try req.routeParam("id")
 
         let allWorkflows = await ManualWorkflowRegistry.shared.getAll()
         let workflows = allWorkflows.filter { $0.instancePath == instancePath }
@@ -180,16 +170,10 @@ struct ManualWorkflowHandler: Sendable {
     }
 
     func getOne(req: Request) async throws -> ManualWorkflowResponse {
-        guard let rawInstancePath = req.parameters.get("id") else {
-            throw Abort(.badRequest)
-        }
-        guard let rawId = req.parameters.get("runid") else {
-            throw Abort(.badRequest)
-        }
+        let instancePath = try req.routeParam("id")
+        let runId = try req.routeParam("runid")
 
-        let instancePath = rawInstancePath.removingPercentEncoding ?? rawInstancePath
-
-        guard let info = await ManualWorkflowRegistry.shared.get(id: rawId),
+        guard let info = await ManualWorkflowRegistry.shared.get(id: runId),
               info.instancePath == instancePath else {
             throw Abort(.notFound)
         }
@@ -205,28 +189,17 @@ struct ManualWorkflowHandler: Sendable {
     }
 
     func delete(req: Request) async throws -> HTTPStatus {
-        guard let rawInstancePath = req.parameters.get("id") else {
-            throw Abort(.badRequest)
-        }
-        guard let rawId = req.parameters.get("runid") else {
-            throw Abort(.badRequest)
-        }
+        let instancePath = try req.routeParam("id")
+        let runId = try req.routeParam("runid")
 
-        let instancePath = rawInstancePath.removingPercentEncoding ?? rawInstancePath
-
-        guard let info = await ManualWorkflowRegistry.shared.get(id: rawId),
+        guard let info = await ManualWorkflowRegistry.shared.get(id: runId),
               info.instancePath == instancePath else {
             throw Abort(.notFound)
         }
 
-        await ManualWorkflowRegistry.shared.remove(id: rawId)
+        await ManualWorkflowRegistry.shared.remove(id: runId)
         return .noContent
     }
-}
-
-private struct ManualRunError: Error, CustomStringConvertible {
-    let message: String
-    var description: String { message }
 }
 
 private extension Error {
@@ -238,7 +211,6 @@ private extension Error {
 
 private let log = PrintLog(module: "api")
 
-// The global share is a shared library, never a manual run target — manual runs execute in the launching project's `.openloop`.
 private func throwIfGlobalShare(_ instancePath: String, what: String) throws {
     assert(instancePath.notEmpty)
     guard FilePath(instancePath) != Paths.globalShareRoot else {
@@ -267,44 +239,6 @@ private func resolveWorkflowFile(id: String, instancePath: String) -> FilePath? 
     }
     let gfp = Paths.globalOpenloop.appending("workflows").appending(fileName)
     return PathIO.isFileExistent(atPath: gfp.string) ? gfp : nil
-}
-
-private func runManualWorkflow(
-    instancePath: String,
-    workflowId: String,
-    ask: String
-) async throws -> String {
-    assert(instancePath.notEmpty)
-    assert(workflowId.notEmpty)
-
-    let runnerPath = Paths.bin.appending("openloop-runner")
-
-    guard PathIO.isFileExistent(atPath: runnerPath.string) else {
-        throw Abort(.internalServerError, reason: "Runner not found at \(runnerPath.string)")
-    }
-
-    let args = [workflowId, ask]
-
-    // A dead runner must read as failed, not completed — `exec` returns stdout even on non-zero exit.
-    let res = try await execDetailed(
-        runnerPath.string,
-        args: args, chroot: instancePath
-    )
-
-    guard res.success else {
-        let detail = res.combinedOutput
-        throw ManualRunError(
-            message:
-                "Runner exited with code \(res.exitCode)" +
-                (detail.notEmpty ? ":\n\(detail)" : ".")
-        )
-    }
-
-    guard let output = res.stdout, output.notEmpty else {
-        throw ManualRunError(message: "Runner finished without output.")
-    }
-
-    return output
 }
 
 extension ManualWorkflowHandler {

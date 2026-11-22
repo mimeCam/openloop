@@ -76,6 +76,14 @@ public extension FileLoader {
         }
     }
 
+    static func saveIdea(_ idea: Idea, at fp: FilePath) async throws {
+        let data = try enc.encode(idea)
+
+        guard await File(fp.string).write(data) else {
+            throw ValidationError("Failed to write idea to file: \(fp.string)")
+        }
+    }
+
     static func loadWorkflowById(_ id: String) async throws -> Workflow? {
         func tryLoad(in root: FilePath) async throws -> Workflow? {
             let fp = root
@@ -143,7 +151,21 @@ public extension FileLoader {
         try await loadAtPath(fp)
     }
 
+    static func loadIdeaAtPath(_ fp: FilePath) async throws -> Idea {
+        try await loadAtPath(fp)
+    }
 
+    /// Read-tolerant: nil when unreadable — `File.read()` is LOCK_SH|LOCK_NB, a concurrent writer's LOCK_EX window reads as nil.
+    static func loadIdeaIfReadable(_ fp: FilePath) async -> Idea? {
+        guard let data = await File(fp.string).read(), data.notEmpty else { return nil }
+        return try? dec.decode(Idea.self, from: data)
+    }
+
+    /// Read-tolerant workflow load — nil reads as "gone" for the executor's own-instance gate.
+    static func loadWorkflowIfReadable(_ fp: FilePath) async -> Workflow? {
+        guard let data = await File(fp.string).read(), data.notEmpty else { return nil }
+        return try? dec.decode(Workflow.self, from: data)
+    }
 }
 
 private func loadAtPath<T: Decodable>(_ fp: FilePath) async throws -> T {

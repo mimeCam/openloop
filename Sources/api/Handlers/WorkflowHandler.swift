@@ -128,8 +128,7 @@ struct WorkflowHandler: Sendable {
         let createRequest = try req.content.decode(WorkflowCreateRequest.self)
         
         if let id = createRequest.id {
-            let validId = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
-            guard id.unicodeScalars.allSatisfy({ validId.contains($0) }) else {
+            guard isSafeId(id) else {
                 throw Abort(.badRequest, reason: "ID can only contain letters, digits, underscores and hyphens")
             }
         }

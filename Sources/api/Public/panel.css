@@ -12,6 +12,9 @@
 
 :root {
     --panel-w: 420px; /* first-paint default; panel.js writes an inline --panel-w while resizing */
+    --room-gap: 28px;
+    --room-rule-air: 16px;
+    --room-inner-gap: 12px;
 }
 
 #detail-panel {
@@ -113,8 +116,10 @@ body.panel-resizing #graph-canvas { transition: none; }
 }
 
 .detail-panel-body {
+    --fade-air: 32px; /* the tail air — one value, three seats (fade height, its flow slot, the docked body's padding) */
+
     overflow-y: auto;
-    padding: 20px 20px 32px;
+    padding: 20px 20px 0;
     display: flex;
     flex-direction: column;
     gap: 20px;
@@ -125,16 +130,38 @@ body.panel-resizing #graph-canvas { transition: none; }
 .detail-panel-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.10); border-radius: 2px; }
 .detail-panel-body::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.20); }
 
+/* The bottom fade: tail air rides INSIDE the band (margin-top) so the sticky pin lands on the true edge; flex-shrink: 0 — an empty flex child of a full-height column shrinks to 0 (both measured, Chromium). */
 .detail-panel-body::after {
     content: '';
     position: sticky;
     bottom: 0;
     display: block;
-    height: 32px;
-    margin-top: -32px;
+    flex-shrink: 0;
+    height: var(--fade-air);
+    margin-top: var(--fade-air);
     background: linear-gradient(to bottom, transparent 0%, #16181f 100%);
     pointer-events: none;
 }
+
+/* ── Group chrome: the body's rooms — opt-in wrappers; a page without .detail-group keeps its flat look */
+.detail-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--room-inner-gap);
+}
+
+.detail-group + .detail-group {
+    padding-top: var(--room-rule-air);
+    border-top: 1px solid rgba(255,255,255,0.06);
+}
+
+.detail-group-label {
+    font-size: 10px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.8px;
+    color: var(--text-muted);
+}
+
+.detail-panel-body:has(> .detail-group) { gap: var(--room-gap); }
 
 /* ── The dock: the panel's bottom chrome, the header's mirrored bookend.
    A flex sibling AFTER the scroll body — never absolute, never sticky,
@@ -158,7 +185,9 @@ body.panel-resizing #graph-canvas { transition: none; }
 
 /* The dock is the terminus — suppress the body's bottom fade wherever a
    footer exists: fade + dock shadow would stack two depth devices, and the
-   fade's solid #16181f end fights workflow-log's lighter --bg-card. */
+   fade's solid #16181f end fights workflow-log's lighter --bg-card. The
+   tail air returns as padding (the fade band carried it). */
+#detail-panel-inner:has(.detail-panel-footer) .detail-panel-body { padding-bottom: var(--fade-air); }
 #detail-panel-inner:has(.detail-panel-footer) .detail-panel-body::after { display: none; }
 
 /* ── The dock's furniture: follow-up hint + composer capsule.
@@ -569,9 +598,10 @@ body.panel-resizing #graph-canvas { transition: none; }
     }
 
     /* Safe-area inset in case the page ships as a home-screen PWA.
-       The body keeps its rule for footer-less views; the dock owns it
-       whenever it exists — the composer sits above the home indicator. */
-    .detail-panel-body { padding-bottom: max(32px, env(safe-area-inset-bottom)); }
+       The body's tail air (and its fade) grow with the inset for
+       footer-less views; the dock owns its own padding whenever it exists —
+       the composer sits above the home indicator. */
+    .detail-panel-body { --fade-air: max(32px, env(safe-area-inset-bottom)); }
     .detail-panel-footer { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
 
     /* Send circle: 40px visual, 44px hit via the inset ::after (the page's
@@ -696,7 +726,7 @@ body.panel-resizing #graph-canvas { transition: none; }
 }
 
 /* The mention hint line above every suggest field — same voice as graph.html's mcp-hint */
-.mcp-hint { font-size: 11px; color: var(--text-faint, #4a4a5a); margin-top: 6px; }
+.mcp-hint { font-size: 11px; color: var(--text-muted, #8e8ea0); margin-top: 6px; }
 /* above a composer field, not below a label: sit closer, hug the left ink */
 .mcp-hint.suggest-hint { margin: 0 2px 6px; }
 

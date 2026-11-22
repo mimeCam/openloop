@@ -28,9 +28,12 @@ struct openloop: ParsableCommand {
 #if ISOLATED_RUN_NOTIF
         try testNotificationCollapseFeature()
 #endif
+#if ISOLATED_RUN_IDEAS
+        testIdeasFeature()
+#endif
 #if ISOLATED_RUN
         Foundation.exit(0) // sanity check done — never start the launcher
-#endif
+#else
         Task.detached {
             do {
                 try await prepare()
@@ -64,6 +67,7 @@ struct openloop: ParsableCommand {
         }
 
         dispatchMain()
+#endif
     }
 }
 
@@ -78,6 +82,7 @@ private func prepare() async throws {
     )
 }
 
+// NOTE: `ideas/` is user content — deliberately NOT gitignored; it travels with the repo.
 private let dotGitignoreContent = """
 *.log
 logs*
@@ -132,7 +137,7 @@ private func prepareInstanceFolders(at root: FilePath) {
         ensureGitignoreLine("secrets.json5", at: gitignorePath)
     }
 
-    for name in ["workflows", "personas", "knowledge", "bin", "nodes"] {
+    for name in ["workflows", "personas", "knowledge", "bin", "nodes", "ideas"] {
         let created = PathIO.createDirectoryIfNotExists(
             atPath: openloop.appending(name).string
         )
@@ -355,3 +360,35 @@ private func readWorkflows() async throws -> [String: Workflow] {
 
     return result
 }
+
+#if ISOLATED_RUN_IDEAS
+// Isolated sanity run — enable via the ISOLATED_RUN_IDEAS + ISOLATED_RUN defines in Package.swift.
+private func testIdeasFeature() {
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+        do { try await testIdeasFeatureSteps() }
+        catch { assertionFailure("ISOLATED_RUN_IDEAS failed: \(error)") }
+        done.signal()
+    }
+    done.wait() // run() is sync — bridge the async steps before dispatchMain
+}
+
+private func testIdeasFeatureSteps() async throws {
+    print("OK. ISOLATED_RUN_IDEAS started.")
+    let root = FilePath(NSTemporaryDirectory() + "openloop-isolated-ideas-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(atPath: root.string) }
+    prepareInstanceFolders(at: root)
+    let dir = root.appending(Paths.dataFolderName).appending("ideas")
+    assert(PathIO.isDirectoryExistent(atPath: dir.string), "ideas folder must be provisioned like personas")
+    print("OK. ISOLATED_RUN_IDEAS C1: ideas folder provisioned.")
+    try await testIdeaRoundTrip(through: dir)
+    print("OK. ISOLATED_RUN_IDEAS completed.")
+}
+
+private func testIdeaRoundTrip(through dir: FilePath) async throws {
+    let fp = dir.appending("idea.\(json)")
+    try await FileLoader.saveIdea(Idea(text: "sanity", workflowId: "wf", createdAt: 1), at: fp)
+    let back = try await FileLoader.loadIdeaAtPath(fp)
+    assert(back.text == "sanity" && back.workflowId == "wf", "idea round-trip through the ideas folder")
+}
+#endif

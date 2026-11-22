@@ -5,9 +5,9 @@ document.addEventListener('DOMContentLoaded', function() {
     console.log('DEBUG: content element:', content);
     console.log('DEBUG: refreshBtn element:', refreshBtn);
 
-    let autoRefreshInterval;
-    let countdownInterval;
-    let countdownValue = 30;
+    const instancePollSeconds = 30;
+    const countdownTickMs = 1000;
+    let countdownValue = instancePollSeconds;
     let personaCache = {};
     let workflowCache = {};
     let instanceStateCache = {};
@@ -96,7 +96,7 @@ document.addEventListener('DOMContentLoaded', function() {
         while (instanceParentMap[current] !== undefined && !visited.has(current)) {
             visited.add(current);
             const parent = instanceParentMap[current];
-            if (!parent || !instanceParentMap.hasOwnProperty(parent)) break;
+            if (!parent || !Object.hasOwn(instanceParentMap, parent)) break;
             chain.push(parent);
             current = parent;
         }
@@ -123,7 +123,7 @@ document.addEventListener('DOMContentLoaded', function() {
             <div class="parent-section" data-parent-path="${escapeHtml(pp)}" data-current-instance-path="${escapeHtml(currentInstancePath || '')}"${isGlobal ? ' data-global-share="true"' : ''}>
                 <div class="parent-section-header" role="button" aria-expanded="false" tabindex="0" data-mode="${mode}">
                     <span class="parent-section-dot" style="${dotStyle}"></span>
-                    <svg class="parent-section-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+                    <svg class="parent-section-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
                     <span class="parent-section-label">${label}</span>
                     <span class="parent-section-count">\u2014</span>
                 </div>
@@ -242,7 +242,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     const emptyMsg = isGlobal ? 'No system-wide workflows. Add workflow files under <code>~/.local/share/openloop/workflows/</code>.' : 'No workflows in this instance.';
                     body.innerHTML = filtered.length === 0
                         ? `<div class="parent-section-empty">${emptyMsg}</div>`
-                        : filtered.map(w => `<div class="persona-selector-item workflow-selector-item" data-workflow-id="${escapeHtml(w.id)}"><span class="workflow-selector-icon">\u25CB</span><div class="persona-selector-info"><div class="persona-selector-name-row"><span class="persona-selector-name">${escapeHtml(w.name)}</span></div>${w.desc ? `<span class="persona-selector-about">${escapeHtml(w.desc)}</span>` : ''}</div></div>`).join('');
+                        : filtered.map(w => `<div class="persona-selector-item workflow-selector-item" data-workflow-id="${escapeHtml(w.id)}"><span class="workflow-selector-icon">\u25CB</span><div class="persona-selector-info"><div class="persona-selector-name-row"><span class="wf-id-chip">[${escapeHtml(w.id)}]</span><span class="persona-selector-name">${escapeHtml(w.name)}</span></div>${w.desc ? `<span class="persona-selector-about">${escapeHtml(w.desc)}</span>` : ''}</div></div>`).join('');
                 }
             } catch (err) {
                 console.error('Failed to load parent instance data:', err);
@@ -353,7 +353,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 try {
                     const body = await res.json();
                     if (body && body.reason) reason = body.reason;
-                } catch (e) { /* non-JSON body — keep the status line */ }
+                } catch { /* non-JSON body — keep the status line */ }
                 throw new Error(reason);
             }
             fetchInstances(); // auto-refresh — the new instance lands last
@@ -416,7 +416,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 visited.add(current);
                 const parent = parentMap[current];
                 // Only count if parent actually exists in our instance list
-                if (!parentMap.hasOwnProperty(parent)) break;
+                if (!Object.hasOwn(parentMap, parent)) break;
                 depth++;
                 current = parent;
             }
@@ -606,13 +606,9 @@ document.addEventListener('DOMContentLoaded', function() {
         const bgColor = getInstanceColor(instance.fullPath, rootPath, depth);
         const hue = getInstanceHue(instance.fullPath, rootPath);
 
-        let headerRightHtml = '';
+        let headerRightHtml;
         let cellFooterHtml = '';
-        let isRunning = false;
         let expandedContentHtml = '';
-        let personaCountHtml = '';
-        let workflowCountHtml = '';
-        let manualBadgesHtml = '';
 
         const stateAvailable = instance.state && instance.state.lastLoopAtUnixMs !== null;
         const cfgEnabled = instance.configEnabled;
@@ -621,20 +617,19 @@ document.addEventListener('DOMContentLoaded', function() {
         if (cfgEnabled !== undefined && cfgEnabled !== null) {
             headerRightHtml = renderActionStrip(cfgEnabled, procRunning, instance.fullPath);
             cellFooterHtml = renderStatusLabels(cfgEnabled, procRunning);
-            isRunning = procRunning;
         } else if (stateAvailable) {
             const now = Date.now();
             const lastLoopDate = new Date(instance.state.lastLoopAtUnixMs);
             const secondsSinceLastLoop = (now - lastLoopDate.getTime()) / 1000;
-            isRunning = secondsSinceLastLoop < 120;
+            const isRunning = secondsSinceLastLoop < 120;
             headerRightHtml = `<span class="instance-status ${isRunning ? 'running' : 'stopped'}" title="${isRunning ? 'Running' : 'Stopped'}">${isRunning ? '' : '∞'}</span>`;
         } else {
             headerRightHtml = `<span class="instance-status stopped" title="Offline">∞</span>`;
         }
 
-        personaCountHtml = getPersonaCountHtml(instance.fullPath, instance.state);
-        workflowCountHtml = getWorkflowCountHtml(instance.fullPath, instance.state);
-        manualBadgesHtml = getManualWorkflowBadgesHtml(instance.manualActive, instance.manualCompleted);
+        const personaCountHtml = getPersonaCountHtml(instance.fullPath, instance.state);
+        const workflowCountHtml = getWorkflowCountHtml(instance.fullPath, instance.state);
+        const manualBadgesHtml = getManualWorkflowBadgesHtml(instance.manualActive, instance.manualCompleted);
 
         // Graph cells whose MCP was configured with a key this computer
         // doesn't hold (keys live per machine in git-ignored secrets.json5 —
@@ -663,7 +658,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         const badgesRowHtml = (personaCountHtml || workflowCountHtml || manualBadgesHtml || childCountHtml || mcpWarnHtml || dbSizeHtml)
-            ? `<div class="instance-badges">${getGraphLinkHtml(instance.fullPath)}${mcpWarnHtml}${getNotificationsBadgeHtml(instance.fullPath, instance.unreadNotifications)}${personaCountHtml}${workflowCountHtml}${manualBadgesHtml}${childCountHtml}${dbSizeHtml}</div>`
+            ? `<div class="instance-badges">${getGraphLinkHtml(instance.fullPath)}${getIdeasLinkHtml()}${mcpWarnHtml}${getNotificationsBadgeHtml(instance.fullPath, instance.unreadNotifications)}${personaCountHtml}${workflowCountHtml}${manualBadgesHtml}${childCountHtml}${dbSizeHtml}</div>`
             : '';
 
         const iconSaturation = Math.max(25, 50 - depth * 8);
@@ -691,6 +686,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     </div>
                     ${badgesRowHtml}
                     ${cellFooterHtml}
+                    ${ideaCaptureRowHtml(instance.fullPath)}
                 </div>
                 ${expandedContentHtml}
             </div>
@@ -807,7 +803,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 try {
                     const body = await response.json();
                     if (body && body.reason) reason = body.reason;
-                } catch (e) { /* non-JSON body */ }
+                } catch { /* non-JSON body */ }
                 throw new Error(reason || `Server responded ${response.status}`);
             }
             const data = await response.json();
@@ -834,7 +830,7 @@ document.addEventListener('DOMContentLoaded', function() {
             try {
                 const body = await response.json();
                 if (body && body.reason) reason = body.reason;
-            } catch (e) { /* non-JSON body */ }
+            } catch { /* non-JSON body */ }
             return {
                 valid: false,
                 refused: true,
@@ -1090,6 +1086,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 <span class="workflow-selector-icon">○</span>
                 <div class="persona-selector-info">
                     <div class="persona-selector-name-row">
+                        <span class="wf-id-chip">[${escapeHtml(w.id)}]</span>
                         <span class="persona-selector-name">${escapeHtml(w.name)}</span>
                     </div>
                     ${w.desc ? `<span class="persona-selector-about">${escapeHtml(w.desc)}</span>` : ''}
@@ -1178,7 +1175,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
 
         const searchInput = selector.querySelector('.selector-search');
-        const searchWrapper = selector.querySelector('.selector-search-wrapper');
 
         selector.querySelectorAll('.picker-tab').forEach(tab => {
             tab.addEventListener('click', (e) => {
@@ -1382,14 +1378,11 @@ document.addEventListener('DOMContentLoaded', function() {
 
         const instanceRow = node.querySelector('.instance-row');
         const depth = parseInt(node.dataset.depth) || 0;
-        const rootPath = node.style.getPropertyValue('--hue') ? path : path;
-        const hue = parseInt(node.style.getPropertyValue('--hue')) || getInstanceHue(path, path);
         const bgColor = getInstanceColor(path, depth === 0 ? path : path, depth);
         if (instanceRow) {
             instanceRow.style.backgroundColor = bgColor;
             const state = instanceStateCache[path];
 
-            const footer = instanceRow.querySelector('.instance-footer');
             const badgesRow = instanceRow.querySelector('.instance-badges');
             if (badgesRow) {
                 const existingPersonaCount = badgesRow.querySelector('.persona-count');
@@ -1430,7 +1423,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function escapeHtml(text) {
         const div = document.createElement('div');
         div.textContent = text;
-        return div.innerHTML;
+        return div.innerHTML.replace(/"/g, '&quot;'); // attribute-safe too — ids/names land in data-* slots
     }
 
     function parsePersonaRef(input) {
@@ -1561,6 +1554,195 @@ document.addEventListener('DOMContentLoaded', function() {
         return `<a class="${cls}" href="/notifications.html?instance=${encodeURIComponent(path)}" target="_blank" rel="noopener noreferrer">Notifications: ${count}</a>`;
     }
 
+    // ── Ideas capture (stage 1 — "the napkin") ─────────────────────────────
+    const ideaBulbSvg = `<svg class="idea-bulb" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg>`;
+    const ideaSavedPulseMs = 2400;
+    let ideaDrafts = {};    // instance path → { text, workflowId } — saved only with a workflow choice; survives the 30s grid re-render
+    let ideaWorkflows = {}; // instance path → own workflows (undefined = not fetched yet)
+
+    function getIdeasLinkHtml() {
+        return `<a class="ideas-link" href="/ideas.html" target="_blank" rel="noopener noreferrer" title="The machine-wide idea queue (opens in a new tab)">${ideaBulbSvg} Ideas ↗</a>`;
+    }
+
+    function ideaCaptureRowHtml(path) {
+        const draft = ideaDrafts[path];
+        return `<div class="idea-capture${draft?.text ? ' open' : ''}" data-instance-path="${escapeHtml(path)}">
+            ${ideaBulbSvg}<textarea class="idea-text" rows="2" placeholder="Type a raw idea…" aria-label="Raw idea for ${escapeHtml(path)}">${escapeHtml(draft?.text ?? '')}</textarea>
+            <div class="idea-actions">${ideaWorkflowPickerHtml(path, draft?.workflowId)}${ideaSubmitBtnHtml(path)}</div>
+            <span class="idea-saved-note" aria-live="polite">✓ Queued</span>
+            <div class="idea-error" hidden></div>
+        </div>`;
+    }
+
+    function ideaPickerLabelHtml(selected) {
+        if (!selected) return '<span class="idea-picker-placeholder">Workflow…</span>';
+        return `<span class="wf-id-chip">[${escapeHtml(selected.id)}]</span> ${escapeHtml(selected.name)}`;
+    }
+
+    function ideaWorkflowItemHtml(w, selectedId) {
+        const on = w.id === selectedId;
+        return `<div class="idea-picker-item${on ? ' selected' : ''}" role="option" aria-selected="${on}"
+            data-workflow-id="${escapeHtml(w.id)}" tabindex="-1">
+            <span class="idea-picker-name"><span class="wf-id-chip">[${escapeHtml(w.id)}]</span> ${escapeHtml(w.name)}</span>
+            ${w.desc ? `<span class="idea-picker-desc">${escapeHtml(w.desc)}</span>` : ''}
+        </div>`;
+    }
+
+    function ideaWorkflowPickerHtml(path, selectedId) {
+        const known = ideaWorkflows[path];
+        if (known !== undefined && known.length === 0) {
+            return `<span class="idea-no-workflows">No workflows yet — expand this project and add one first.</span>`;
+        }
+        const list = known ?? []; // undefined = not fetched yet → empty listbox; openIdeaComposer's fetch re-renders it
+        const selected = list.find(w => w.id === selectedId);
+        const items = list.map(w => ideaWorkflowItemHtml(w, selectedId)).join('');
+        return `<div class="idea-picker" data-value="${escapeHtml(selected?.id ?? '')}">
+            <button type="button" class="idea-picker-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Workflow to run for this idea">
+                <span class="idea-picker-label">${ideaPickerLabelHtml(selected)}</span>
+                <svg class="idea-picker-chevron" width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="idea-picker-menu" role="listbox" aria-label="This project's workflows">${items}</div>
+        </div>`;
+    }
+
+    function ideaPickerValue(cap) {
+        // no picker on the row (the no-workflows note) = no choice — the gate stays closed
+        return cap.querySelector('.idea-picker')?.dataset.value ?? '';
+    }
+
+    function toggleIdeaPicker(picker) {
+        const open = picker.classList.toggle('open');
+        picker.querySelector('.idea-picker-trigger')?.setAttribute('aria-expanded', String(open));
+        // the list grows the page downward — show it when it opens below the fold (jsdom has no scrollIntoView)
+        if (open) picker.querySelector('.idea-picker-menu')?.scrollIntoView?.({ block: 'nearest' });
+    }
+
+    function closeIdeaPicker(picker) {
+        picker.classList.remove('open');
+        picker.querySelector('.idea-picker-trigger')?.setAttribute('aria-expanded', 'false');
+    }
+
+    function markIdeaPickerChoice(picker) {
+        picker.querySelectorAll('.idea-picker-item').forEach(i => {
+            const on = i.dataset.workflowId === picker.dataset.value;
+            i.classList.toggle('selected', on);
+            i.setAttribute('aria-selected', String(on));
+        });
+    }
+
+    function pickIdeaWorkflow(item) {
+        const cap = item.closest('.idea-capture');
+        const picker = item.closest('.idea-picker');
+        // menu items render only from ideaWorkflows[path] — a click implies the list exists
+        const wf = ideaWorkflows[cap.dataset.instancePath].find(w => w.id === item.dataset.workflowId);
+        picker.dataset.value = wf.id;
+        picker.querySelector('.idea-picker-label').innerHTML = ideaPickerLabelHtml(wf);
+        markIdeaPickerChoice(picker);
+        closeIdeaPicker(picker);
+        saveIdeaDraft(item);
+        picker.querySelector('.idea-picker-trigger')?.focus();
+    }
+
+    function resetIdeaPicker(cap) {
+        const picker = cap.querySelector('.idea-picker');
+        if (picker) picker.outerHTML = ideaWorkflowPickerHtml(cap.dataset.instancePath, '');
+    }
+
+    function focusIdeaPickerItem(menu, dir) {
+        const items = Array.from(menu.querySelectorAll('.idea-picker-item'));
+        const next = items[items.indexOf(document.activeElement) + dir] || items[dir > 0 ? 0 : items.length - 1];
+        if (next) next.focus();
+    }
+
+    function ideaGateOpen(text, workflowId) {
+        return !!text.trim() && !!workflowId;
+    }
+
+    function ideaSubmitBtnHtml(path) {
+        const draft = ideaDrafts[path];
+        const ready = ideaGateOpen(draft?.text ?? '', draft?.workflowId);
+        return `<button class="idea-submit-btn"${ready ? '' : ' disabled'} aria-label="Save idea" title="Save idea">➤</button>`;
+    }
+
+    function openIdeaComposer(cap) {
+        cap.classList.add('open');
+        fillIdeaWorkflows(cap);
+    }
+
+    async function fillIdeaWorkflows(cap) {
+        const path = cap.dataset.instancePath;
+        if (ideaWorkflows[path] !== undefined) return;
+        ideaWorkflows[path] = await fetchWorkflows(path);
+        const actions = cap.querySelector('.idea-actions');
+        if (!actions || !actions.isConnected) return; // the 30s wipe re-rendered the cell — drafts reseed it
+        actions.innerHTML = `${ideaWorkflowPickerHtml(path, ideaDrafts[path]?.workflowId)}${ideaSubmitBtnHtml(path)}`;
+    }
+
+    function saveIdeaDraft(source) {
+        const cap = source.closest('.idea-capture');
+        const text = cap.querySelector('.idea-text').value;
+        const workflowId = ideaPickerValue(cap);
+        // an idea is never saved without a workflow choice — text alone lives only in the live textarea
+        if (text.trim() && workflowId) ideaDrafts[cap.dataset.instancePath] = { text: text, workflowId: workflowId };
+        else delete ideaDrafts[cap.dataset.instancePath];
+        hideIdeaError(cap);
+        updateIdeaGate(cap);
+    }
+
+    function updateIdeaGate(cap) {
+        const ready = ideaGateOpen(cap.querySelector('.idea-text').value, ideaPickerValue(cap));
+        cap.querySelector('.idea-submit-btn').disabled = !ready;
+    }
+
+    async function submitIdea(btn) {
+        const cap = btn.closest('.idea-capture');
+        const text = cap.querySelector('.idea-text').value.trim();
+        const workflowId = ideaPickerValue(cap);
+        btn.disabled = true;
+        try {
+            await postIdea(cap.dataset.instancePath, text, workflowId);
+            ideaSavedPulse(cap);
+        } catch (err) {
+            btn.disabled = false;
+            showIdeaError(cap, err.message);
+        }
+    }
+
+    async function postIdea(path, text, workflowId) {
+        const response = await fetch(`/api/instances/${encodeURIComponent(path)}/ideas`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: text, workflow_id: workflowId })
+        });
+        if (!response.ok) {
+            // statusText is empty over HTTP/2 — carry the server's own "reason"
+            let reason = '';
+            try { const body = await response.json(); if (body && body.reason) reason = body.reason; } catch { /* non-JSON body */ }
+            throw new Error(reason || `Server responded ${response.status}`);
+        }
+        return response.json();
+    }
+
+    function ideaSavedPulse(cap) {
+        delete ideaDrafts[cap.dataset.instancePath];
+        cap.querySelector('.idea-text').value = '';
+        resetIdeaPicker(cap);
+        cap.classList.remove('open');
+        cap.classList.add('saved');
+        setTimeout(() => { if (cap.isConnected) cap.classList.remove('saved'); }, ideaSavedPulseMs);
+    }
+
+    function showIdeaError(cap, message) {
+        const err = cap.querySelector('.idea-error');
+        err.textContent = message;
+        err.hidden = false;
+    }
+
+    function hideIdeaError(cap) {
+        const err = cap.querySelector('.idea-error');
+        if (err) err.hidden = true;
+    }
+
     let lastNotifTotal = 0;
 
     function updateNotifBubble(instances) {
@@ -1579,7 +1761,6 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     const runningBadgeLabelCap = 99;
-    const instancePollSeconds = 30;
     let lastRunningTotal = 0;
 
     function runningBreakdown(instances) {
@@ -1624,7 +1805,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
     function getWorkflowCountHtml(path, state, totalFromFetch) {
         const stateAvailable = state && state.lastLoopAtUnixMs !== null;
         let activeCount = 0;
-        let total = 0;
+        let total;
 
         if (stateAvailable) {
             activeCount = state.activeRunningWorkflows || 0;
@@ -1782,15 +1963,8 @@ updates with the instance list, every ${instancePollSeconds} s`;
     }
 
     function startAutoRefresh() {
-        autoRefreshInterval = setInterval(() => fetchInstances(true), 30000);
+        setInterval(() => fetchInstances(true), instancePollSeconds * 1000); // page-lifetime — never stopped
         startCountdown();
-    }
-
-    function stopAutoRefresh() {
-        if (autoRefreshInterval) {
-            clearInterval(autoRefreshInterval);
-        }
-        stopCountdown();
     }
 
     function updateCountdown() {
@@ -1806,24 +1980,17 @@ updates with the instance list, every ${instancePollSeconds} s`;
         el.textContent = countdownValue + 's';
         el.classList.toggle('warning', countdownValue <= 10);
         countdownValue--;
-        if (countdownValue < 0) countdownValue = 30;
+        if (countdownValue < 0) countdownValue = instancePollSeconds;
     }
 
     function startCountdown() {
-        countdownValue = 30;
+        countdownValue = instancePollSeconds;
         updateCountdown();
-        countdownInterval = setInterval(updateCountdown, 1000);
-    }
-
-    function stopCountdown() {
-        if (countdownInterval) {
-            clearInterval(countdownInterval);
-            countdownInterval = null;
-        }
+        setInterval(updateCountdown, countdownTickMs); // page-lifetime — never stopped
     }
 
     function resetCountdown() {
-        countdownValue = 30;
+        countdownValue = instancePollSeconds;
         updateCountdown();
     }
 
@@ -1844,6 +2011,8 @@ updates with the instance list, every ${instancePollSeconds} s`;
         if (currentInlineEditor && currentInlineEditor.contains(e.target)) {
             return;
         }
+
+        document.querySelectorAll('.idea-picker.open').forEach(p => { if (!p.contains(e.target)) closeIdeaPicker(p); });
 
         const parentSectionHeader = e.target.closest('.parent-section-header');
         if (parentSectionHeader && parentSectionHeader.closest('.expanded-content')) {
@@ -1983,6 +2152,33 @@ updates with the instance list, every ${instancePollSeconds} s`;
             return;
         }
 
+        const ideaPickerTrigger = e.target.closest('.idea-picker-trigger');
+        if (ideaPickerTrigger) {
+            e.stopPropagation();
+            toggleIdeaPicker(ideaPickerTrigger.closest('.idea-picker'));
+            return;
+        }
+
+        const ideaPickerItem = e.target.closest('.idea-picker-item');
+        if (ideaPickerItem) {
+            e.stopPropagation();
+            pickIdeaWorkflow(ideaPickerItem);
+            return;
+        }
+
+        const ideaSubmitBtn = e.target.closest('.idea-submit-btn');
+        if (ideaSubmitBtn) {
+            e.stopPropagation();
+            submitIdea(ideaSubmitBtn);
+            return;
+        }
+
+        // The composer is a typing island — clicks inside never toggle the cell
+        if (e.target.closest('.idea-capture')) {
+            e.stopPropagation();
+            return;
+        }
+
         const instanceRow = e.target.closest('.instance-row');
         if (instanceRow) {
             const instanceNode = instanceRow.closest('.instance-node');
@@ -2090,7 +2286,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
             };
             document.getElementById('help-panel').classList.add('open');
             document.getElementById('help-backdrop').classList.add('open');
-        } catch (err) {
+        } catch {
             document.getElementById('help-panel-content').innerHTML = '<p>Help content not found</p>';
             document.getElementById('help-panel').classList.add('open');
             document.getElementById('help-backdrop').classList.add('open');
@@ -2335,7 +2531,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
                                     refreshBtn.classList.remove('success');
                                     refreshBtn.textContent = originalText;
                                 }, 1500);
-                            } catch (err) {
+                            } catch {
                                 refreshBtn.classList.remove('loading');
                                 refreshBtn.classList.add('error');
                                 refreshBtn.textContent = '✗';
@@ -2597,7 +2793,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
                     <div class="wf-body">
                         <div class="wf-schedule-field">
                             <label>Repeat every</label>
-                            <input type="text" class="wf-schedule-input" data-field="every_secs" pattern="[0-9\-]*" inputmode="numeric" maxlength="7" value="${workflow.every_secs || 0}">
+                            <input type="text" class="wf-schedule-input" data-field="every_secs" pattern="[0-9-]*" inputmode="numeric" maxlength="7" value="${workflow.every_secs || 0}">
                             <span class="wf-schedule-unit">seconds</span>
                             <span class="info-icon" data-doc="workflow-schedule" title="Learn about scheduling">ⓘ</span>
                             <span class="wf-schedule-hint">(${scheduleHint})</span>
@@ -2791,7 +2987,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
                                 refreshBtn.classList.remove('success');
                                 refreshBtn.textContent = originalText;
                             }, 1500);
-                        } catch (err) {
+                        } catch {
                             refreshBtn.classList.remove('loading');
                             refreshBtn.classList.add('error');
                             refreshBtn.textContent = '✗';
@@ -3400,7 +3596,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
                     </div>
                     <div class="wf-schedule-field">
                         <label>Repeat every</label>
-                        <input type="text" class="wf-schedule-input creator-field" data-field="every_secs" pattern="[0-9\-]*" inputmode="numeric" maxlength="7" value="0">
+                        <input type="text" class="wf-schedule-input creator-field" data-field="every_secs" pattern="[0-9-]*" inputmode="numeric" maxlength="7" value="0">
                         <span class="wf-schedule-unit">seconds</span>
                         <span class="info-icon" data-doc="workflow-schedule" title="Learn about scheduling">ⓘ</span>
                         <span class="wf-schedule-hint">(manual — never repeats)</span>
@@ -3693,7 +3889,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
                 if (query && visible) {
                     label.innerHTML = highlightMatch(label.textContent, query);
                 } else {
-                    label.textContent = label.textContent;
+                    label.replaceChildren(label.textContent); // strip any <mark> — reset to plain
                 }
             }
         });
@@ -3711,8 +3907,8 @@ updates with the instance list, every ${instancePollSeconds} s`;
                 if (labelEl) labelEl.innerHTML = highlightMatch(labelEl.textContent, query);
                 if (idEl) idEl.innerHTML = highlightMatch(idEl.textContent, query);
             } else {
-                if (labelEl) labelEl.textContent = labelEl.textContent;
-                if (idEl) idEl.textContent = idEl.textContent;
+                if (labelEl) labelEl.replaceChildren(labelEl.textContent); // strip any <mark> — reset to plain
+                if (idEl) idEl.replaceChildren(idEl.textContent);
             }
         });
     }
@@ -3731,7 +3927,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
         return !!query && !anyVisible && !unloadedRemaining;
     }
 
-    function filterSelectorItems(panel, query, selector) {
+    function filterSelectorItems(panel, query) {
         let anyVisible = false;
         panel.querySelectorAll('.persona-selector-item').forEach(item => {
             const name = (item.querySelector('.persona-selector-name')?.textContent || '').toLowerCase();
@@ -3753,7 +3949,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
             ? selector.querySelector('.picker-personas-panel')
             : selector.querySelector('.picker-workflows-panel');
         if (query) expandCollapsedParentSections(panel);
-        filterSelectorItems(panel, query, selector);
+        filterSelectorItems(panel, query);
     }
 
     function clearSelectorSearch(selector) {
@@ -3762,7 +3958,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
         selector.querySelectorAll('.persona-selector-item').forEach(item => {
             item.style.display = '';
             const label = item.querySelector('.persona-selector-name');
-            if (label) label.textContent = label.textContent;
+            if (label) label.replaceChildren(label.textContent); // strip any <mark> — reset to plain
         });
         selector.querySelectorAll('.picker-panel').forEach(p => {
             const noResults = p.querySelector('.selector-no-results');
@@ -3793,18 +3989,56 @@ updates with the instance list, every ${instancePollSeconds} s`;
 
     document.addEventListener('input', e => {
         if (e.target.classList.contains('subview-search')) applySubviewFilter(e.target);
+        if (e.target.classList.contains('idea-text')) saveIdeaDraft(e.target);
+    });
+
+    document.addEventListener('focusin', e => {
+        const cap = e.target.closest('.idea-capture');
+        if (cap) openIdeaComposer(cap);
+    });
+
+    // clicks outside content (the island's stopPropagation never lets them reach here otherwise)
+    document.addEventListener('click', e => {
+        document.querySelectorAll('.idea-picker.open').forEach(p => { if (!p.contains(e.target)) closeIdeaPicker(p); });
     });
 
     document.addEventListener('keydown', (e) => {
+        const ideaMenu = document.querySelector('.idea-picker.open .idea-picker-menu');
+        if (ideaMenu) {
+            if (e.key === 'Escape') { closeIdeaPicker(ideaMenu.closest('.idea-picker')); return; }
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                focusIdeaPickerItem(ideaMenu, e.key === 'ArrowDown' ? 1 : -1);
+                return;
+            }
+            if (e.key === 'Enter' && document.activeElement?.classList.contains('idea-picker-item')) {
+                e.preventDefault();
+                document.activeElement.click();
+                return;
+            }
+        }
+
         if (e.key === 'Escape') {
             if (e.target.classList.contains('subview-search') && e.target.value) {
                 e.target.value = '';
                 applySubviewFilter(e.target);
                 return;
             }
+            if (e.target.classList.contains('idea-text')) {
+                e.target.closest('.idea-capture').classList.remove('open');
+                e.target.blur();
+                return;
+            }
             closeHelpPanel();
             closeInlinePersonaEditor();
             closeInlineWorkflowEditor();
+        }
+
+        if (e.key === 'Enter' && e.target.classList.contains('idea-text') && !e.shiftKey) {
+            e.preventDefault();
+            const btn = e.target.closest('.idea-capture').querySelector('.idea-submit-btn');
+            if (btn && !btn.disabled) submitIdea(btn);
+            return;
         }
 
         if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('parent-section-header')) {
@@ -3852,8 +4086,62 @@ updates with the instance list, every ${instancePollSeconds} s`;
         console.log('OK: bindArmedDelete');
     }
 
+    // ── Sanity: a draft is saved only as text + workflow choice; drafts seed back over re-renders; raw text never reaches the DOM unescaped.
+    function checkIdeaCaptureRow() {
+        const path = '/proj/x';
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        ideaWorkflows[path] = [
+            { id: 'wf-1', name: 'Nightly <guard>', desc: 'Scans "logs" at 02:00' },
+            { id: 'wf-2', name: 'Plain' },
+            { id: 'we"ird', name: 'Quote id' }
+        ];
+        ideaDrafts[path] = { text: '<img src=x onerror=alert(1)>', workflowId: 'wf-1' };
+        host.innerHTML = ideaCaptureRowHtml(path);
+        const cap = host.querySelector('.idea-capture');
+        const item = id => host.querySelector(`.idea-picker-item[data-workflow-id="${id}"]`);
+        console.assert(cap.classList.contains('open'), 'ideaRow: draft seeds the open state');
+        console.assert(!host.querySelector('.idea-text img'), 'ideaRow: raw text must be escaped');
+        console.assert(host.querySelector('.idea-text').value.includes('<img'), 'ideaRow: escaped draft still readable');
+        console.assert(host.querySelector('.idea-picker').dataset.value === 'wf-1', 'ideaRow: draft seeds the picker value');
+        console.assert(!host.querySelector('.idea-submit-btn').disabled, 'ideaRow: draft with text + choice renders an open gate');
+        console.assert(item('wf-1').querySelector('.idea-picker-name').textContent === '[wf-1] Nightly <guard>', 'ideaRow: row one reads [id] then name');
+        console.assert(item('wf-1').getAttribute('aria-selected') === 'true', 'ideaRow: draft seeds aria-selected');
+        console.assert(item('wf-1').querySelector('.idea-picker-desc').textContent === 'Scans "logs" at 02:00', 'ideaRow: desc rides the second row, escaped');
+        console.assert(!item('wf-2').querySelector('.idea-picker-desc'), 'ideaRow: no desc — no second row');
+        console.assert(host.querySelector('[data-workflow-id="we\\"ird"]'), 'ideaRow: quote in an id stays one attribute');
+        console.assert(host.querySelector('.idea-picker-menu')?.closest('.idea-picker') === host.querySelector('.idea-picker'), 'ideaRow: the list lives inside the picker — the Esc/outside-close selectors depend on it');
+        toggleIdeaPicker(host.querySelector('.idea-picker'));
+        console.assert(host.querySelector('.idea-picker').classList.contains('open'), 'ideaRow: trigger opens the menu');
+        pickIdeaWorkflow(item('wf-1'));
+        console.assert(!host.querySelector('.idea-picker').classList.contains('open'), 'ideaRow: pick closes the menu');
+        console.assert(host.querySelector('.idea-picker-label').textContent === '[wf-1] Nightly <guard>', 'ideaRow: trigger carries [id] name');
+        delete ideaDrafts[path];
+        host.innerHTML = ideaCaptureRowHtml(path);
+        console.assert(host.querySelector('.idea-submit-btn').disabled, 'ideaRow: no draft renders a closed gate');
+        host.querySelector('.idea-text').value = 'dark mode?';
+        saveIdeaDraft(host.querySelector('.idea-text')); // typed text, no choice yet
+        console.assert(ideaDrafts[path] === undefined, 'ideaRow: no workflow choice — no draft is saved');
+        console.assert(host.querySelector('.idea-submit-btn').disabled, 'ideaRow: live gate stays closed without a choice');
+        host.innerHTML = ideaCaptureRowHtml(path);
+        console.assert(host.querySelector('.idea-text').value === '', 'ideaRow: un-chosen text does not survive a re-render');
+        console.assert(host.querySelector('.idea-submit-btn').disabled, 'ideaRow: text without a choice keeps the gate closed after a re-render');
+        host.querySelector('.idea-text').value = 'dark mode?';
+        pickIdeaWorkflow(item('wf-1'));
+        console.assert(!host.querySelector('.idea-submit-btn').disabled, 'ideaRow: text + workflow open the gate');
+        console.assert(ideaDrafts[path]?.text === 'dark mode?' && ideaDrafts[path]?.workflowId === 'wf-1', 'ideaRow: pick persists text + choice into the draft');
+        ideaWorkflows[path] = [];
+        host.innerHTML = ideaCaptureRowHtml(path);
+        console.assert(host.querySelector('.idea-no-workflows'), 'ideaRow: no-workflows state is a note, not a dead picker');
+        host.remove();
+        delete ideaDrafts[path];
+        delete ideaWorkflows[path];
+        console.log('OK: checkIdeaCaptureRow');
+    }
+
     function runAppSanityChecks() {
         checkBindArmedDelete();
+        checkIdeaCaptureRow();
         console.log('All app sanity checks passed.');
     }
 

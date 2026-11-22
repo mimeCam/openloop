@@ -12,6 +12,7 @@ or a handler's Content struct:
   [ ] instance files index (FilesHandler — @-mention source, registered instance only)
   [ ] graph nodes + run logs (GraphHandler)
   [ ] notifications (NotificationHandler — per instance, logs.db-derived)
+  [ ] ideas per instance + the global queue (IdeaHandler)
 Served as text/plain by FileMiddleware — NO route is registered for it.
 Touch ANY route under /api/instances/... → update this file in the same change.
 -->
@@ -38,7 +39,8 @@ Touch ANY route under /api/instances/... → update this file in the same change
 - :id = encodeURIComponent(instanceFolderPath). Write bodies are JSON
   (Content-Type: application/json). List/get responses are JSON. Knowledge
   file bodies are raw text. Success: DELETE → 204, instance lifecycle → 200.
-- Every route is under /api/instances/:id/... .
+- Every route is under /api/instances/:id/... except the two machine-wide
+  reads: GET /api/ideas and GET /api/agents.
 
 ## Endpoints
 
@@ -111,6 +113,69 @@ Manual runs — launch a workflow by hand, then watch it
   DELETE /api/instances/:id/manual-workflows/:runid  → 204
   State is RAM-only (lost on restart); completed entries are swept ~1h later.
   `ask` is optional and defaults to the workflow's saved ask.
+
+Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.html)
+  GET    /api/ideas                     → { ideas:[Idea], paused:[Idea], current:Idea? }
+                                  Every instance's ideas, joined across projects.
+                                  ideas = idle ones, in FORWARD EXECUTION ORDER:
+                                  ascending by (last_executed_at ?? created_at) —
+                                  least-recently-touched first, so all ideas rotate.
+                                  The order is computed ONLY here (queueOrder in
+                                  IdeaHandler.swift) — array order IS the contract;
+                                  clients render [head] + [current ?? idle seat] +
+                                  tail.reversed() and never re-sort. paused = out
+                                  of the rotation, newest-created first. current =
+                                  the idea whose file says state "running" — any
+                                  machine's executor claim (null when idle).
+  GET    /api/instances/:id/ideas       → { instance_id, ideas:[Idea] } — that
+                                  project's ideas only, newest-created first
+  POST   /api/instances/:id/ideas       body { text, workflow_id }
+                                  → { instance_id, idea_id, text, workflow_id,
+                                      created_at }
+                                  workflow_id must be that instance's own
+                                  workflow (404 otherwise — traversal-safe) AND
+                                  manual-only (every_secs = 0; 400 otherwise — a
+                                  scheduled workflow would have the instance
+                                  worker firing it concurrently with the executor).
+  POST   /api/instances/:id/ideas/:iid/pause  → 200 empty. state := "paused" —
+                                  out of the rotation (:iid ∈ [A-Za-z0-9_-],
+                                  404 unknown). A turn already in flight finishes
+                                  first; the pause sticks when it releases.
+  POST   /api/instances/:id/ideas/:iid/resume → 200 empty. state := "idle" —
+                                  back in the rotation.
+  Idea : { id, text, workflow_id, workflow_name?, created_at (unix ms),
+           instance_id, state, last_executed_at? (unix ms, nil = never ran),
+           steps, mini_subtasks? }
+  steps = count of mini_subtasks on disk (the full sediment); mini_subtasks =
+  the LAST ≤10 (nil when none) — the same window the executor's prompt uses.
+  On disk an idea file additionally carries "mini_subtasks": [String] (a
+  missing key decodes as []; the agent-decided mini-tasks, oldest first —
+  the idea's own history, saved BEFORE each workflow run).
+  state vocabulary = the IdeaState enum (Model.swift): "idle" | "running" |
+  "paused", always explicit on the wire. On disk a missing state key decodes
+  as "idle", and the legacy value "active" decodes as "idle". An unknown
+  state VALUE fails the file's decode (logged, then skipped) — to add a
+  state, extend IdeaState; the compiler then flags every switch that owes
+  the new state a verdict.
+  The executor (IdeaExecutor.swift, booted beside the api) keeps NO RAM
+  state — the idea file is the single source of truth, so several computers
+  sharing an instances folder pick the same facts up. Ticks every 60 s,
+  ONE idea at a time: any fresh "running" claim (any machine's) holds the
+  seat for the whole tick. Per turn: CLAIM (load-modify-save: state
+  "running" + last_executed_at = now — the claim IS the stamp; it rotates
+  the idea to the back for every machine at once), ask the idea's
+  workflow's own agent for the next minimal subtask (idea text + last ≤10
+  mini_subtasks in the prompt), append the reply to the idea file, run the
+  workflow via openloop-runner (the awaited subprocess RETURNING is the
+  completion signal — no polling; the run's logs, run_ends row and
+  notification land as any manual run's), then RELEASE flips "running"
+  back to "idle" — a pause written mid-turn sticks. A "running" claim
+  older than 14 h is a dead executor's: any machine reclaims it.
+  Failure policy: any failure (gone/scheduled workflow, empty agent reply,
+  dead run, deadline — 1 h per ask, 12 h per run) logs a warning and
+  rotates the same way (the claim stamp already moved the idea to the
+  back); the queue is the retry. Global-share ideas are never scheduled
+  (the share is a library, not a run target).
 
 Logs — execution history (paginated: offset, count)
   GET /api/instances/:id/logs/personas?personaId=&offset=0&count=5

@@ -9,9 +9,7 @@ import shared
 
 private let runnerEnvSidecarSuffix = ".env"
 private let baseScriptVariants: Set<String> = ["base", "swift", "swiftbridge"]
-private let agentBinaryPrefix = "openloop_"
-private let bottomPersonaArg = "_bottom_"
-private let syntheticPersonaIds: Set<String> = [bottomPersonaArg, "_head_"]
+private let syntheticPersonaIds: Set<String> = [AgentBridge.bottomPersonaArg, "_head_"]
 
 private actor GraphRunRegistry {
 
@@ -74,8 +72,8 @@ struct GraphHandler: Sendable {
             .filter(isRunnerScript)
             .sorted()
             .map { name -> AgentEntry in
-                assert(name.hasPrefix(agentBinaryPrefix), "isRunnerScript admits only \(agentBinaryPrefix)-prefixed scripts")
-                return AgentEntry(name: String(name.dropFirst(agentBinaryPrefix.count)))
+                assert(name.hasPrefix(AgentBridge.agentBinaryPrefix), "isRunnerScript admits only \(AgentBridge.agentBinaryPrefix)-prefixed scripts")
+                return AgentEntry(name: String(name.dropFirst(AgentBridge.agentBinaryPrefix.count)))
             }
         return AgentsResponse(agents: agents)
     }
@@ -327,16 +325,12 @@ private extension GraphHandler {
     }
 
     func resolveScript(for agent: String) throws -> FilePath {
-        let script = Paths.bin.appending("\(agentBinaryPrefix)\(agent)")
-        guard PathIO.isFileExistent(atPath: script.string) else {
-            throw Abort(.badRequest, reason: "Unknown agent: \(agent)")
-        }
-        return script
+        try AgentBridge.resolveAgentScript(for: agent)
     }
 
     func isRunnerScript(_ file: String) -> Bool {
-        guard file.hasPrefix(agentBinaryPrefix), !file.hasSuffix(runnerEnvSidecarSuffix) else { return false }
-        guard let variant = dockerVariant(of: file.dropFirst(agentBinaryPrefix.count)) else { return false }
+        guard file.hasPrefix(AgentBridge.agentBinaryPrefix), !file.hasSuffix(runnerEnvSidecarSuffix) else { return false }
+        guard let variant = dockerVariant(of: file.dropFirst(AgentBridge.agentBinaryPrefix.count)) else { return false }
         return !baseScriptVariants.contains(variant)
     }
 
@@ -736,7 +730,7 @@ private func executeRunLog(_ log: GraphRunLog, script: FilePath, instancePath: S
 
 private func execRunLog(_ log: GraphRunLog, script: FilePath, instancePath: String, mcpPath: String?) async -> String? {
     let env = runEnv(mcpPath: mcpPath, runDir: GraphStore.contextRunDir(log.id))
-    return try? await exec(script.string, args: runArgs(runExecPrompt(log), instancePath), chroot: instancePath, env: env)
+    return try? await exec(script.string, args: AgentBridge.agentRunArgs(runExecPrompt(log), instancePath), chroot: instancePath, env: env)
 }
 
 private func runExecPrompt(_ log: GraphRunLog) -> String {
@@ -773,7 +767,7 @@ private func summarizeRunLog(_ log: GraphRunLog, output: String, script: FilePat
         try? GraphStore.finishRunSummary(id: log.id, summary: nil, at: instancePath)
         return
     }
-    let run = await runScript(script, args: runArgs(prompt, instancePath), chroot: instancePath, env: env)
+    let run = await runScript(script, args: AgentBridge.agentRunArgs(prompt, instancePath), chroot: instancePath, env: env)
     let trimmed = run.out?.trimmingCharacters(in: .whitespacesAndNewlines)
     let summary = (trimmed?.isEmpty == true) ? nil : trimmed
     try? GraphStore.finishRunSummary(id: log.id, summary: summary, at: instancePath)
@@ -863,7 +857,7 @@ private func answerOnce(_ node: GraphNode, runId: String, script: FilePath, inst
         return (nil, "Context prep failed: \(error)")
     }
     defer { deleteMcpConfig(artifacts.mcpPath) }
-    let args = runArgs(prefixedPrompt(node.prompt, artifacts.ctxPath), instancePath)
+    let args = AgentBridge.agentRunArgs(prefixedPrompt(node.prompt, artifacts.ctxPath), instancePath)
     let env = runEnv(mcpPath: artifacts.mcpPath, runDir: GraphStore.contextRunDir(runId))
     return await runScript(script, args: args, chroot: instancePath, env: env)
 }
@@ -894,7 +888,7 @@ private func runSummary(
 ) async {
     // Summaries are text filtering — MCP-free by decision (no MCP_CONFIG_PATH).
     let env = runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(runId))
-    let run = await runScript(script, args: runArgs(prompt, instancePath), chroot: instancePath, env: env)
+    let run = await runScript(script, args: AgentBridge.agentRunArgs(prompt, instancePath), chroot: instancePath, env: env)
     let trimmed = run.out?.trimmingCharacters(in: .whitespacesAndNewlines)
     try? GraphStore.finishSummary(
         id: node.id, summary: (trimmed?.isEmpty == true) ? nil : trimmed, at: instancePath
@@ -960,7 +954,7 @@ private func maybeAnalyze(id: String, question: String, summary: String, script:
         defer { GraphStore.deleteContextRunDir(auditId) }
         let run = await runScript(
             script,
-            args: runArgs(prompt, instancePath),
+            args: AgentBridge.agentRunArgs(prompt, instancePath),
             chroot: instancePath,
             env: runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(auditId)) // MCP-free, like the summarizer's
         )
@@ -1054,7 +1048,7 @@ private func stageAndDetachSqueeze(
         defer { GraphStore.deleteContextRunDir(squeezeId) }
         let run = await runScript(
             script,
-            args: runArgs(prompt, instancePath),
+            args: AgentBridge.agentRunArgs(prompt, instancePath),
             chroot: instancePath,
             env: runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(squeezeId))
         )
@@ -1065,18 +1059,6 @@ private func stageAndDetachSqueeze(
         )
         await squeezeRegistry.release(threadRoot)
     }
-}
-
-private func runArgs(_ prompt: String, _ instancePath: String) -> [String] {
-    [topInstanceDir(instancePath), bottomPersonaArg, prompt]
-}
-
-private func topInstanceDir(_ instancePath: String) -> String {
-    Paths.dirsToHome(from: FilePath(instancePath))
-        .last { dir in
-            PathIO.isDirectoryExistent(atPath: dir.appending(Paths.dataFolderName).string)
-        }?
-        .string ?? instancePath
 }
 
 extension GraphHandler {
@@ -1786,7 +1768,7 @@ private func execSessionRun(_ run: SessionRunExecution) async -> String? {
     let env = runEnv(mcpPath: run.mcpPath, runDir: GraphStore.contextRunDir(run.log.id))
     return try? await exec(
         run.script.string,
-        args: runArgs(try sessionExecPrompt(run), run.instancePath),
+        args: AgentBridge.agentRunArgs(try sessionExecPrompt(run), run.instancePath),
         chroot: run.instancePath,
         env: env
     )
@@ -1831,7 +1813,7 @@ private func summarizeSeedRun(
         return
     }
     let summary = await runScript(
-        script, args: runArgs(prompt, instancePath), chroot: instancePath,
+        script, args: AgentBridge.agentRunArgs(prompt, instancePath), chroot: instancePath,
         env: runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(log.id))
     )
     let trimmed = summary.out?.trimmingCharacters(in: .whitespacesAndNewlines)

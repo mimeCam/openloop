@@ -65,7 +65,7 @@
             const data = await fetchJson('/api/instances');
             renderChain(parentChainOf(data.instances, instanceParam));
             await Promise.all([loadPersonas(data.instances), loadLadderNodes()]);
-        } catch { }
+        } catch { /* transient — the periodic poll re-attempts */ }
     }
 
     function parentChainOf(instances, self) {
@@ -1276,9 +1276,19 @@
         return `<label class="active-toggle"><input type="checkbox" id="active-toggle"${checked}>Active</label>`;
     }
 
+    function groupHtml(label, inner, cls = '') {
+        if (!inner) return '';
+        const head = label ? `<div class="detail-group-label">${label}</div>` : '';
+        return `<section class="detail-group${cls}">${head}${inner}</section>`;
+    }
+
     function panelBody(n) {
-        return nameSection(n) + activeSection(n) + summarySection(n) + promptSection(n) + resultSection(n) +
-            personasSection(n) + nodesSection(n) + mcpSection(n) + runsSection(n) + agentSection(n) + deleteSection(n);
+        return groupHtml('Identity', nameSection(n) + activeSection(n)) +
+            groupHtml('Output', summarySection(n) + promptSection(n) + resultSection(n)) +
+            groupHtml('Context', personasSection(n) + nodesSection(n)) +
+            groupHtml('Runtime', agentSection(n) + mcpSection(n)) +
+            groupHtml('', runsSection(n)) +
+            groupHtml('', deleteSection(n), ' danger');
     }
 
     // NAME on every node: names are usually descriptions, so the field is a
@@ -1572,8 +1582,28 @@
         return el === document.activeElement || (el.tagName === 'TEXTAREA' && el.value.trim() !== '');
     }
 
+    // the runs list is an activity index — completed_at: null = in flight (GraphStore contract), stamped at-or-after created_at otherwise
+    function activityOf(l) {
+        console.assert(l.completed_at !== undefined, 'activityOf: completed_at is always on the wire — null means in flight');
+        return l.completed_at === null ? l.created_at : l.completed_at;
+    }
+
+    function activityIndex(logs) {
+        const act = new Map();
+        for (const l of logs) {
+            console.assert(l.root_run_id != null, 'activityIndex: every row names its thread root');
+            const a = activityOf(l);
+            const best = act.get(l.root_run_id);
+            if (best === undefined || a > best) act.set(l.root_run_id, a);
+        }
+        return act;
+    }
+
     function rootRuns(logs) {
-        return logs.filter(l => !l.parent_run_id).sort((a, b) => b.created_at - a.created_at);
+        const act = activityIndex(logs);
+        return logs.filter(l => !l.parent_run_id)
+            .sort((a, b) => act.get(b.id) - act.get(a.id) ||
+                String(a.id).localeCompare(String(b.id)));
     }
 
     function threadOf(rootId, logs) {
@@ -1600,7 +1630,7 @@
             : '';
         el.innerHTML = notice + (roots.length
             ? roots.map(l => runLogHtml(l, logs)).join('')
-            : '<div class="summary-missing">no runs yet</div>');
+            : '<div class="summary-missing">No runs yet.</div>');
         bindRunFocusButtons(el);
         bindRunThreadDelete(el);
         OpenLoopBubble.restoreExpansion(el, snap);
@@ -1625,13 +1655,24 @@
     }
 
     function rootMeta(l, logs) {
-        const n = threadOf(l.id, logs).length - 1;
-        return `${runMeta(l)}${n ? ` · <span class="convo-count">+${n}</span>` : ''}`;
+        const thread = threadOf(l.id, logs);
+        console.assert(thread.length > 0, 'rootMeta: a root rides its own thread');
+        const n = thread.length - 1;
+        return n ? threadMetaHtml(thread[n], n) : runMeta(l);
+    }
+
+    function liveToken(status) {
+        return RUNNING_STATUSES.includes(status) ? ' class="live"' : '';
+    }
+
+    function threadMetaHtml(tip, n) {
+        console.assert(n >= 1, 'threadMetaHtml: a thread caption implies at least one follow-up');
+        return `<span${liveToken(tip.status)}>${esc(tip.status)}</span> · <span class="convo-count">+${n}</span> · ${ago(activityOf(tip))}`;
     }
 
     function runMeta(l) {
         const took = l.took != null ? ` · took ${OpenLoopPanel.fmtDur(l.took)}` : '';
-        return `${esc(l.status)}${took} · ${ago(l.created_at)}`;
+        return `<span${liveToken(l.status)}>${esc(l.status)}</span>${took} · ${ago(l.created_at)}`;
     }
 
     function runFocusBtn() {
@@ -2860,6 +2901,8 @@
         checkAuditBand();
         checkThreadHeaderMeta();
         checkRootRunOf();
+        checkRootRunsActivity();
+        checkRootMetaTip();
         checkSyncUrlHelper();
         checkSyncUrlWiring();
         checkConsumePendingRunFocus();
@@ -2891,6 +2934,7 @@
         checkNodesSection();
         checkAssignmentBadge();
         checkAgentSectionEveryNode();
+        checkPanelGroups();
         checkClampGrammar();
         checkSuggestWiring();
         console.log('All sanity checks passed.');
@@ -2953,8 +2997,8 @@
     }
 
     function checkRunLogHtml() {
-        const l = { id: 'r1', root_run_id: 'r1', status: 'success', took: 2, created_at: Date.now(), prompt: 'p', output: 'o' };
-        const html = runLogHtml(l, [l, { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', created_at: Date.now() + 1, prompt: 'x' }]);
+        const l = { id: 'r1', root_run_id: 'r1', status: 'success', took: 2, created_at: Date.now(), completed_at: Date.now() + 2, prompt: 'p', output: 'o' };
+        const html = runLogHtml(l, [l, { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', created_at: Date.now() + 1, completed_at: Date.now() + 3, prompt: 'x' }]);
         console.assert(html.includes('data-run-id="r1"'), 'runLog: run id attr');
         console.assert((html.match(/run-focus-btn/g) || []).length === 2, 'runLog: two focus arrows');
         console.assert(html.includes('convo-count">+1'), 'runLog: follow-up count badge');
@@ -2965,7 +3009,7 @@
     }
 
     function checkRunLogEmpty() {
-        const l = { id: 'r2', root_run_id: 'r2', status: 'failed', created_at: Date.now(), prompt: 'p', output: null };
+        const l = { id: 'r2', root_run_id: 'r2', status: 'failed', created_at: Date.now(), completed_at: Date.now() + 1, prompt: 'p', output: null };
         const html = runLogHtml(l, [l]);
         console.assert(html.includes('(empty)') && !html.includes('in progress'), 'runLog: failed + empty → (empty)');
         console.assert(!html.includes('convo-count'), 'runLog: no badge on single-run convo');
@@ -2978,8 +3022,8 @@
     // list's own ("run", never "turn") — pinned here.
     function checkListDelete() {
         const now = Date.now();
-        const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 2, created_at: now, prompt: 'p', output: 'o' };
-        const done = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', created_at: now + 1, prompt: 'p2' };
+        const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 2, created_at: now, completed_at: now + 3, prompt: 'p', output: 'o' };
+        const done = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', created_at: now + 1, completed_at: now + 4, prompt: 'p2' };
         const ok = runLogHtml(root, [root, done]);
         console.assert((ok.match(/class="run-del-btn/g) || []).length === 2, 'listDel: a bin in the header AND the footer');
         console.assert(ok.includes('Delete this run and its 1 follow-up'), 'listDel: title teaches the cascade');
@@ -3023,10 +3067,10 @@
     function checkRunViewHtml() {
         const now = Date.now();
         const thread = [
-            { id: 'r1', root_run_id: 'r1', status: 'failed', took: 3, created_at: now, prompt: 'p', output: 'boom' },
-            { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'progress', created_at: now + 1, prompt: 'p2' },
-            { id: 'r3', root_run_id: 'r1', parent_run_id: 'r2', status: 'success', created_at: now + 2, prompt: 'p3', output: 'o', summary: 's' },
-            { id: 'r4', root_run_id: 'r1', parent_run_id: 'r3', status: 'answered', created_at: now + 3, prompt: 'p4', output: 'o' }
+            { id: 'r1', root_run_id: 'r1', status: 'failed', took: 3, created_at: now, completed_at: now + 4, prompt: 'p', output: 'boom' },
+            { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'progress', created_at: now + 1, completed_at: null, prompt: 'p2' },
+            { id: 'r3', root_run_id: 'r1', parent_run_id: 'r2', status: 'success', created_at: now + 2, completed_at: now + 5, prompt: 'p3', output: 'o', summary: 's' },
+            { id: 'r4', root_run_id: 'r1', parent_run_id: 'r3', status: 'answered', created_at: now + 3, completed_at: now + 6, prompt: 'p4', output: 'o' }
         ];
         const html = threadViewHtml(thread[0], thread);
         console.assert(html.includes('run-back-btn'), 'runView: back button');
@@ -3043,7 +3087,7 @@
 
     // The thread's fold hierarchy, pinned on both pages — result 2, summary 5, no RESULT/SUMMARY headings.
     function checkThreadFoldDepths() {
-        const html = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' }, []);
+        const html = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o', summary: 's' }, []);
         console.assert(html.includes('data-free-lines="2"'), 'foldDepths: the raw result folds at two lines');
         console.assert(html.includes('data-free-lines="5"'), 'foldDepths: the summary folds at five lines');
         console.assert(!html.includes('>RESULT<') && !html.includes('>SUMMARY<'),
@@ -3056,7 +3100,7 @@
     // workflow-log.js's THREAD_DEL_COPY — the cross-page single source this
     // check is here to enforce.
     function checkThreadDelete() {
-        const ok = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o' };
+        const ok = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o' };
         const html = threadEntryHtml(ok, []);
         console.assert(html.includes('run-del-btn" data-run-id="r1"'), 'threadDel: every turn row carries the delete button');
         console.assert(html.includes(`title="${THREAD_DEL_COPY.rest}"`), 'threadDel: rest title teaches the splice');
@@ -3074,7 +3118,7 @@
 
     // Per-turn split: thread rows only — structurally absent in squeeze mode and in runs-list rows.
     function checkThreadSplit() {
-        const ok = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' };
+        const ok = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o', summary: 's' };
         const html = threadEntryHtml(ok, []);
         console.assert((html.match(/class="run-split-btn/g) || []).length === 1,
             'threadSplit: exactly one fork button per thread row');
@@ -3094,11 +3138,12 @@
         OpenLoopSqueeze.setOps({});
         console.assert(!runLogHtml({ ...ok }, [ok]).includes('run-split-btn'),
             'threadSplit: runs-list rows render no split — their pose stays inline');
-        console.assert(THREAD_SPLIT_COPY.rest.includes('new tab'),
-            'threadSplit: rest copy teaches the new-tab landing');
+        // exact-pin: copy drift fires here — update the pin deliberately
+        console.assert(THREAD_SPLIT_COPY.rest === 'Split into a new conversation.',
+            'threadSplit: rest copy changed — update this pin deliberately');
         const keepSel = selectedId, keepRuns = runsCache;
         selectedId = 'n1';
-        runsCache = [ok, { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', created_at: 2, prompt: 'p', output: 'o' }];
+        runsCache = [ok, { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', created_at: 2, completed_at: 3, prompt: 'p', output: 'o' }];
         console.assert(forkDeepUrl('r1') === '/graph.html?instance=' + encodeURIComponent(instanceParam) + '&node=n1&run=r2',
             'threadSplit: the fork link sends the new tab to the node and the copied tip');
         console.assert(forkDeepUrl('ghost') === '/graph.html?instance=' + encodeURIComponent(instanceParam) + '&node=n1&run=ghost',
@@ -3111,7 +3156,7 @@
     // The suite fixture: a completed turn with a summary — the squeezable norm.
 
     function sqFx(id, over = {}) {
-        return { id, root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's', ...over };
+        return { id, root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o', summary: 's', ...over };
     }
 
     function checkSqueezeToggleSeat() {
@@ -3137,7 +3182,7 @@
         const html = OpenLoopSqueeze.entryHtml(sqFx('r1'), [sqFx('r1')]);
         console.assert(html.includes('squeeze-dot') && html.includes('sq-line'), 'squeeze: the pose renders dot + one-liner');
         console.assert(html.includes('data-free-lines="1"'), 'squeeze: the one-liner folds at exactly one line');
-        console.assert(html.includes('success · took'), 'squeeze: the page caption rides through the seam');
+        console.assert(html.includes('>success</span> · took'), 'squeeze: the page caption rides through the seam');
         console.assert(OpenLoopSqueeze.dotHtml(sqFx('r1', { status: 'progress' }), [sqFx('r1')]).includes('aria-disabled="true"'),
             'squeeze: ineligible rows carry a disabled dot');
         console.log('OK: squeeze one-line pose');
@@ -3244,7 +3289,7 @@
         console.assert(auditBand(bad) === 'bad', 'auditBand: over 200 chars → bad');
         console.assert(auditTitleHtml(bad).includes('audit bad') && auditSection(bad).includes('ANALYSIS'),
             'auditBand: bad → the red issue title word plus the bubble');
-        const row = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's', ...warn }, []);
+        const row = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o', summary: 's', ...warn }, []);
         console.assert(row.indexOf('wl-bubble summary') < row.indexOf('audit-section'),
             'auditBand: the analysis bubble rides after the summary (the ISSUE FOUND title moved into the head row)');
         console.log('OK: audit band grammar');
@@ -3256,9 +3301,9 @@
     function checkThreadHeaderMeta() {
         const now = Date.now();
         const thread = [
-            { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: now, prompt: 'p', output: 'o' },
-            { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', took: 1, created_at: now + 1, prompt: 'p2', output: 'o2' },
-            { id: 'r3', root_run_id: 'r1', parent_run_id: 'r2', status: 'success', took: 1, created_at: now + 2, prompt: 'p3', output: 'o3' }
+            { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: now, completed_at: now + 3, prompt: 'p', output: 'o' },
+            { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', took: 1, created_at: now + 1, completed_at: now + 4, prompt: 'p2', output: 'o2' },
+            { id: 'r3', root_run_id: 'r1', parent_run_id: 'r2', status: 'success', took: 1, created_at: now + 2, completed_at: now + 5, prompt: 'p3', output: 'o3' }
         ];
         console.assert(runViewHeaderMeta(thread[0], thread).startsWith('3 runs · '), 'threadMeta: counts the whole thread');
         const spliced = [thread[0], thread[2]]; // r2 deleted — r3 reparented to r1
@@ -3269,8 +3314,8 @@
     // rootRunOf: root → itself, follow-up → its root_run_id, unknown/dangling
     // → null (silent node view). Pure, zero DOM.
     function checkRootRunOf() {
-        const root = { id: 'r1', root_run_id: 'r1', created_at: 1 };
-        const tip = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', created_at: 2 };
+        const root = { id: 'r1', root_run_id: 'r1', created_at: 1, completed_at: 2 };
+        const tip = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', created_at: 2, completed_at: 3 };
         const logs = [root, tip];
         console.assert(rootRunOf('r1', logs) === 'r1', 'rootRunOf: root maps to itself');
         console.assert(rootRunOf('r2', logs) === 'r1', 'rootRunOf: follow-up maps to its root_run_id');
@@ -3278,6 +3323,42 @@
         console.assert(rootRunOf('r1', []) === null, 'rootRunOf: empty logs → null');
         console.assert(rootRunOf('r2', [tip]) === null, 'rootRunOf: dangling root_run_id → null');
         console.log('OK: rootRunOf');
+    }
+
+    function checkRootRunsActivity() {
+        const now = Date.now();
+        const oldRoot = { id: 'a1', root_run_id: 'a1', status: 'success', created_at: now - 900000, completed_at: now - 890000 };
+        const freshTip = { id: 'a2', root_run_id: 'a1', parent_run_id: 'a1', status: 'success', created_at: now - 5000, completed_at: now - 4000 };
+        const newerRoot = { id: 'b1', root_run_id: 'b1', status: 'success', created_at: now - 600000, completed_at: now - 590000 };
+        const order = rootRuns([oldRoot, freshTip, newerRoot]).map(l => l.id);
+        console.assert(order[0] === 'a1' && order[1] === 'b1',
+            'runsOrder: an old thread with a fresh follow-up owns the top seat over a newer silent root');
+        const finished = rootRuns([oldRoot, { ...freshTip, id: 'a3', completed_at: now - 1000 }, newerRoot]);
+        console.assert(finished[0].id === 'a1', 'runsOrder: a tip that just finished keeps its thread on top');
+        const tie = rootRuns([{ id: 't2', root_run_id: 't2', created_at: 5, completed_at: 6 }, { id: 't1', root_run_id: 't1', created_at: 5, completed_at: 6 }]);
+        console.assert(tie.map(l => l.id).join() === 't1,t2', 'runsOrder: equal activity → localeCompare, always deterministic');
+        console.assert(rootRuns([oldRoot, freshTip, newerRoot]).map(l => l.id).join() === order.join(),
+            'runsOrder: same data twice → identical order (poll stability)');
+        console.log('OK: runs list ordered by last activity');
+    }
+
+    function checkRootMetaTip() {
+        const now = Date.now();
+        const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 9, created_at: now - 300000, completed_at: now - 299000 };
+        console.assert(rootMeta(root, [root]).includes('took'), 'runsMeta: a single run keeps its took');
+        const tip = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'failed', created_at: now - 120000, completed_at: now - 60000 };
+        const idle = rootMeta(root, [root, tip]);
+        console.assert(idle.startsWith('<span>failed</span>') && idle.includes('convo-count">+1') && idle.includes('1m ago'),
+            'runsMeta: an idle thread captions the tip — status, count, ago(last activity)');
+        console.assert(!idle.includes('took'), 'runsMeta: a thread caption names no duration — whose would it be?');
+        const live = rootMeta(root, [root, { id: 'r3', root_run_id: 'r1', parent_run_id: 'r1', status: 'progress', created_at: now, completed_at: null }]);
+        console.assert(live.includes('<span class="live">progress</span>') && live.includes('just now'),
+            'runsMeta: a running tip breathes — amber .live token, just now');
+        const solo = rootMeta({ id: 'r4', root_run_id: 'r4', status: 'summarizing', created_at: now, completed_at: null },
+            [{ id: 'r4', root_run_id: 'r4', status: 'summarizing', created_at: now, completed_at: null }]);
+        console.assert(solo.includes('<span class="live">summarizing</span>'),
+            'runsMeta: a single running run breathes too — one state, every caption seat');
+        console.log('OK: runs caption speaks the tip');
     }
 
     function checkSyncUrlHelper() {
@@ -3306,7 +3387,7 @@
             active: true, name: 'x', runnable: true, runs: { total: 1, success: 1, failed: 0, active: 0 } }];
         history.replaceState(null, '', seedQuery);
         closePanel();
-        runsCache = [{ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' }];
+        runsCache = [{ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o', summary: 's' }];
         renderChain(['/p']);
         const calls = [];
         const real = history.replaceState.bind(history);
@@ -3335,8 +3416,8 @@
     // need). Follow-up → thread at its ROOT + beacon on the tapped entry;
     // ghost id → node view + the one-line stale notice; closePanel clears it.
     function checkConsumePendingRunFocus() {
-        const root = { id: 'r1', root_run_id: 'r1', status: 'failed', created_at: 1, prompt: 'p', output: 'boom' };
-        const tip = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', created_at: 2, prompt: 'p2', output: 'o', summary: 's' };
+        const root = { id: 'r1', root_run_id: 'r1', status: 'failed', created_at: 1, completed_at: 2, prompt: 'p', output: 'boom' };
+        const tip = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', created_at: 2, completed_at: 3, prompt: 'p2', output: 'o', summary: 's' };
         runsCache = [root, tip];
         selectedId = 'n1';
         pendingRunFocus = 'r2';
@@ -3367,9 +3448,10 @@
     // by design, and the suite must not depend on its timing). The spy also
     // shields engines without Element.scrollTo (the offline harness's jsdom).
     function checkThreadOpensAtTip() {
-        const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' };
-        const tip = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', took: 1, created_at: 2, prompt: 'p2', output: 'o2', summary: 's2' };
+        const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o', summary: 's' };
+        const tip = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', took: 1, created_at: 2, completed_at: 3, prompt: 'p2', output: 'o2', summary: 's2' };
         runsCache = [root, tip];
+        selectedId = 'n1'; // hermetic: closePanel nulled it — ?run= never travels without ?node= (syncUrl's own assert)
         const proto = Element.prototype;
         const real = proto.scrollTo;
         let target = null;
@@ -3416,8 +3498,8 @@
     // summarised tip → composer state); the three checks after it reuse it,
     // and checkFooterAbsentInNodeView reuses checkScheduleRunFocus's node panel.
     function checkFooterStructure() {
-        const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o' };
-        const tip = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', took: 1, created_at: 2, prompt: 'p2', output: 'o2', summary: 's' };
+        const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o' };
+        const tip = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', took: 1, created_at: 2, completed_at: 3, prompt: 'p2', output: 'o2', summary: 's' };
         runsCache = [root, tip];
         focusedRunId = 'r1';
         enterThread(root);
@@ -3501,7 +3583,7 @@
     // grammar itself (default prevented, one submit, plain Enter inert)
     // is pinned by panel.js's own check of the shared helper.
     function checkCmdEnterDockEscape() {
-        const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' };
+        const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o', summary: 's' };
         runsCache = [root];
         focusedRunId = 'r1';
         enterThread(root); // hermetic thread — the composer + its bindings render with it
@@ -4127,6 +4209,81 @@
             'agentSection: no agents on the server → muted line, not a broken picker');
         agents = saved;
         console.log('OK: agent section on every node');
+    }
+
+    function checkPanelGroups() {
+        const restore = seedPanelContext();
+        assertRoomMap(panelRooms(seedPanelNode()));
+        assertRoomQueries(panelRooms(seedPanelNode()));
+        assertEmptyRoomVanishes();
+        restore();
+        console.log('OK: panel rooms (six groups · query paths intact)');
+    }
+
+    function seedPanelContext() {
+        const saved = { agents, personaGroups, ladderNodeGroups, ladderEntries };
+        agents = ['codex'];
+        personaGroups = [{ label: 'This workflow', personas: [{ id: 'p1', name: 'Ann' }] }];
+        ladderEntries = [panelLadderEntry()];
+        ladderNodeGroups = nodeGroupsFromLadder(ladderEntries);
+        return () => restorePanelContext(saved);
+    }
+
+    function restorePanelContext(saved) {
+        agents = saved.agents;
+        personaGroups = saved.personaGroups;
+        ladderNodeGroups = saved.ladderNodeGroups;
+        ladderEntries = saved.ladderEntries;
+    }
+
+    function panelLadderEntry() {
+        return { id: 'L1', parent_id: null, created_at: 1, assigned_node_ids: [], active: true,
+            status: 'success', agent: 'cc', name: 'l1', source_path: '/share', source: 'global', chain_mcp_count: 0 };
+    }
+
+    function seedPanelNode() {
+        return { id: 'n1', parent_id: null, agent: 'codex', prompt: 'p', status: 'success', output: 'o',
+            took: 2, created_at: 1, summary: 's', mcp: '', mcp_requires_auth: false, mcp_auth_local: false,
+            personas: [], active: true, name: 'x', runnable: true, runs: { total: 0, success: 0, failed: 0, active: 0 } };
+    }
+
+    function panelRooms(n) {
+        const host = document.createElement('div');
+        host.innerHTML = panelBody(n);
+        return [...host.querySelectorAll('.detail-group')];
+    }
+
+    function assertRoomMap(rooms) {
+        console.assert(rooms.length === 6, 'rooms: exactly six for a full node');
+        console.assert(rooms[0].querySelector('#name-input') && rooms[0].querySelector('.active-toggle'),
+            'rooms: IDENTITY = name field + active toggle');
+        console.assert(rooms[1].querySelector('#summary-section') && rooms[1].querySelector('#prompt-section'),
+            'rooms: OUTPUT = summary → prompt → result');
+        console.assert(rooms[2].querySelector('.persona-pick') && rooms[2].querySelector('#nodes-section'),
+            'rooms: CONTEXT = personas + node rails');
+        console.assert(rooms[3].querySelector('.agent-btn') && rooms[3].querySelector('#mcp-input'),
+            'rooms: RUNTIME = agent pills reunited with MCP, above Runs');
+        console.assert(rooms[4].querySelector('#runs-list') && rooms[4].querySelector('.new-run-btn'),
+            'rooms: RUNS = list + New-run bookends');
+        console.assert(rooms[5].classList.contains('danger') && rooms[5].querySelector('.delete-btn'),
+            'rooms: DANGER = the armed-delete grammar, red boundary');
+    }
+
+    function assertRoomQueries(rooms) {
+        const ids = ['name-input', 'active-toggle', 'summary-section', 'prompt-section', 'mcp-input', 'runs-list'];
+        console.assert(ids.every(id => rooms.some(r => r.querySelector('#' + id))),
+            'rooms: every id the bind family addresses survives the re-nesting');
+        const mcpLabel = [...rooms[3].querySelectorAll('.detail-section-label')]
+            .find(el => el.textContent.includes('MCP'));
+        console.assert(mcpLabel && mcpLabel.className === 'detail-section-label',
+            'rooms: the MCP label stays muted — amber is time passing; the mcp domain wears it on badges only');
+    }
+
+    function assertEmptyRoomVanishes() {
+        personaGroups = [];
+        const rooms = panelRooms({ ...seedPanelNode(), parent_id: 'up' });
+        console.assert(rooms.length === 5 && !rooms.some(r => r.querySelector('.persona-pick')),
+            'rooms: no personas + leaf node → no CONTEXT room, no orphan caption');
     }
 
     function checkClampGrammar() {

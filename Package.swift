@@ -46,6 +46,7 @@ let package = Package(
             swiftSettings: [
 //                .define("ISOLATED_RUN_DBSIZE", .when(configuration: .debug)),
 //                .define("ISOLATED_RUN_NOTIF", .when(configuration: .debug)),
+//                .define("ISOLATED_RUN_IDEAS", .when(configuration: .debug)),
 //                .define("ISOLATED_RUN", .when(configuration: .debug)),
             ]
         ),
@@ -72,6 +73,7 @@ let package = Package(
             // Isolated-run sanity flags — uncomment, `swift run api`, check checkpoints, comment back.
             swiftSettings: [
 //                .define("ISOLATED_RUN_SWEEPS", .when(configuration: .debug)),
+//                .define("ISOLATED_RUN_IDEAS", .when(configuration: .debug)),
 //                .define("ISOLATED_RUN", .when(configuration: .debug)),
             ]
         ),

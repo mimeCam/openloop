@@ -15,6 +15,10 @@ struct api {
 #if ISOLATED_RUN_SWEEPS
         await testSweepsSanity()
 #endif
+#if ISOLATED_RUN_IDEAS
+        try await IdeaHandler.runIsolatedSanity()
+        try await IdeaExecutor.runIsolatedSanity()
+#endif
 #if ISOLATED_RUN
         Foundation.exit(0) // sanity check done — never start the server
 #else
@@ -47,11 +51,12 @@ private func configure(_ app: Application) async throws {
 
     let publicPath: String
 #if DEBUG
-    let local = NSHomeDirectory() + "/dev/sven/opensource/openloop/Sources/api/Public/" // TODO: - change to actual path
+    // Serve Public/ live from the repo — #filePath survives any checkout location.
+    let local = FilePath(#filePath).removingLastComponent().appending("Public").string
     if isDirectoryExistent(atPath: local) {
         publicPath = local
     } else {
-        fatalError("Could not find Public directory")
+        fatalError("Could not find Public directory at \(local)")
     }
 #else
     publicPath = NSHomeDirectory() + "/.local/bin/Public/"
@@ -141,6 +146,20 @@ private func configure(_ app: Application) async throws {
         try await PersonaHandler().delete(req: req)
     }
 
+    // TODO: - stage 3: idea DELETE, "run it now" (pause/resume + the file-state executor have landed)
+    instances.grouped(":id", "ideas").get { req async throws in
+        try await IdeaHandler().getAll(req: req)
+    }
+    instances.grouped(":id", "ideas").post { req async throws in
+        try await IdeaHandler().create(req: req)
+    }
+    instances.grouped(":id", "ideas", ":iid").post("pause") { req async throws in
+        try await IdeaHandler().pause(req: req)
+    }
+    instances.grouped(":id", "ideas", ":iid").post("resume") { req async throws in
+        try await IdeaHandler().resume(req: req)
+    }
+
     // Persona logs endpoint
     instances.grouped(":id", "logs", "personas").get { req async throws in
         try await LogHandler().getPersonaLogs(req: req)
@@ -182,6 +201,9 @@ private func configure(_ app: Application) async throws {
     }
 
     // Graph endpoints
+    api.get("ideas") { req async throws in
+        try await IdeaHandler().getQueue(req: req)
+    }
     api.get("agents") { req async throws in
         try await GraphHandler().agents(req: req)
     }
@@ -276,6 +298,13 @@ private func configure(_ app: Application) async throws {
     }
 
     bootSweepInterruptedRuns(logger: app.logger)
+    bootIdeaExecutor(logger: app.logger)
+}
+
+// MARK: - Idea executor boot (the 24/7 round-robin)
+
+private func bootIdeaExecutor(logger: Logger) {
+    Task.detached { await IdeaExecutor.loop(logger: logger) }
 }
 
 // MARK: - Boot sweep (interrupted-run reconciliation)

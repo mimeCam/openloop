@@ -75,6 +75,71 @@ public struct Persona: Codable {
 
 // MARK: -
 
+/// The state vocabulary — extend here; exhaustive switches downstream fail to compile until a new state earns its verdict.
+public enum IdeaState: String, Codable, Sendable {
+    case idle
+    case running
+    case paused
+}
+
+public extension IdeaState {
+    /// Disk read: a missing key (or the legacy value "active") is idle; any other unknown value throws.
+    static func fromDisk(_ raw: String?) throws -> IdeaState {
+        guard let raw else { return .idle }
+        switch raw {
+        case idle.rawValue, "active": return .idle
+        case running.rawValue: return .running
+        case paused.rawValue: return .paused
+        default: throw DecodingError.dataCorrupted(.init(
+            codingPath: [], debugDescription: "Unknown idea state `\(raw)`"
+        ))
+        }
+    }
+}
+
+/// `createdAt`/`lastExecutedAt` are reference-date Doubles — unix ms exists only at the API edge.
+/// `state`/`lastExecutedAt`/`miniSubtasks` are `var` — the executor's claim/append/release
+/// load-modify-save and the pause/resume routes are the writers.
+public struct Idea: Codable {
+    public let text: String
+    public let workflowId: String
+    public let createdAt: Double
+    public var state: IdeaState
+    public var lastExecutedAt: Double?
+    /// The agent-decided mini-tasks already worked on, oldest first — the file itself is the full history.
+    public var miniSubtasks: [String]
+
+    public init(text: String, workflowId: String, createdAt: Double,
+                state: IdeaState = .idle, lastExecutedAt: Double? = nil,
+                miniSubtasks: [String] = []) {
+        self.text = text
+        self.workflowId = workflowId
+        self.createdAt = createdAt
+        self.state = state
+        self.lastExecutedAt = lastExecutedAt
+        self.miniSubtasks = miniSubtasks
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case text, workflowId, createdAt, state, lastExecutedAt, miniSubtasks
+    }
+
+    /// Legacy migration: a missing `state` key decodes as `.idle` (and the old
+    /// value "active" reads as idle); a missing `mini_subtasks` decodes as
+    /// `[]`; an unknown state VALUE throws.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = try c.decode(String.self, forKey: .text)
+        workflowId = try c.decode(String.self, forKey: .workflowId)
+        createdAt = try c.decode(Double.self, forKey: .createdAt)
+        state = try IdeaState.fromDisk(try c.decodeIfPresent(String.self, forKey: .state))
+        lastExecutedAt = try c.decodeIfPresent(Double.self, forKey: .lastExecutedAt)
+        miniSubtasks = try c.decodeIfPresent([String].self, forKey: .miniSubtasks) ?? []
+    }
+}
+
+// MARK: -
+
 public struct RunLog: Codable {
     public let success: Bool
     public let took: Int

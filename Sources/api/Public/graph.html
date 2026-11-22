@@ -27,6 +27,7 @@
             --chain-height:   34px;
             --content-top:    calc(var(--toolbar-height) + var(--chain-height));
             --panel-top:      var(--content-top); /* consumed by panel.css */
+            --live-breathe-duration: 2.5s;
         }
 
         html, body {
@@ -350,7 +351,7 @@
            2.5s tempo matches the instances page's secondary-live pulse. */
         .run-counts .live {
             color: var(--accent-amber);
-            animation: live-breathe 2.5s ease-in-out infinite;
+            animation: live-breathe var(--live-breathe-duration) ease-in-out infinite;
         }
 
         .node-insert-btn {
@@ -434,7 +435,7 @@
         .persona-group:last-child { margin-bottom: 0; }
         .persona-group-label {
             font-size: 9px;
-            color: var(--text-faint);
+            color: var(--text-muted);
             text-transform: uppercase;
             letter-spacing: 0.5px;
             margin-bottom: 6px;
@@ -703,7 +704,7 @@
         .mcp-row button.saved:hover { background: rgba(52,199,89,0.20); }
         .mcp-hint {
             font-size: 11px;
-            color: var(--text-faint);
+            color: var(--text-muted);
             margin-top: 6px;
         }
         /* Auth state line: the key never echoes — this line IS the display.
@@ -911,7 +912,7 @@
         }
         .agent-btn:disabled.selected { opacity: 1; }
         .agent-btn:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
-        #composer-hint { font-size: 11px; color: var(--text-faint); }
+        #composer-hint { font-size: 11px; color: var(--text-muted); }
         #composer-mcp-toggle {
             align-self: flex-start;
             background: rgba(255,159,10,0.10);
@@ -972,9 +973,6 @@
             display: flex;
             flex-direction: column;
             gap: 4px;
-            padding-bottom: 10px;
-            margin-bottom: 10px;
-            border-bottom: 1px solid rgba(255,255,255,0.06);
         }
         .active-toggle {
             display: flex;
@@ -988,12 +986,12 @@
         .active-toggle input { accent-color: var(--accent-green); width: 14px; height: 14px; cursor: pointer; }
         .active-note {
             font-size: 10px;
-            color: var(--text-faint);
+            color: var(--text-muted);
             line-height: 1.45;
         }
 
         /* page-specific section-label tints (base lives in panel.css) */
-        .detail-section-label.runs { color: var(--accent-blue); text-transform: none; }
+        .detail-section-label.runs { color: var(--accent-blue); }
         /* — new run bookends: the Runs section can start things, not just
            list them. One generator (newRunBtnHtml, graph.js), two sizes: the
            compact pill rides the label row (.summary-head grammar — the
@@ -1053,6 +1051,12 @@
         /* .run-log bubbles speak the shared fold in panel.css (was a local
            clamp-3 override — identical pose, one home now) */
         .convo-count { color: var(--accent-green); font-weight: 600; }
+
+        .run-log-meta .live,
+        .detail-panel-meta .live {
+            color: var(--accent-amber);
+            animation: live-breathe var(--live-breathe-duration) ease-in-out infinite;
+        }
         /* the ONLY right-aligned controls on a run item: this post-item pair
            owns the right edge via its own flex-end; the header's bin+arrow
            ride inline after the caption (.run-log-meta above).
@@ -1137,7 +1141,7 @@
         @keyframes run-view-back { from { opacity: 0; transform: translateX(-24px); } }
         .detail-panel-body.run-back { animation: run-view-back 0.20s ease-out; }
         /* running heartbeat — the page's amber pulse, same grammar as .run-counts .live */
-        .detail-section-label.running { color: var(--accent-amber); animation: live-breathe 2.5s ease-in-out infinite; }
+        .detail-section-label.running { color: var(--accent-amber); animation: live-breathe var(--live-breathe-duration) ease-in-out infinite; }
         .detail-section-label.prompt { color: var(--accent-blue); }
         .detail-section-label.result { color: var(--accent-green); }
         .detail-section-label.result.error { color: var(--accent-red); }
@@ -1155,8 +1159,8 @@
         .detail-section-label.audit.ok { color: var(--accent-green); }
         .detail-section-label.audit.warn { color: var(--accent-amber); }
         .detail-section-label.audit.bad { color: var(--accent-red); }
-        .detail-section-label.audit.busy { color: var(--accent-amber); animation: live-breathe 2.5s ease-in-out infinite; }
-        .detail-section-label.squeeze.busy { color: var(--accent-amber); animation: live-breathe 2.5s ease-in-out infinite; }
+        .detail-section-label.audit.busy { color: var(--accent-amber); animation: live-breathe var(--live-breathe-duration) ease-in-out infinite; }
+        .detail-section-label.squeeze.busy { color: var(--accent-amber); animation: live-breathe var(--live-breathe-duration) ease-in-out infinite; }
         .detail-section-label.squeeze.stale { color: var(--accent-red); }
         .summary-regen {
             background: rgba(52,199,89,0.14);
@@ -1532,10 +1536,7 @@
         }
 
         /* — delete actions: danger zone at the panel bottom, calm until armed — */
-        .delete-section {
-            border-top: 1px solid rgba(255,69,58,0.16);
-            padding-top: 16px;
-        }
+        .detail-group + .detail-group.danger { border-top-color: rgba(255,69,58,0.16); }
         .detail-section-label.danger { color: var(--accent-red-soft); }
 
         .delete-btn {
@@ -1595,7 +1596,7 @@
         @media (prefers-reduced-motion: reduce) {
             .delete-btn.armed::after { animation: none; background: rgba(255,255,255,0.25); }
             .delete-btn.deleting { animation: none; }
-            .run-counts .live { animation: none; }
+            .run-counts .live, .run-log-meta .live, .detail-panel-meta .live { animation: none; }
             .detail-section-label.running { animation: none; }
             .detail-section-label.audit.busy { animation: none; }
             .detail-section-label.squeeze.busy { animation: none; }

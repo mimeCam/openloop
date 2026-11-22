@@ -695,6 +695,274 @@ body {
     border-color: rgba(245, 158, 11, 0.50);
 }
 
+/* ── Ideas capture (stage 1 — "the napkin") — the ghost strip inside .instance-row; opens on focus into the composer. */
+.idea-capture {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 2px 0 0 36px;
+    padding: 10px 0 2px;
+    border-top: 1px solid var(--border-light);
+    user-select: auto; /* .instance-row ships user-select: none */
+}
+
+.idea-bulb {
+    position: absolute;
+    left: 10px;
+    top: 19px;
+    color: var(--text-faint);
+    pointer-events: none;
+}
+
+.idea-text {
+    width: 100%;
+    height: 36px; /* resting strip; .open releases it to rows=2 */
+    min-height: 36px;
+    resize: none;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.45;
+    padding: 7px 10px 7px 30px; /* room for the bulb */
+    outline: none;
+    transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.idea-text::placeholder { color: var(--text-faint); }
+
+.idea-capture.open .idea-text {
+    height: auto;
+    min-height: 60px;
+    background: var(--bg-secondary);
+    border-color: var(--border-medium);
+}
+
+.idea-text:focus {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 3px var(--accent-glow); /* house focus ring */
+}
+
+.idea-actions {
+    display: none;
+    gap: 8px; /* strip + actions are one thought — tighter than the cell's 10px rows */
+    align-items: flex-start; /* the open list grows only the picker column — submit keeps its 32px */
+}
+
+.idea-capture.open .idea-actions {
+    display: flex;
+    animation: slideDown 0.2s ease;
+}
+
+/* ── Idea workflow picker — the list opens in-flow, growing the cell (a floating drop got clipped at the next cell's edge) */
+.idea-picker {
+    flex: 1;
+    min-width: 0;
+}
+
+.idea-picker-trigger {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 13px;
+    padding: 7px 10px;
+    cursor: pointer;
+    outline: none;
+    transition: border-color var(--transition-fast);
+}
+
+.idea-picker-trigger:focus {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 3px var(--accent-glow); /* house focus ring */
+}
+
+.idea-picker-label {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.idea-picker-placeholder { color: var(--text-faint); }
+
+.wf-id-chip { /* the [id] lead of every workflow selection row — shared with the level picker */
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.idea-picker-chevron {
+    flex-shrink: 0;
+    color: var(--text-faint);
+    transition: transform var(--transition-fast);
+}
+
+.idea-picker.open .idea-picker-chevron { transform: rotate(180deg); }
+
+.idea-picker-menu {
+    display: none;
+    margin-top: 6px;
+    max-height: 240px; /* the cell grows to the list, but not past this — long lists scroll inside */
+    overflow-y: auto;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-sm);
+    padding: 4px;
+}
+
+.idea-picker.open .idea-picker-menu { display: block; animation: slideDown 0.2s ease; }
+
+.idea-picker-item {
+    display: flex;
+    flex-direction: column;
+    padding: 7px 9px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.idea-picker-item:hover,
+.idea-picker-item:focus { background: var(--bg-secondary); outline: none; }
+
+.idea-picker-item.selected { background: var(--accent-glow); }
+
+.idea-picker-name {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.idea-picker-desc { /* the persona-selector-about scale — small type, two lines max */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-muted);
+    margin-top: 1px;
+}
+
+.idea-no-workflows {
+    flex: 1;
+    font-size: 12px;
+    font-style: italic;
+    color: var(--text-faint);
+    align-self: center;
+}
+
+.idea-submit-btn {
+    width: 32px;
+    height: 32px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+    color: #fff;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform var(--transition-fast), box-shadow var(--transition-fast), opacity var(--transition-fast);
+}
+
+.idea-submit-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(124, 92, 255, 0.3);
+}
+
+.idea-submit-btn:active:not(:disabled) { transform: scale(0.95); }
+
+.idea-submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* the saved pulse — the strip becomes the receipt for ideaSavedPulseMs (app.js) */
+.idea-saved-note {
+    display: none;
+    position: absolute;
+    right: 10px;
+    top: 17px;
+    font-size: 11px;
+    font-weight: 500;
+    color: #16a34a;
+}
+
+.idea-capture.saved .idea-saved-note { display: block; }
+
+.idea-capture.saved .idea-text {
+    border-color: rgba(34, 197, 94, 0.5);
+    background: rgba(34, 197, 94, 0.15);
+}
+
+.idea-capture.saved { animation: badge-pop-anim 0.35s ease; }
+
+.idea-error {
+    font-size: 12px;
+    color: #dc2626;
+    background: var(--danger-fill-rest);
+    border: 1px solid var(--danger-border-rest);
+    border-radius: var(--radius-sm);
+    padding: 6px 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .idea-capture.saved { animation: none; }
+    .idea-capture.saved .idea-text { transition: border-color 1.2s ease; }
+    .idea-capture.open .idea-actions { animation: none; }
+    .idea-picker.open .idea-picker-menu { animation: none; }
+}
+
+/* Ideas badge — the green identity trio on .graph-link's pill geometry */
+.ideas-link {
+    font-size: 13px;
+    color: #16a34a;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: rgba(34, 197, 94, 0.08);
+    padding: 6px 14px;
+    border-radius: var(--radius-full);
+    font-weight: 500;
+    border: 1px solid rgba(34, 197, 94, 0.12);
+    text-decoration: none;
+    cursor: pointer;
+    transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+}
+
+.ideas-link:hover {
+    background: rgba(34, 197, 94, 0.16);
+    border-color: rgba(34, 197, 94, 0.28);
+    color: #15803d; /* green-700 keeps ≥4.5:1 as the wash darkens */
+    transform: translateY(-1px);
+}
+
+.ideas-link:focus-visible {
+    outline: 2px solid #16a34a;
+    outline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+    /* the composer follows the cell's mobile rhythm; submit hits the 44px contract */
+    .idea-capture { margin-left: 24px; }
+    .idea-capture.open .idea-actions { flex-wrap: wrap; }
+    .idea-picker { flex: 1 1 100%; }
+    .idea-submit-btn { width: 44px; height: 44px; }
+    .idea-bulb { top: 23px; }
+    .idea-saved-note { top: 21px; }
+}
+
 .manual-count-active {
     font-size: 13px;
     color: #0891b2;
@@ -848,7 +1116,7 @@ body {
     font-size: 11px;
     font-weight: 600;
     color: var(--text-faint);
-    padding: 4px 0 10px 0;
+    padding: 4px 0 10px;
     text-transform: uppercase;
     letter-spacing: 0.6px;
 }
@@ -965,9 +1233,8 @@ mark {
 
 .workflow-id-row {
     display: inline-flex;
-    flex-direction: row;
+    flex-flow: row nowrap;
     align-items: center;
-    flex-wrap: nowrap;
 }
 
 .workflow-desc {
@@ -984,7 +1251,7 @@ mark {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
     gap: 6px;
-    padding: 8px 0 16px 0;
+    padding: 8px 0 16px;
     justify-items: center;
     transition: all 0.2s ease;
 }
@@ -1385,16 +1652,17 @@ mark {
     color: var(--text-muted);
 }
 
+/* merged with the later 28px override block (identical cascade result — one place now) */
 .persona-avatar {
     display: block;
-    width: 48px;
-    height: 48px;
+    width: 28px;
+    height: 28px;
     border-radius: 50%;
-    margin: 0 auto 10px;
+    margin: 0 12px 10px auto;
     flex-shrink: 0;
     object-fit: cover;
     background: var(--bg-tertiary);
-    border: 1px solid var(--border-light);
+    border: 2px solid var(--border-light);
 }
 
 .persona-label {
@@ -1427,12 +1695,12 @@ mark {
 }
 
 .avatar-field {
-    margin-bottom: 28px;
+    margin-bottom: 22px; /* merged with the later override block */
 }
 
 .avatar-input-row {
     display: flex;
-    gap: 16px;
+    gap: 14px; /* merged with the later override block */
     align-items: flex-start;
 }
 
@@ -1478,7 +1746,7 @@ mark {
 
 .persona-textarea {
     resize: vertical;
-    min-height: 88px;
+    min-height: 60px; /* merged with the later override block */
 }
 
 .field-hint {
@@ -1549,6 +1817,7 @@ mark {
 }
 
 .persona-editor-inline {
+    position: relative; /* merged with the later block — .persona-editor-close anchors here */
     margin-left: 56px;
     padding: 18px;
     background: linear-gradient(135deg, #fafaff 0%, #f8faff 100%);
@@ -1569,27 +1838,6 @@ mark {
         opacity: 1;
         transform: translateY(0);
     }
-}
-
-.persona-avatar {
-    display: block;
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    margin-right: 12px;
-    object-fit: cover;
-    flex-shrink: 0;
-    border: 2px solid var(--border-light);
-}
-
-.avatar-field {
-    margin-bottom: 22px;
-}
-
-.avatar-input-row {
-    display: flex;
-    gap: 14px;
-    align-items: flex-start;
 }
 
 .avatar-preview {
@@ -2464,14 +2712,11 @@ mark {
     gap: 12px;
 }
 
+/* Workflow delete: armed double-confirm (panel.js armedButton) — fuse (3s) MUST match armedButton's setTimeout(…, 3000); icon is a CSS mask so textContent writes can't wipe it */
 .wf-header-actions .delete-btn {
     margin-top: 0;
     padding: 6px 12px;
     font-size: 12px;
-}
-
-/* Workflow delete: armed double-confirm (panel.js armedButton) — fuse (3s) MUST match armedButton's setTimeout(…, 3000); icon is a CSS mask so textContent writes can't wipe it */
-.wf-header-actions .delete-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -2544,11 +2789,6 @@ mark {
         background: rgba(255, 255, 255, 0.35);
     }
     .wf-header-actions .delete-btn:disabled { animation: none; }
-}
-
-.persona-textarea {
-    resize: vertical;
-    min-height: 60px;
 }
 
 @media (max-width: 768px) {
@@ -2657,6 +2897,9 @@ mark {
 }
 
 .logs-panel-header {
+    display: flex; /* merged with the later block */
+    align-items: center;
+    gap: 10px;
     flex-shrink: 0;
     margin-bottom: 12px;
 }
@@ -2942,7 +3185,7 @@ mark {
     font-size: 13px;
     line-height: 1.5;
     white-space: pre-wrap;
-    word-break: break-word;
+    overflow-wrap: break-word; /* was word-break: break-word — deprecated alias of this */
     color: var(--text-primary);
 }
 
@@ -3017,10 +3260,6 @@ mark {
     display: none;
 }
 
-.persona-editor-inline {
-    position: relative;
-}
-
 .persona-editor-close {
     position: absolute;
     top: 8px;
@@ -3043,13 +3282,6 @@ mark {
     background: var(--accent-glow);
     border-color: var(--accent-primary);
     color: var(--accent-primary);
-}
-
-.logs-panel-header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 12px;
 }
 
 .logs-back-btn {
@@ -3259,7 +3491,7 @@ mark {
 .manual-workflow-output .log-bubble-content {
     font-size: 12px;
     white-space: pre-wrap;
-    word-break: break-word;
+    overflow-wrap: break-word; /* was word-break: break-word — deprecated alias of this */
 }
 
 .manual-workflow-output .log-expand-btn {
@@ -3593,7 +3825,7 @@ mark {
     border-radius: 50%;
     object-fit: cover;
     flex-shrink: 0;
-    margin: 2px 0 0 0;
+    margin: 2px 0 0;
 }
 
 .persona-selector-item .persona-icon {
@@ -3605,7 +3837,7 @@ mark {
     font-size: 18px;
     color: var(--text-muted);
     flex-shrink: 0;
-    margin: 2px 0 0 0;
+    margin: 2px 0 0;
 }
 
 .persona-selector-info {
@@ -3685,7 +3917,7 @@ mark {
 .selector-search-wrapper {
     position: relative;
     padding: 0 4px;
-    margin: 6px 8px 4px 8px;
+    margin: 6px 8px 4px;
 }
 
 .selector-search-icon {
@@ -3744,7 +3976,7 @@ mark {
     font-size: 16px;
     color: var(--text-muted);
     flex-shrink: 0;
-    margin: 2px 0 0 0;
+    margin: 2px 0 0;
 }
 
 .wf-slot.wf-workflow-ref {
@@ -4037,7 +4269,7 @@ mark {
 
 .parent-sections-divider {
     border-top: 1px solid var(--border-subtle);
-    margin: 12px 0 8px 0;
+    margin: 12px 0 8px;
 }
 
 .parent-section {
@@ -4090,7 +4322,6 @@ mark {
     color: var(--text-muted);
     flex-shrink: 0;
     transition: transform var(--transition-fast);
-    aria-hidden: true;
 }
 
 .parent-section-header[aria-expanded="true"] .parent-section-chevron {
@@ -4113,7 +4344,7 @@ mark {
 
 .parent-section-body {
     display: none;
-    padding: 8px 0 0 0;
+    padding: 8px 0 0;
     animation: slideDown 0.2s ease;
 }
 
@@ -4166,7 +4397,7 @@ mark {
 }
 
 .persona-selector-body .parent-sections-divider {
-    margin: 8px 0 4px 0;
+    margin: 8px 0 4px;
 }
 
 @media (max-width: 768px) {
@@ -4181,8 +4412,7 @@ mark {
     }
 
     .docs-nav {
-        flex-direction: row;
-        flex-wrap: wrap;
+        flex-flow: row wrap;
         gap: 8px;
     }
 

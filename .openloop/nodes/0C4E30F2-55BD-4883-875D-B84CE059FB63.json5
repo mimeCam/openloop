@@ -6,11 +6,14 @@
   "took" : 75,
   "completed_at" : 813865978.779395,
   "name" : "on graph.html",
-  "summary" : "`workflow-log.html` reveals how workflow ran, personas and inner workflows, their relations and logs (inputs + outputs).\n\nFurthermore it allows a user to follow-up on a workflow and add ad-hoc changes or ask questions.\n\nEach follow-up is executed as \"RUN item\" on the bottom-most persona in a workflow, similar how \"RUN items\" are executed for nodes on `graph.html`.",
+  "summary" : "web page: graph.html",
   "prompt" : "This is `openloop` project, it has `graph.html`. On it user can define knowledge flow, by creating a tree of connected nodes (represented as cells on the screen).\n\nThen nodes become knowledge context for \"RUNs\" - user can hit \"Run\" on a node and pick-up from a node's point in time, with all prior knowledge.\n\nFurthermore user may continue on a run by focusing a \"RUN\" and asking more follow-up questions.",
   "status" : "success",
   "active" : true,
   "personas" : [
+
+],
+  "assigned_node_ids" : [
 
 ],
   "mcp" : null,

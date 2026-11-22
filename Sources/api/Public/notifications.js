@@ -1,7 +1,8 @@
 // notifications.js — /notifications.html page logic.
 // ?instance=<path> → that instance's notifications; no param → all instances.
-// Read state changes via the explicit button or ANY opener — "open ↗" chip or
-// title deep link alike (a followed link = seen; opening never costs a 2nd tap).
+// Read state changes via the explicit button or ANY consuming gesture — the
+// "open ↗" chip, the title deep link and "show more" alike (seen content is
+// read content; opening never costs a 2nd tap).
 (function () {
     'use strict';
 
@@ -312,8 +313,9 @@
             `</div>`;
     }
 
-    // kind/ref/inst — the mark payload every opener carries: the "open ↗" chip,
-    // the title deep link and the mark button all speak it.
+    // kind/ref/inst — the mark payload every consuming gesture carries: the
+    // "open ↗" chip, the title deep link, "show more" and the mark button
+    // all speak it.
     const openPayload = n =>
         `data-kind="${esc(n.kind)}" data-ref="${esc(n.id)}" data-inst="${esc(n.instance_path)}"`;
 
@@ -341,7 +343,7 @@
         if (promptHitState(n.prompt, tokens) === 'below-fold')
             return `<div class="notif-prompt expanded">${hl(n.prompt, tokens)}</div>`;
         return `<div class="notif-prompt truncated" title="${esc(n.prompt)}">${hl(n.prompt, tokens)}</div>` +
-            `<button class="notif-more" data-key="${esc(expandKey(n))}">show more</button>`;
+            `<button class="notif-more" data-key="${esc(expandKey(n))}" ${openPayload(n)}>show more</button>`;
     }
 
     function kindLabel(n) {
@@ -413,20 +415,26 @@
             btn.addEventListener('click', () => markRead(btn.dataset)));
         root.querySelectorAll('.notif-open, .notif-title-link').forEach(bindOpenMarksRead);
         root.querySelectorAll('.notif-more').forEach(btn =>
-            btn.addEventListener('click', () => expandPrompt(btn)));
+            btn.addEventListener('click', () => {
+                expandPrompt(btn); // first — markRead's render() rebuilds the row this button lives in
+                markIfUnread(btn.dataset); // a shown ask is a seen ask
+            }));
         root.querySelectorAll('.filter-clear').forEach(btn =>
             btn.addEventListener('click', clearFilter));
         $('mark-all').onclick = markAllRead;
     }
 
-    // Every opener doubles as the read receipt — target="_blank" lets the mark
-    // POST ride along with navigation. One tap: open + seen.
+    // Every consuming gesture doubles as the read receipt. One tap: open + seen.
     // BIND, never fire — bindRows runs on every render (load, poll, filter); a bare markRead would mark the whole list read on page load.
     function bindOpenMarksRead(a) {
-        a.addEventListener('click', () => {
-            const n = items.find(x => x.id === a.dataset.ref && x.instance_path === a.dataset.inst);
-            if (n && !n.read) markRead(a.dataset);
-        });
+        a.addEventListener('click', () => markIfUnread(a.dataset));
+    }
+
+    // Shared guard for the implicit receipts (open chip, title link, show
+    // more): locate the row, fire the POST only while it is still unread.
+    function markIfUnread(ds) {
+        const n = items.find(x => x.id === ds.ref && x.instance_path === ds.inst);
+        if (n && !n.read) markRead(ds);
     }
 
     // One-way reveal: remember the key (so the next poll re-render keeps it
@@ -440,16 +448,22 @@
         btn.remove();
     }
 
-    async function markRead(ds) {
+    // Optimistic flip + sendBeacon: the tap that opens a deep link backgrounds
+    // this page at once, and a suspended page kills an in-flight fetch — a
+    // beacon outlives the tab switch (fetch fallback reverts + alerts on
+    // failure; the 30s poll reconciles a beacon that died anyway).
+    function markRead(ds) {
         const url = `${instBase(ds.inst)}/${encodeURIComponent(ds.kind)}/${encodeURIComponent(ds.ref)}/read`;
-        try {
-            await fetchJson(url, { method: 'POST' });
-            const n = items.find(x => x.id === ds.ref && x.instance_path === ds.inst);
-            if (n) n.read = true;
-            render();
-        } catch (e) {
-            alert(`Failed to mark read: ${e.message}`);
-        }
+        const n = items.find(x => x.id === ds.ref && x.instance_path === ds.inst);
+        if (n) n.read = true;
+        render();
+        if (navigator.sendBeacon && navigator.sendBeacon(url)) return;
+        fetchJson(url, { method: 'POST' })
+            .catch(e => {
+                if (n) n.read = false;
+                render();
+                alert(`Failed to mark read: ${e.message}`);
+            });
     }
 
     async function markAllRead() {
@@ -639,7 +653,8 @@ Press / to focus · Esc to clear`;
         console.log('OK: prompt clamp');
     }
 
-    // "open ↗" must carry the same payload the mark-read POST needs (kind/ref/inst).
+    // Every consuming gesture must carry the payload the mark-read POST needs
+    // (kind/ref/inst): "open ↗", title link, "show more" and the mark button.
     function checkOpenMarksRead() {
         const base = { kind: 'node_run', instance_path: '/tmp/demo', node_id: 'n1',
             success: true, took: 4, ended_at: Date.now(), title: 't' };
@@ -653,6 +668,10 @@ Press / to focus · Esc to clear`;
         // the title deep link is an opener too — same payload, same read receipt
         console.assert(/<a class="notif-title-link"[^>]*\bdata-kind="node_run"[^>]*\bdata-ref="r 1"[^>]*\bdata-inst="\/tmp\/demo"/.test(html),
             'rowHtml: title link carries the mark payload — every opener is a read receipt');
+        // "show more" is a consuming gesture too — same payload, same receipt
+        const long = rowHtml({ ...base, id: 'r 1', read: false, prompt: 'x'.repeat(301) });
+        console.assert(/<button class="notif-more"[^>]*\bdata-kind="node_run"[^>]*\bdata-ref="r 1"[^>]*\bdata-inst="\/tmp\/demo"/.test(long),
+            'rowHtml: show-more carries kind/ref/inst — a shown ask is a seen ask');
         // Regression pin (mark-all-on-reload bug): a render/poll is not a user action — binding attaches, never fires.
         const savedItems = items, realMarkRead = markRead;
         items = [{ ...base, id: 'r 1', instance_path: '/tmp/demo', read: false }];
@@ -666,10 +685,14 @@ Press / to focus · Esc to clear`;
         console.assert(bound.length === 1 && bound[0][0] === 'click' && posted === 0,
             'bindOpenMarksRead: binds one click listener, marks nothing during render');
         bound[0][1](); // the user's click — only now may the POST fire
+        items[0].read = true; // the receipt landed — a second gesture must not re-POST
+        markIfUnread({ kind: 'node_run', ref: 'r 1', inst: '/tmp/demo' });
         markRead = realMarkRead;
         items = savedItems;
         console.assert(posted === 1,
             'bindOpenMarksRead: the listener fires the mark exactly once per click');
+        console.assert(posted === 1,
+            'markIfUnread: an already-read row never re-fires the mark');
         console.log('OK: open marks read');
     }
 
@@ -726,8 +749,8 @@ Press / to focus · Esc to clear`;
         console.assert(headHtml(base, false).includes(`href="${deepLink(base)}"`),
             'hero: title deep link unchanged (deepLink regression pin)');
         const long = rowHtml({ ...base, prompt: 'x'.repeat(301) });
-        console.assert(long.includes('</div><button class="notif-more" data-key="/x/y/openloop/r1">'),
-            'adjacency: .notif-more still the immediate sibling after .notif-prompt');
+        console.assert(long.includes('</div><button class="notif-more" data-key="/x/y/openloop/r1" data-kind="node_run" data-ref="r1" data-inst="/x/y/openloop">'),
+            'adjacency: .notif-more still the immediate sibling after .notif-prompt (now carrying the mark payload)');
         console.assert(scopeLabel('/a/b') === ' — …/b' &&
             scopeLabel('') === '' && scopeLabel(null) === '',
             'scopeLabel: scoped toolbar suffix, empty for fleet');
