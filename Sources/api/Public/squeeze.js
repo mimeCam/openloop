@@ -178,7 +178,7 @@
             `<button class="regen-submit squeeze-cancel" id="squeeze-cancel">Cancel</button>` +
             `<button class="regen-submit squeeze-go${ready ? '' : ' disabled'}" id="squeeze-go"${ready ? '' : ' disabled'}` +
             ` aria-label="${esc(goTitle)}" title="${esc(goTitle)}">${icon()} Squeeze${ready ? ' ' + n : ''}</button>` +
-            `<textarea id="squeeze-note" rows="2" aria-label="Steer the squeeze" placeholder="${esc(COPY.noteHint)}" autocomplete="off" spellcheck="false"></textarea></div>`;
+            `<textarea id="squeeze-note" class="field" rows="2" aria-label="Steer the squeeze" placeholder="${esc(COPY.noteHint)}" autocomplete="off" spellcheck="false"></textarea></div>`;
     }
 
     function dockKey() {

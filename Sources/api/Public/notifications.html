@@ -7,6 +7,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="countdown.css">
+    <link rel="stylesheet" href="runningbadge.css">
+    <link rel="stylesheet" href="runtimer.css">
+    <link rel="stylesheet" href="field.css">
+    <link rel="stylesheet" href="placeholder.css">
+    <link rel="stylesheet" href="button.css">
     <style>
         :root {
             --bg-canvas:      #0f1117;
@@ -14,7 +20,10 @@
             --bg-card-hover:  #1b1e27;
             --border-card:    rgba(255,255,255,0.08);
             --accent-green:   #34c759;
+            --accent-amber:   #f59e0b;
             --accent-red:     #ff453a;
+            --accent-red-deep: #d70015;  /* armed fill — white text passes 4.5:1 (the graph.html Danger-zone trio; button.css's danger contract) */
+            --accent-red-soft: #ff6961;  /* danger label + count badge text */
             --accent-blue:    #0a84ff;
             --text-primary:   #f0f0f5;
             --text-muted:     #8e8ea0;
@@ -22,7 +31,7 @@
             --chrome-bg:      rgba(15,17,23,0.92);
             --toolbar-height: 48px;
             --column-max:     720px;
-            /* search-hit amber — the page's only warm hue, reserved for match highlighting */
+            /* search-hit wash — match highlighting (the chip's warn pose shares --accent-amber) */
             --search-hl-wash: rgba(255, 178, 36, 0.18);
             --search-hl-text: #ffd60a;
         }
@@ -58,33 +67,33 @@
             color: #fff; font-size: 11px; font-weight: 600;
         }
         .unread-pill.zero { background: var(--bg-card-hover); color: var(--text-faint); }
-        /* toolbar icon buttons — the 44px touch contract shared with panel.css */
+        /* toolbar icon squares — the skin is button.css's (.btn, calm·md); the seat keeps
+           geometry + reveal + its blue "search is open" pose (the kit has no expanded state) */
         .mark-all-btn, .search-toggle {
             display: none;
             width: 44px; height: 44px;
-            align-items: center; justify-content: center;
-            border: 1px solid var(--border-card); border-radius: 8px;
-            background: var(--bg-card); color: var(--text-muted); cursor: pointer;
-            transition: color 0.15s ease, border-color 0.15s ease;
+            min-width: 0; /* md's 64px floor would stretch the square — geometry is the seat's right */
         }
         .mark-all-btn.visible { display: inline-flex; }
-        .mark-all-btn:hover, .search-toggle:hover { color: var(--text-primary); border-color: var(--accent-blue); }
-        .mark-all-btn:focus-visible, .search-toggle:focus-visible {
-            outline: 2px solid var(--accent-blue); outline-offset: 2px;
-        }
         .search-toggle[aria-expanded="true"] {
             color: var(--accent-blue); border-color: rgba(10,132,255,0.28);
         }
-        .clear-filter-btn {
-            height: 32px; padding: 0 16px; margin-top: 16px;
-            border: 1px solid rgba(10,132,255,0.40); border-radius: 8px;
-            background: none; color: var(--accent-blue);
-            font: inherit; font-size: 12px; cursor: pointer;
-            transition: background 0.15s ease, border-color 0.15s ease;
-        }
-        .clear-filter-btn:hover { background: rgba(10,132,255,0.12); border-color: var(--accent-blue); }
-        .clear-filter-btn:focus-visible {
-            outline: 2px solid var(--accent-blue); outline-offset: 2px;
+        .countdown-chip {
+            --chip-ink: var(--text-muted);
+            --chip-border: var(--border-card);
+            --chip-track: rgba(255,255,255,0.10);
+            --chip-accent: var(--accent-green);
+            --chip-wash: rgba(52,199,89,0.18);
+            --chip-shadow: none;
+            --chip-warn-ink: var(--accent-amber);
+            --chip-danger-ink: var(--accent-red);
+            --chip-danger-border: rgba(255,69,58,0.35);
+            --chip-font: 'JetBrains Mono', monospace;
+            --chip-hover-border: rgba(52,199,89,0.30);
+            /* the placeholder's quiet action — this room's blue twin (placeholder.css ships light defaults) */
+            --ph-action-ink: var(--accent-blue);
+            --ph-action-hover-ink: var(--accent-blue);
+            --ph-action-border: rgba(10,132,255,0.40);
         }
 
         /* ── filter deck ── */
@@ -98,25 +107,20 @@
             box-shadow: inset 0 1px 0 rgba(255,255,255,0.04), 0 4px 16px rgba(0,0,0,0.30);
         }
         .filter-wrap { position: relative; display: flex; align-items: center; }
+        /* the skin is field.css's (.field) — the seat keeps its size, the
+           glyph/kbd/✕ pockets and the room's blue accent */
         #filter-input {
+            --field-accent: var(--accent-blue);
             flex: 1 1 auto; width: 100%; height: 36px;
-            background: var(--bg-card);
-            border: 1px solid var(--border-card); border-radius: 8px;
-            color: var(--text-primary);
-            font: inherit; font-size: 13px;
-            padding: 0 30px 0 32px; outline: none;
-            appearance: none; -webkit-appearance: none;
-            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+            padding: 0 30px 0 32px;
+        }
+        /* desktop voice — the phone wears field.css's 16px/44px diet
+           (an id-level 13px would otherwise out-rank the kit's class rule) */
+        @media (min-width: 769px) {
+            #filter-input { font-size: 13px; }
         }
         /* WebKit paints its own ✕ on type=search — .filter-x already owns the job */
         #filter-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
-        #filter-input::placeholder { color: var(--text-muted); }
-        #filter-input:hover { border-color: rgba(255,255,255,0.18); }
-        #filter-input:focus {
-            border-color: var(--accent-blue);
-            box-shadow: 0 0 0 3px rgba(10,132,255,0.25);
-        }
-        #filter-input:disabled { opacity: 0.5; }
         .filter-glyph { position: absolute; left: 9px; color: var(--text-faint); pointer-events: none; }
         .filter-wrap.armed .filter-glyph { color: var(--text-muted); }
         .filter-kbd {
@@ -143,46 +147,14 @@
             outline: 2px solid var(--accent-blue); outline-offset: 2px; border-radius: 4px;
         }
 
-        /* Running-tasks badge — dark-theme twin of index.html's .running-badge
-           (same counters, cap, pulse and pop; cyan shifted for this canvas). */
         .toolbar-side {
             display: flex; align-items: center; gap: 10px;
         }
+
+        /* Running-tasks badge — the skin lives in runningbadge.css; this dark room re-inks one token and rhymes its corner with the 8px toolbar chrome. */
         .running-badge {
-            display: inline-flex; align-items: center; gap: 6px;
-            border: 1px solid var(--border-card); border-radius: 8px;
-            padding: 5px 9px; color: var(--text-muted);
-            cursor: default;
-        }
-        .running-badge svg { display: block; }
-        .running-count {
-            font-size: 11px; font-family: 'JetBrains Mono', monospace;
-            color: var(--text-faint); min-width: 12px; text-align: center;
-        }
-        .running-badge.is-running {
-            background: rgba(34, 211, 238, 0.08);
-            border-color: rgba(34, 211, 238, 0.35);
-            color: #67e8f9;
-            box-shadow: 0 0 10px rgba(34, 211, 238, 0.12);
-            animation: running-pulse 2.5s ease-in-out infinite;
-        }
-        .running-badge.is-running .running-count { color: #67e8f9; font-weight: 600; }
-        @keyframes running-pulse {
-            0%, 100% { border-color: rgba(34, 211, 238, 0.25); }
-            50% { border-color: rgba(34, 211, 238, 0.55); }
-        }
-        @keyframes badge-pop-anim {
-            0% { transform: scale(1); }
-            40% { transform: scale(1.18); }
-            100% { transform: scale(1); }
-        }
-        .running-badge.badge-pop { animation: badge-pop-anim 0.35s ease; }
-        .running-badge.is-running.badge-pop {
-            animation: badge-pop-anim 0.35s ease, running-pulse 2.5s ease-in-out infinite;
-        }
-        @media (prefers-reduced-motion: reduce) {
-            .running-badge.badge-pop { animation: none; }
-            .running-badge.is-running { animation: none; border-color: rgba(34, 211, 238, 0.35); }
+            --rb-live-ink: var(--accent-green); /* the badge speaks the room's green (luminance-correct twin) */
+            --rb-radius: 8px;                   /* rhyme with the 8px mark-all/search chrome */
         }
 
         .list {
@@ -190,16 +162,7 @@
             padding: 0 16px 40px;
             display: flex; flex-direction: column; gap: 10px;
         }
-        .empty {
-            text-align: center; color: var(--text-muted);
-            padding: 80px 0; font-size: 13px;
-        }
-        .empty-icon { color: var(--text-faint); margin-bottom: 12px; }
-        .empty-title { font-size: 14px; color: var(--text-primary); }
-        .empty-hint {
-            font-size: 12px; line-height: 1.5; margin-top: 4px;
-            max-width: 340px; margin-left: auto; margin-right: auto;
-        }
+        /* the .empty* family and .error-banner live in the shared placeholder kit (placeholder.css) */
         /* color + wash only — zero metric change so wrapped lines never twitch */
         mark.hl {
             background: var(--search-hl-wash);
@@ -226,10 +189,6 @@
             position: absolute; width: 1px; height: 1px;
             padding: 0; margin: -1px; overflow: hidden;
             clip: rect(0 0 0 0); white-space: nowrap; border: 0;
-        }
-        .error-banner {
-            text-align: center; color: var(--accent-red);
-            padding: 40px 0; font-size: 13px;
         }
         .notif {
             display: flex; align-items: flex-start; gap: 12px;
@@ -343,8 +302,9 @@
                 opacity: 1; visibility: visible; transform: none; pointer-events: auto;
             }
             .list { padding: calc(var(--toolbar-height) + 16px) 16px 40px; }
+            /* 16px + the 44px floor are field.css's diet — the pockets re-inset for the bigger chrome */
             #filter-input {
-                height: 44px; font-size: 16px; /* iOS zooms below 16px */
+                height: 44px;
                 padding: 0 40px 0 38px;
             }
             .filter-glyph { left: 12px; }
@@ -365,6 +325,7 @@
         }
         /* toolbar priority ladder as width shrinks — title + pill + actions always survive */
         @media (max-width: 480px) { .toolbar-scope { display: none; } }
+        @media (max-width: 420px) { .toolbar-side .rt { display: none; } }
         @media (max-width: 360px) { .running-badge { display: none; } }
         @media (prefers-reduced-motion: reduce) {
             .filter-bar { transition: none; }
@@ -378,6 +339,7 @@
             <span id="unread-pill" class="unread-pill zero">0</span>
         </div>
         <div class="toolbar-side">
+            <span id="running-timer" class="rt is-idle" title="no active run"><span class="rt-dot" aria-hidden="true"></span><span class="rt-digits">–</span></span>
             <span
                 id="running-badge"
                 class="running-badge"
@@ -400,7 +362,7 @@
                 </svg>
                 <span id="running-count" class="running-count" aria-live="polite">0</span>
             </span>
-            <button id="mark-all" class="mark-all-btn" type="button"
+            <button id="mark-all" class="btn mark-all-btn" type="button"
                 aria-label="Mark all as read" title="Mark all as read">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none"
                     stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -409,7 +371,7 @@
                     <path d="m22 10-7.5 7.5L13 16" />
                 </svg>
             </button>
-            <button id="search-toggle" class="search-toggle" type="button"
+            <button id="search-toggle" class="btn search-toggle" type="button"
                 aria-label="Search notifications" aria-expanded="false" aria-controls="filter-bar">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
                     stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -417,6 +379,10 @@
                     <circle cx="11" cy="11" r="8" />
                     <path d="m21 21-4.3-4.3" />
                 </svg>
+            </button>
+            <button type="button" class="countdown-chip" id="refreshCountdown" aria-label="Refresh now" title="Refresh now · auto-refreshes every 30s">
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+                <span class="countdown-chip-digits" aria-hidden="true">--</span>
             </button>
         </div>
     </header>
@@ -431,6 +397,7 @@
             </svg>
             <input
                 id="filter-input"
+                class="field"
                 type="search"
                 placeholder="Filter by workflow, path or ask…"
                 aria-label="Filter notifications"
@@ -444,9 +411,14 @@
     </div>
     <!-- SR announcements live outside #list — it is innerHTML-wiped every render -->
     <span id="filter-live" class="sr-only" role="status" aria-live="polite"></span>
-    <main id="list" class="list">
-        <div class="empty">Loading…</div>
-    </main>
-    <script src="/notifications.js"></script>
+    <!-- the loading pose mounts here at boot (placeholder.js) -->
+    <main id="list" class="list"></main>
+    <script src="countdown.js"></script>
+    <script src="esc.js"></script>
+    <script src="placeholder.js"></script>
+    <script src="runningbadge.js"></script>
+    <script src="agetime.js"></script>
+    <script src="runtimer.js"></script>
+    <script src="notifications.js"></script>
 </body>
 </html>

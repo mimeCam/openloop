@@ -1408,6 +1408,48 @@ public struct GraphStore {
     GROUP BY is_session;
     """
 
+    public static func oldestRunningRunLogCreatedAt(at instancePath: String) -> Double? {
+        guard let db = openExistingRunLogsDb(at: instancePath, reader: "oldest-running") else { return nil }
+        do {
+            return try oldestRunningCreatedAt(on: db)
+        } catch {
+            storeLog.err("oldest-running: FAILED at stage [oldest query] on \(dbPath(at: instancePath)): \(describeSqliteError(error))")
+            return nil
+        }
+    }
+
+    private static func openExistingRunLogsDb(at instancePath: String, reader: String) -> Connection? {
+        let path = dbPath(at: instancePath)
+        guard PathIO.isFileExistent(atPath: path) else { return nil }
+        do {
+            return try probedRunLogsDb(try connect(at: instancePath), at: path, reader: reader)
+        } catch {
+            storeLog.err("\(reader): FAILED at stage [connect/probe] on \(path): \(describeSqliteError(error))")
+            return nil
+        }
+    }
+
+    private static func probedRunLogsDb(_ db: Connection, at path: String, reader: String) throws -> Connection? {
+        let hasRunLogs = try sqliteMasterHas("graph_run_logs", db)
+        let hasKinds = try sqliteMasterHas("notification_kinds", db)
+        guard hasRunLogs, hasKinds else {
+            storeLog.warn("\(reader): tolerated state at \(path): graph_run_logs=\(hasRunLogs) notification_kinds=\(hasKinds) — returning nil")
+            return nil
+        }
+        return db
+    }
+
+    private static func oldestRunningCreatedAt(on db: Connection) throws -> Double? {
+        let oldest = try db.scalar("""
+        SELECT MIN(g.created_at) FROM graph_run_logs g
+        WHERE g.status IN (\(runningStatusesSqlList));
+        """) as? Double
+        if let oldest {
+            assert(oldest > 0, "created_at is a reference-date epoch (2001+) — a non-positive MIN is a corrupt row")
+        }
+        return oldest
+    }
+
     /// Terminal one-off node runs (Run button) ended after `since` — the
     /// node-run source for notifications. `since` is exclusive;
     /// `completed_at` is a reference-date Double, like the rest of this table.

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>OpenLoop — button wall (dev only)</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet" />
+        <link rel="stylesheet" href="button.css" />
+        <style>
+            body {
+                background: #0f1117;
+                color: #f0f0f5;
+                font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+                margin: 0;
+                padding: 28px;
+            }
+            h1 { font-size: 16px; margin: 0 0 4px; }
+            .note { font-size: 12px; color: #8e8ea0; margin: 0 0 24px; }
+            .room {
+                border: 1px dashed rgba(255, 255, 255, 0.15);
+                border-radius: 12px;
+                padding: 18px 20px;
+                margin-bottom: 24px;
+            }
+            .room h2 { font-size: 13px; font-weight: 600; margin: 0 0 12px; }
+            .row-label { font-size: 11px; color: #8e8ea0; margin: 10px 0 6px; }
+            .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+            /* styles.css :root carries the live twin of this re-ink — change both (a drift assert is a ledger item) */
+            .room-light {
+                --btn-surface: #fff;
+                --btn-border: rgba(0, 0, 0, 0.10);
+                --btn-ink: var(--text-secondary, #4a4a68);
+                --btn-hover-ink: var(--text-primary, #1a1a2e);
+                --btn-warn-ink: #b45309;
+                --btn-danger-ink: var(--danger-text, #b91c1c);
+                --btn-danger-deep: var(--danger-deep, #b91c1c);
+                --btn-accent-fill: #6a4de8;
+                --btn-accent-fill-hover: #5a4af0;
+                --btn-accent-ink: #fff;
+                background: #f8fafc;
+                color: #1a1a2e;
+            }
+            .room-light .row-label { color: #6e6e8a; }
+            #sanity {
+                font: 12px/1.7 'JetBrains Mono', ui-monospace, monospace;
+                color: #8e8ea0;
+                white-space: pre-wrap;
+                margin: 0;
+            }
+        </style>
+    </head>
+    <body>
+        <h1>button.css — the wall</h1>
+        <p class="note">
+            Dev-only swatch (docs.html precedent — not linked from the UI). Every tone × size × state, twice — once per
+            room's token set. Geometry, fuse and contrast pins run below and in the console; hover / pressed / focus are
+            live states — point, press, tab. Serve at /button-preview.html (FileMiddleware; no build step).
+        </p>
+        <section class="room" id="room-dark">
+            <h2>dark room — the kit's inline defaults</h2>
+            <div class="row-label">rest — tone × size (calm·md rides attribute-less: the default)</div>
+            <div class="row" data-row="rest"></div>
+            <div class="row-label">states — disabled · aria-dim · busy · armed (labeled + xs shake) · lg accent</div>
+            <div class="row" data-row="states"></div>
+            <div class="row-label">round — a shape, not a corner: the seat owns the diameter</div>
+            <div class="row" data-row="round"></div>
+        </section>
+        <section class="room room-light" id="room-light">
+            <h2>light room — the re-ink block styles.css adopts at P2a</h2>
+            <div class="row-label">rest — tone × size (calm·md rides attribute-less: the default)</div>
+            <div class="row" data-row="rest"></div>
+            <div class="row-label">states — disabled · aria-dim · busy · armed (labeled + xs shake) · lg accent</div>
+            <div class="row" data-row="states"></div>
+            <div class="row-label">round — a shape, not a corner: the seat owns the diameter</div>
+            <div class="row" data-row="round"></div>
+        </section>
+        <pre id="sanity"></pre>
+        <script>
+            (function () {
+                'use strict';
+                /** @typedef {{ cls?: string, tone?: string, size?: string, label?: string, aria?: string, disabled?: boolean, ariaDim?: boolean, probe?: string, diameter?: number }} BtnSpec */
+                const TONES = ['calm', 'accent', 'warn', 'danger'];
+                const SIZES = ['xs', 'sm', 'md', 'lg'];
+                const DARK_CANVAS = [25, 27, 32];   /* --btn-surface (4% white) composited over the dark room's #0f1117 */
+                const LIGHT_CANVAS = [255, 255, 255];
+                const MOBILE = window.matchMedia('(max-width: 768px)').matches;
+                const lines = [];
+                let failed = 0;
+
+                /** @param {string} name @param {boolean} ok */
+                function check(name, ok) {
+                    lines.push((ok ? 'OK   ' : 'FAIL ') + name);
+                    console.assert(ok, name);
+                    if (!ok) failed++;
+                }
+
+                /** @param {Element | null} el @returns {HTMLElement} */
+                function need(el) { if (el instanceof HTMLElement) return el; throw new Error('button wall: an expected element is missing — the markup drifted from this script'); }
+
+                /** @param {string} css @returns {number[] | null} */
+                function parseColor(css) {
+                    const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(css);
+                    return m ? [+m[1], +m[2], +m[3]] : null;
+                }
+                /** @param {number[]} rgb @returns {number} */
+                function lum(rgb) {
+                    const c = rgb.map(v => {
+                        const s = v / 255;
+                        return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+                    });
+                    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                }
+                /** @param {number[] | null} a @param {number[] | null} b @returns {number} */
+                function ratio(a, b) {
+                    if (!a || !b) throw new Error('button wall: a pinned color did not parse as sRGB rgb()/rgba() — the engine returned neither');
+                    const la = lum(a), lb = lum(b);
+                    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+                }
+
+                /** @param {BtnSpec} spec @returns {HTMLButtonElement} */
+                function btn(spec) {
+                    const b = document.createElement('button');
+                    b.className = 'btn';
+                    if (spec.cls) b.classList.add(spec.cls);
+                    if (spec.tone && !TONES.includes(spec.tone)) throw new Error(`button wall: unknown tone "${spec.tone}" — the kit has ${TONES.join('|')}`);
+                    if (spec.size && !SIZES.includes(spec.size)) throw new Error(`button wall: unknown size "${spec.size}" — the kit has ${SIZES.join('|')}`);
+                    if (spec.tone) b.dataset.tone = spec.tone;
+                    if (spec.size) b.dataset.size = spec.size;
+                    if (spec.label) b.textContent = spec.label;
+                    else if (spec.aria) b.setAttribute('aria-label', spec.aria);
+                    else throw new Error('button wall: a probe without a label needs an aria name — an unnamed button is markup drift');
+                    if (spec.disabled) b.disabled = true;
+                    if (spec.ariaDim) b.setAttribute('aria-disabled', 'true');
+                    if (spec.probe) b.dataset.probe = spec.probe;
+                    if (spec.diameter) { b.style.width = `${spec.diameter}px`; b.style.height = `${spec.diameter}px`; }
+                    return b;
+                }
+
+                /** @param {string} roomId */
+                function buildRoom(roomId) {
+                    const root = need(document.getElementById(roomId));
+                    /** @param {string} name @returns {HTMLElement} */
+                    const row = name => need(root.querySelector(`[data-row="${name}"]`));
+                    for (const tone of TONES) {
+                        for (const size of SIZES) {
+                            const isDefault = tone === 'calm' && size === 'md';
+                            row('rest').appendChild(btn({
+                                tone: isDefault ? undefined : tone,
+                                size: isDefault ? undefined : size,
+                                label: size === 'xs' ? '×' : tone,
+                                probe: isDefault ? 'md' : `${tone}-${size}`,
+                            }));
+                        }
+                    }
+                    row('rest').appendChild(btn({ tone: 'calm', size: 'md', label: 'md', probe: 'md-explicit' }));
+                    row('states').appendChild(btn({ label: 'Disabled', probe: 'disabled', disabled: true }));
+                    row('states').appendChild(btn({ label: 'Aria dim', probe: 'aria-dim', ariaDim: true }));
+                    row('states').appendChild(btn({ tone: 'accent', label: 'Busy', probe: 'busy', disabled: true, cls: 'busy' }));
+                    row('states').appendChild(btn({ tone: 'danger', label: 'Confirm delete', probe: 'armed', cls: 'armed' }));
+                    row('states').appendChild(btn({ tone: 'danger', size: 'xs', label: '×', probe: 'armed-xs', cls: 'armed' }));
+                    row('states').appendChild(btn({ tone: 'accent', size: 'lg', label: 'Launch', probe: 'lg' }));
+                    row('round').appendChild(btn({ tone: 'accent', cls: 'round', diameter: 36, aria: 'Go', probe: 'round' }));
+                    row('round').appendChild(btn({ tone: 'calm', size: 'sm', cls: 'round', diameter: 28, aria: 'More', probe: 'round-sm' }));
+                }
+
+                /** @param {string} roomId @param {string} roomName @param {number[]} surface */
+                function sanity(roomId, roomName, surface) {
+                    const root = need(document.getElementById(roomId));
+                    /** @param {string} p @returns {HTMLElement} */
+                    const q = p => need(root.querySelector(`[data-probe="${p}"]`));
+                    /** @param {Element} el */
+                    const cs = el => getComputedStyle(el);
+                    const wantMd = MOBILE ? '44px' : '36px';
+                    check(`${roomName}: md default height ${wantMd}`, cs(q('md')).height === wantMd);
+                    check(`${roomName}: md ≡ explicit md`, cs(q('md')).height === cs(q('md-explicit')).height);
+                    check(`${roomName}: radius 8px`, cs(q('md')).borderRadius === '8px');
+                    check(`${roomName}: never transition:all`, !/(^|,\s*)all(\s*,|$)/.test(cs(q('md')).transitionProperty));
+                    check(`${roomName}: xs square ${MOBILE ? '32' : '24'}px`, cs(q('danger-xs')).width === (MOBILE ? '32px' : '24px'));
+                    check(`${roomName}: lg stays 44px`, cs(q('lg')).height === '44px');
+                    check(`${roomName}: disabled dim 0.45`, cs(q('disabled')).opacity === '0.45');
+                    check(`${roomName}: aria-disabled shares the face`, cs(q('aria-dim')).opacity === cs(q('disabled')).opacity);
+                    check(`${roomName}: busy pulse rides`, cs(q('busy')).animationName === 'btn-busy');
+                    check(`${roomName}: armed ink is white`, cs(q('armed')).color === 'rgb(255, 255, 255)');
+                    const fuseBefore = getComputedStyle(q('armed'), '::before');
+                    check(`${roomName}: fuse on ::before over --btn-fuse`, fuseBefore.animationName === 'btn-fuse' && fuseBefore.animationDuration === '3s');
+                    check(`${roomName}: round is a circle`, cs(q('round')).borderRadius === '50%');
+                    const accent = q('accent-md');
+                    check(`${roomName}: accent fill/ink ≥ 4.5`, ratio(parseColor(cs(accent).backgroundColor), parseColor(cs(accent).color)) >= 4.5);
+                    check(`${roomName}: warn ink vs room surface ≥ 4.5`, ratio(parseColor(cs(q('warn-md')).color), surface) >= 4.5);
+                    check(`${roomName}: armed deep vs white ≥ 4.5`, ratio(parseColor(cs(q('armed')).backgroundColor), [255, 255, 255]) >= 4.5);
+                }
+
+                buildRoom('room-dark');
+                buildRoom('room-light');
+                const fuse = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--btn-fuse'));
+                check('fuse token --btn-fuse = 3000ms', fuse === 3000);
+                sanity('room-dark', 'dark', DARK_CANVAS);
+                sanity('room-light', 'light', LIGHT_CANVAS);
+                lines.unshift(failed === 0
+                    ? `OK   button wall — ${lines.length} checks, both rooms pinned`
+                    : `FAIL button wall — ${failed} of ${lines.length} checks failed`);
+                console.log(lines[0]);
+                need(document.getElementById('sanity')).textContent = lines.join('\n');
+            })();
+        </script>
+    </body>
+</html>
+

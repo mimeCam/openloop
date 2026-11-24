@@ -739,6 +739,7 @@ private func runGraph(
 \(coreTask)
 
 # Instructions
+- This step is yours alone: do only the work in `# Task (your scope)`. Everything else belongs to teammates — never do it yourself; if you see it's needed, recommend it in your report for the teammate who owns it (your report is their only input).
 \(runCtx.prefix.isEmpty ? "" : "- Context files are read-only.")
 \(hasContext
     ? (fakeBottom

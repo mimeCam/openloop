@@ -1,0 +1,87 @@
+{
+  "workflow_id" : "api-work",
+  "created_at" : 817163069.2368169,
+  "state" : "idle",
+  "last_executed_at" : 817230084.5130804,
+  "text" : "Lets standardise web components UIX. note how home web page shows \"ideas\" button inside a project's cell - has \"->\" on the right side, and how \"ideas\" button in the header does not have same design - neither same rounding border line, nor \"->\", and also why \"pause\" | \"play\" icons not displayed to represent state of idea engine (for project or globally) ? Main concern same 2 buttons but completely different UIX - bad implementation, bad for maintenance. Another example - timer view in the header on all web pages, some pages like notifications.html miss completely, others reimplement from scratch - stupid. Why not have a common shared UI component and benefit from code reuse and ensure common UIX - better for the user, easier to understand and makes product feel more simple? These are just 2 examples I spotted - but list all web pages, and all components on them, identify those that can be and shall be reused, and created a proper design language - reuse components. I only listed first 2 buttons, there are much more: buttons, cells, readable text elements, text inputs, offsets, margins... Ensure readability, easy of use and active/dynamic components display.",
+  "mini_subtasks" : [
+    {
+      "output" : "Audit ran but its deliverable COMPONENTS.md was deleted; the single inventory survives only as TODOs and two AGENTS.md sentences. Next: queued promotions — esc.js x6, beacon keyframe x3 via --beacon token (ideas single-shadow vs graph/workflow-log double-shadow), running badge x2 (notifications.js canonical), fmtTook -> OpenLoopPanel.fmtDur, one lever pill family.",
+      "id" : "25D8FBFA-5B90-4585-9462-94B891FD4EA7",
+      "task" : "Audit every web page and catalog each recurring UI piece — buttons, cells, inputs, text blocks, timers, spacing — noting where the same element appears in different designs (e.g. the two \"ideas\" buttons, the header timer missing or rebuilt per page). Produce a single inventory of duplicates and inconsistencies to serve as the foundation for the shared design language.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Done: esc() promotion complete — single canonical helper in shared esc.js, no local copies left, all 7 consumer scripts plus docs.html inline wired to it, rendering verified byte-identical (105/105 pins, both sanity suites pass); ready for landing.",
+      "id" : "4A0B296F-AEF2-4F79-ACE2-EDAB17820A12",
+      "task" : "The text-escaping helper that renders user-entered content safely and readably is duplicated across six pages — the most overdue item on the promotion queue, since shared assets earn promotion at just three consumers. Move it into the shared web assets as the single canonical helper, retire all six local copies, and confirm every page renders text exactly as before.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Done. Arrival glow is fully in the kit: one @keyframes beacon + one ink token in beacon.css, gesture single-sourced as OpenLoopBeacon.ping(el) in beacon.js; page-local copies in panel.js / ideas.js / graph.js retired (exactly one classList.add(beacon) left in Public/), and the reduced-motion beacon-stamp variant verified in real chromium.",
+      "id" : "D2ECC21F-FC0E-4AAE-8D74-4E3293831697",
+      "task" : "The pulsing \"new arrival\" glow that flags a freshly-changed item exists as three hand-drawn copies that pulse differently (one layer of glow on one page, two on the others). Promote it into the shared design kit as a single animation whose colour comes from one shared setting, settle the divergence so the arrival signal reads identically everywhere, and retire the three page-local copies — keeping the motion respectful of reduced-motion preferences.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Done. Running-tasks badge is one shared module (runningbadge.js/.css): single counting rule, tooltip, pop gesture, colour. Home page's private copy (updateRunningBubble and friends) retired — retirement greps 0 hits. Both pages verified identical: digits 4, byte-identical tooltip, scoped mode works, 0 console errors; _check_js.sh green.",
+      "id" : "3D9379EF-C9C3-4260-B13F-26F033F96CC4",
+      "task" : "The running-tasks badge is confirmed as the next queued item: the home page updates its own copy (`updateRunningBubble`) while the notifications page holds the richer canonical grammar, and the seam's TODO explicitly calls for unification with both skins converging on one color. This is the head of the promotion queue after esc.js and the beacon, and it directly serves the idea's engine-state display concern.\n\nThe running-tasks badge — the header pulse that says the engine is busy — exists as two hand-built copies, one on the home page and one on the notifications page, that count slightly differently and wear two different tints. Promote it into the shared design kit as one badge — one counting rule, one hover explanation, one pop-when-work-starts gesture, one colour — retiring the home page's private copy onto it, and confirm both pages report identical numbers with an identical look.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Done: pause/play lever promoted into shared kit idealever.js/idealever.css; queue, home header, project cell, and idea-card seats all retired onto it (last dead .ideas-engine-btn class removed); engine, project, and single-idea hold/release verified flipping and reading identically across seats — all sanity suites green. Residual items parked are outside the lever scope.",
+      "id" : "41C739FA-0701-42EB-9250-1F9DFA59407A",
+      "task" : "The ideas-engine pause/play control — the lever that holds or releases idea rotation — is drawn four different ways across the pages: the ideas queue page spells it out as plain text, the home header's Ideas button shows a bulb with no pause/play state at all, the project cell's Ideas toggle glues a text glyph onto its label, and each idea card wears bare text glyphs — the very \"same control, different UIX\" complaint at the heart of the idea. Promote it into the shared design kit as one lever component — one proper play/pause icon pair, one paused look, one wording and tooltip grammar, each seat keeping only its size — retiring all four hand-drawn copies onto it, and confirm every seat flips and reads identically when the engine, a project, or a single idea is held and released.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Done. Shared time kit (agetime.js) serves the age stamps and durations on graph, workflow-log and notifications; zero page-local ago/relTime/fmtTook/duration copies remain; shared cross-page epoch, fail-loud seams, AGENTS.md entry in place; kit suite, fail-loud probes, 401k-case fmtDur equivalence and node/tsc checks all green. Not committed — no git repo at root.",
+      "id" : "E355F65F-8846-4660-9A04-132C1D1D4D6E",
+      "task" : "The age stamp — the little \"just now / 3m ago\" note beside every item — is hand-drawn three different ways: one page ages things through weeks, months and years while the other two stop counting at days, and the notifications page also keeps a private rule for how long a task took, already flagged in its own notes as the last outlier. Promote the whole time wording into the shared design kit — one aging ladder, one rounding rule, one way to say how long something ran — retiring every page-local copy, and confirm the same moment in time reads identically on every page, fresh and old alike.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Placeholder promotion done: kit (placeholder.js/css) serves all five seats (home app.js, notifications, ideas, files, workflow-log), page-local empty/error families retired, all seats share one top-level kit grab, three poses verified, _check_js.sh + tsc strict green, headless smoke passed, script order verified in all five HTML pages. Nothing left; no git repo, so nothing committed.",
+      "id" : "778AE3E8-1B2C-4D1F-B7B1-B94B3B7D29F0",
+      "task" : "Based on my review of the codebase, I found that every page hand-draws its own \"quiet moment\" — the loading, empty, and error placeholders (home's loading block, notifications' empty/error banners, ideas' empty/error cards, files' editor-empty, workflow-log's empty/error states) each with different icon sizes, wording, spacing, and failure tints across the two color rooms.\n\nThe empty-state family has 5+ consumers — far past the third-consumer promotion rule — while text inputs just reached their third consumer, making the placeholder the strongest next candidate.\n\n**Next micro-task:**\n\nThe page placeholder — the \"loading… / nothing here yet / something went wrong\" card with its icon, title, hint line and optional action — is hand-drawn five different ways across the pages, each with its own sizes, spacing and wording. Promote it into the shared design kit as one placeholder with one loading pose, one empty pose and one failure pose, retiring every page-local copy, and confirm every page's quiet moments look and read identically in both color rooms.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Done: field promoted to shared kit (7 `--field-*` tokens + `.field`/`.field-capsule`), no page-local skins survive at any seat, seats keep accent/size only, mobile diet in; gates green (`_check_js.sh`, swift build, graph + workflow-log ISOLATED_RUN suites 18/18). Open: files.js's light-room re-ink is the one hand-tuned room override with no minimal suite pinning typing parity across rooms.",
+      "id" : "347D7F76-BEA7-4EF2-95B4-9FAA29CE712D",
+      "task" : "The text field — the box you type into — is still hand-drawn at every seat: the notifications filter, the files' new-name field, the graph's key, name and composer fields, and the panel's follow-up capsule each carry their own corner, focus color, placeholder ink and spacing. Promote the field into the shared design kit as one component — one resting, focused and disabled look, one rounding, one touch-sized mobile diet — with each seat keeping only its accent color and size, retiring every page-local copy, and confirm typing reads and feels the same in both color rooms.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Micro-task not confirmed done: output never shows the kit timer mounted on notifications (or verified present on every page), and no check that the same running time reads identically in both color rooms. Next pass must prove page coverage incl. notifications and dual color-room parity. Nothing staged/committed.",
+      "id" : "651B549E-EEC6-46EB-90DA-2A2175C4C801",
+      "task" : "Promote the header timer view — the always-on elapsed-time strip shown on some pages and missing entirely on others like notifications — into the shared design kit as one component with one look, one tick behavior and one place to live, so every page carries it, including the pages that currently have none. Retire each page-local timer copy and confirm the same running time reads identically on all pages in both color rooms.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Done: run-start time (InstanceInfo.runningSinceUnixMs) added to the shared feed; kit's live timer mounted at #running-timer beside the running badge in both headers (index.html / notifications.html, byte-identical markup). Same running time in both color rooms; nil propagates, never epoch 0. Gates green: swift test 215/215, builds with -warnings-as-errors, ./_check_js.sh.",
+      "id" : "167FB41A-5CDA-4676-BE15-BDE87CE95F8C",
+      "task" : "Finish the header timer rollout that stalled: add the one missing fact — when the currently running work started — to the shared status feed, then mount the kit's live timer in the notifications header beside the running badge. Prove every page now carries the identical timer, with the same running time reading the same in both color rooms.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Not done. Kit exists (button.css + wall, gates green) but no page links button.css yet — P2–P6 seat flips unstarted. Page-local button skins all remain: project-cell Stop/Delete/Create, notifications filter toggles, files actions, graph/workflow-log controls. Identical-across-pages check in both color rooms unverified (only preview wall tested). Work uncommitted (no git repo).",
+      "id" : "7AB6F7FF-CEB6-402C-A749-5C9110D52A8A",
+      "task" : "The plain push button is still hand-drawn at every seat — the project cells' Stop/Delete/Create, the notifications filter toggles, the files actions, and the graph and workflow-log controls each carry their own corner, height, hover and pressed look. Promote the ordinary labeled button into the shared design kit as one component — one resting, hover, pressed and disabled look, one rounding and touch-sized height — with tone (calm, warn, danger) and size as the only per-seat choices, retiring every page-local button skin. Confirm the same button reads and feels identical across all pages in both color rooms.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Done: project-cell Stop/Delete/Create (home + ideas) and the notifications filter toggles now sit on the button.css kit; page-local skins retired; resting/hover/pressed pinned identical across both color rooms; all gates green (_check_js, _check_css, wall 31 checks, app 13, notifications 15/15, invariant greps clean). Left for next round by design: files, graph, workflow-log seats — no seam TODOs there; the roadmap lives only in the AGENTS.md round-1 note.",
+      "id" : "83576E7F-FBBA-497C-903F-63185C0AE8A1",
+      "task" : "Flip the first real seats onto the shared plain button: the project cells' Stop/Delete/Create on the home and ideas pages plus the notifications filter toggles — link the kit's button styles there, retire each page's own hand-drawn button skin, and confirm the same resting, hover and pressed look across those seats in both color rooms with all checks green. This starts clearing the backlog the last pass left completely unstarted, leaving the files, graph and workflow-log seats for the next round.",
+      "result" : "ok"
+    },
+    {
+      "output" : "Rollout not finished. Still undone: graph.html's hand-drawn panel seats — .summary-edit-btn, .regen-submit, .summary-regen, .new-run-btn, .node-run-btn, .run-split-btn, .run-focus-btn, .run-back-btn — deferred to \"round C\" and not on the shared button. Also DevTools sanity suites were never re-executed (harness deleted at round-2; pins only checked statically). JS/CSS/swift gates green.",
+      "id" : "4330C8F6-F7B5-4CB1-83F0-67CD6F5768C9",
+      "task" : "Finish the shared-button rollout by moving the remaining hand-drawn seats onto it: the file actions and the graph and workflow-log controls. Retire each page's own button skin there, so the plain labeled button now reads and feels identical at every seat across all pages in both color rooms, with all checks green. This clears the button backlog entirely and leaves the kit free to take on the next component type (cells, text elements, inputs).",
+      "result" : "ok"
+    }
+  ]
+}

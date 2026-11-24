@@ -10,9 +10,20 @@
             href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
             rel="stylesheet"
         />
+        <!-- button.css BEFORE styles.css: the light room's --btn-* re-ink must beat the kit's dark defaults -->
+        <link rel="stylesheet" href="button.css" />
         <link rel="stylesheet" href="styles.css" />
+        <link rel="stylesheet" href="placeholder.css" />
+        <link rel="stylesheet" href="field.css" />
         <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.6/ace.js"></script>
         <style>
+            /* the light room re-inks field.css's dark defaults (the inverse of placeholder.css) */
+            :root {
+                --field-surface: var(--bg-tertiary);
+                --field-border: rgba(0, 0, 0, 0.1);
+                --field-border-hover: rgba(0, 0, 0, 0.18);
+                --field-accent: var(--accent-primary);
+            }
             .files-page {
                 background: var(--bg-primary);
             }
@@ -65,23 +76,9 @@
                 padding: 12px;
                 border-bottom: 1px solid var(--border-light);
             }
+            /* skin: button.css (calm·sm) — the seat keeps the full-width placement */
             .new-file-btn {
                 width: 100%;
-                background: var(--bg-tertiary);
-                border: 1px solid var(--border-light);
-                border-radius: var(--radius-md);
-                color: var(--text-secondary);
-                padding: 10px 14px;
-                font-size: 12px;
-                font-family: var(--font-body);
-                cursor: pointer;
-                transition: all var(--transition-fast);
-                text-align: left;
-            }
-            .new-file-btn:hover {
-                border-color: var(--accent-primary);
-                color: var(--accent-primary);
-                background: var(--accent-glow);
             }
             .new-file-inline {
                 padding: 8px 12px;
@@ -90,46 +87,14 @@
                 gap: 6px;
                 align-items: center;
             }
+            /* skin: field.css (.field) — the seat keeps the inline row and the mono voice */
             .new-file-inline input {
                 flex: 1;
-                background: var(--bg-tertiary);
-                border: 1px solid var(--border-medium);
-                border-radius: var(--radius-sm);
-                color: var(--text-primary);
-                padding: 6px 10px;
-                font-size: 12px;
                 font-family: var(--font-mono);
-                outline: none;
-                transition: border-color var(--transition-fast);
             }
-            .new-file-inline input:focus {
-                border-color: var(--accent-primary);
-            }
-            .new-file-inline input::placeholder {
-                color: var(--text-faint);
-            }
-            .new-file-inline button {
-                background: none;
-                border: 1px solid var(--border-light);
-                border-radius: 4px;
-                cursor: pointer;
-                padding: 4px 8px;
-                font-size: 12px;
-                font-family: var(--font-body);
-                transition: all var(--transition-fast);
-            }
-            .new-file-inline .confirm-btn {
-                color: var(--accent-primary);
-            }
-            .new-file-inline .confirm-btn:hover {
-                background: var(--accent-glow);
-                border-color: var(--accent-primary);
-            }
-            .new-file-inline .cancel-btn {
-                color: var(--text-muted);
-            }
-            .new-file-inline .cancel-btn:hover {
-                background: var(--bg-tertiary);
+            /* desktop voice — the phone wears field.css's 16px diet (12px here would out-rank the kit's class rule) */
+            @media (min-width: 769px) {
+                .new-file-inline input { font-size: 12px; }
             }
             .file-list {
                 flex: 1;
@@ -170,22 +135,13 @@
                 text-overflow: ellipsis;
                 white-space: nowrap;
             }
+            /* TODO(touch): hover never fires on touch and a focused ✕ stays invisible — reveal under (hover: none) and :focus-visible */
             .file-delete-btn {
-                background: none;
-                border: none;
-                color: var(--text-faint);
-                cursor: pointer;
-                font-size: 14px;
-                padding: 0 4px;
                 opacity: 0;
-                transition: all var(--transition-fast);
-                line-height: 1;
+                transition: opacity 0.15s ease;
             }
             .file-item:hover .file-delete-btn {
                 opacity: 1;
-            }
-            .file-delete-btn:hover {
-                color: #ef4444;
             }
             .file-delete-confirm {
                 display: flex;
@@ -198,30 +154,6 @@
                 font-size: 12px;
                 color: var(--text-secondary);
             }
-            .file-delete-confirm button {
-                background: none;
-                border: 1px solid var(--border-light);
-                border-radius: 4px;
-                padding: 3px 10px;
-                font-size: 11px;
-                cursor: pointer;
-                font-family: var(--font-body);
-                transition: all var(--transition-fast);
-            }
-            .file-delete-confirm .del-confirm-yes {
-                background: #ef4444;
-                border-color: #ef4444;
-                color: white;
-            }
-            .file-delete-confirm .del-confirm-yes:hover {
-                background: #dc2626;
-            }
-            .file-delete-confirm .del-confirm-no {
-                color: var(--text-muted);
-            }
-            .file-delete-confirm .del-confirm-no:hover {
-                background: var(--bg-tertiary);
-            }
             .editor-panel {
                 flex: 1;
                 display: flex;
@@ -230,54 +162,14 @@
                 position: relative;
                 background: var(--bg-primary);
             }
-            .editor-empty {
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                justify-content: center;
-                height: 100%;
-                color: var(--text-faint);
-                text-align: center;
-                gap: 4px;
-            }
-            .editor-empty-icon {
-                font-size: 20px;
-                margin-bottom: 4px;
-                color: var(--text-muted);
-            }
-            .editor-empty-title {
-                font-size: 15px;
-                font-weight: 500;
-                color: var(--text-secondary);
-            }
-            .editor-empty-sub {
-                font-size: 13px;
-            }
-            .editor-no-files {
+            .editor-state {
                 position: absolute;
                 inset: 0;
                 display: flex;
-                flex-direction: column;
                 align-items: center;
                 justify-content: center;
                 text-align: center;
                 z-index: 5;
-            }
-            .editor-no-files-icon {
-                font-size: 32px;
-                margin-bottom: 12px;
-            }
-            .editor-no-files-title {
-                font-size: 15px;
-                font-weight: 500;
-                color: var(--text-secondary);
-                margin-bottom: 6px;
-            }
-            .editor-no-files-desc {
-                font-size: 13px;
-                color: var(--text-faint);
-                max-width: 280px;
-                line-height: 1.5;
             }
             #ace-editor {
                 flex: 1;
@@ -321,77 +213,6 @@
                 0%, 100% { opacity: 1; }
                 50% { opacity: 0.4; }
             }
-            .save-btn {
-                background: var(--accent-primary);
-                color: white;
-                border: none;
-                border-radius: var(--radius-md);
-                padding: 8px 28px;
-                font-size: 13px;
-                font-weight: 500;
-                font-family: var(--font-body);
-                cursor: pointer;
-                transition: all var(--transition-fast);
-            }
-            .save-btn:hover {
-                filter: brightness(1.1);
-                box-shadow: 0 0 20px var(--accent-glow);
-            }
-            .save-btn:active {
-                transform: scale(0.97);
-            }
-            .save-btn.saving {
-                opacity: 0.7;
-                cursor: wait;
-            }
-            .save-btn.saved {
-                background: #22c55e;
-            }
-            .save-btn.error {
-                background: #ef4444;
-            }
-
-            /* ── Initialize Knowledge button ── */
-            .init-knowledge-btn {
-                margin-top: 20px;
-                padding: 10px 24px;
-                background: linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-secondary, var(--accent-primary)) 100%);
-                border: none;
-                border-radius: var(--radius-md);
-                color: #ffffff;
-                font-family: var(--font-body);
-                font-size: 13px;
-                font-weight: 500;
-                letter-spacing: 0.01em;
-                cursor: pointer;
-                box-shadow: 0 1px 3px rgba(124, 92, 255, 0.2);
-                transition: all var(--transition-fast);
-            }
-            .init-knowledge-btn:hover {
-                transform: translateY(-1px);
-                box-shadow: 0 4px 12px rgba(124, 92, 255, 0.3);
-                filter: brightness(1.08);
-            }
-            .init-knowledge-btn:active {
-                transform: scale(0.97);
-                box-shadow: 0 1px 2px rgba(124, 92, 255, 0.2);
-            }
-            .init-knowledge-btn.loading {
-                opacity: 0.7;
-                cursor: wait;
-                pointer-events: none;
-            }
-            .init-knowledge-btn.error {
-                background: #ef4444;
-                box-shadow: 0 1px 3px rgba(239, 68, 68, 0.2);
-            }
-            .init-knowledge-hint {
-                margin-top: 10px;
-                font-size: 12px;
-                color: var(--text-faint);
-                max-width: 240px;
-                line-height: 1.45;
-            }
         </style>
     </head>
     <body class="files-page">
@@ -404,35 +225,28 @@
             <div class="files-body">
                 <div class="files-sidebar hidden" id="sidebar">
                     <div class="files-sidebar-toolbar">
-                        <button class="new-file-btn" id="newFileBtn">+ New file</button>
+                        <button class="btn new-file-btn" data-size="sm" id="newFileBtn">+ New file</button>
                     </div>
                     <div id="newFileInline"></div>
                     <div class="file-list" id="fileList"></div>
                 </div>
                 <div class="editor-panel" id="editorPanel">
-                    <div class="editor-no-files" id="noFilesState">
-                        <div class="editor-no-files-icon">📁</div>
-                        <div class="editor-no-files-title">No knowledge files yet</div>
-                        <div class="editor-no-files-desc">Add knowledge files that this persona can reference.</div>
-                        <button class="init-knowledge-btn" id="initKnowledgeBtn">&#10022; Initialize Knowledge</button>
-                        <div class="init-knowledge-hint">Creates AGENTS.md as a starting point for this persona</div>
-                    </div>
-                    <div class="editor-empty" id="editorEmpty" style="display:none;">
-                        <div class="editor-empty-icon">←</div>
-                        <div class="editor-empty-title">Select a file to edit</div>
-                        <div class="editor-empty-sub">Choose a file from the sidebar, or create a new one</div>
-                    </div>
+                    <!-- the empty/fail poses mount into these wrappers (placeholder.js) -->
+                    <div class="editor-state" id="noFilesState"></div>
+                    <div class="editor-state" id="editorEmpty" style="display:none;"></div>
                     <div id="ace-editor" style="display:none;"></div>
                     <div class="save-bar" id="saveBar">
                         <div class="save-bar-left">
                             <span class="dot"></span>
                             <span>Unsaved changes</span>
                         </div>
-                        <button class="save-btn" id="saveBtn">Save</button>
+                        <button class="btn save-btn" data-tone="accent" id="saveBtn">Save</button>
                     </div>
                 </div>
             </div>
         </div>
+        <script src="esc.js"></script>
+        <script src="placeholder.js"></script>
         <script src="files.js"></script>
     </body>
 </html>

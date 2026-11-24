@@ -3,16 +3,19 @@ import shared
 
 // MARK: - Honest history (each past micro-task beside its recorded outcome)
 
+let outcomeCapWords = 500
+let minimizedCap = 512
+let miniSubtaskWindow = 5
+private let outcomeScan = miniSubtaskWindow * 10
+
 struct Step { let text: String; let outcome: StepOutcome }
 
 enum StepOutcome: Equatable {
     case unknown
     case done(String)
     case failed(String)
-    /// The note saved on the micro-task by the post-run minimization — the preferred history text.
     case minimized(String)
 
-    /// The row's own success flag is the verdict; the text is just the text.
     init(recorded run: RecordedRun?) {
         guard let run else { self = .unknown; return }
         self = run.success ? .done(run.output) : .failed(run.output)
@@ -43,7 +46,6 @@ enum StepOutcome: Equatable {
 
 typealias OutcomesReader = @Sendable (IdeaInfo) -> RunOutcomes
 
-/// One workflow-level run row as the history reads it: the pairing id (nil = a manual run), the ask, the honest verdict, the output.
 struct RecordedRun: Sendable, Equatable {
     let taskId: String?
     let input: String
@@ -51,7 +53,6 @@ struct RecordedRun: Sendable, Equatable {
     let output: String
 }
 
-/// Id-first pairing: a micro-task's own row (`messages.task_id`), else the newest row asked with its exact text (a manual run pairs on purpose) — anything else never pairs.
 struct RunOutcomes: Sendable, Equatable {
     static let empty = RunOutcomes(byId: [:], byInput: [:])
 
@@ -68,32 +69,13 @@ struct RunOutcomes: Sendable, Equatable {
     }
 }
 
-/// A saved note is non-empty text — nil and "" both mean "not written yet".
 extension MiniSubtask {
     var note: String? { output.flatMap { $0.notEmpty ? $0 : nil } }
     var needsNote: Bool { note == nil }
 }
 
-// The wire's `mini_subtasks` shape — nil ⟺ empty, else the windowed tail (llms.txt).
-extension Array where Element == MiniSubtask {
-    var wireWindow: [MiniSubtask]? { isEmpty ? nil : windowed(miniSubtaskWindow) }
-}
-
-// The raw-outcome budget for the next ask's history, in words — the minimized note has its own `minimizedCap`.
-let outcomeCapWords = 500
-
-// A minimized note is a status line, not a report — the cap rides the next ask's history.
-let minimizedCap = 512
-
-// The prompt's history window — the API mirrors it in `mini_subtasks` (llms.txt).
-let miniSubtaskWindow = 3
-
-// Manual runs share the workflow's log and eat LIMIT slots — scan wide, pair exactly.
-private let outcomeScan = miniSubtaskWindow * 10
-
 func recentSteps(_ idea: IdeaInfo, read: OutcomesReader) -> [Step] {
     let window = (idea.miniSubtasks ?? []).windowed(miniSubtaskWindow)
-    // A saved note IS the history; only a window that still lacks one needs the raw run rows.
     let recorded = window.contains { $0.needsNote } ? read(idea) : RunOutcomes.empty
     return window.map { entry in
         Step(
@@ -134,7 +116,6 @@ private func historyLine(_ n: Int, _ step: Step) -> String {
     """
 }
 
-// A report's conclusion sits at the END — keep the tail, mark the cut.
 private func clipped(_ text: String) -> String {
     let words = text.split(whereSeparator: \.isWhitespace)
     guard words.count > outcomeCapWords else { return text }
@@ -171,7 +152,6 @@ func subtaskPrompt(text: String, steps: [Step]) -> String {
     """
 }
 
-// The raw output rides a context file (a long report cannot ride argv) — the RUN-item summary technique.
 func minimizePrompt(task: String) -> String {
     let c = GraphStore.containerCtxDir
     return """

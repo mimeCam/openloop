@@ -2,9 +2,17 @@ document.addEventListener('DOMContentLoaded', function() {
     const content = document.getElementById('content');
     const refreshBtn = document.getElementById('refreshBtn');
 
+    // ── the quiet moments — OpenLoopPlaceholder (placeholder.js) ──
+    /** @typedef {{ html: (o: object) => string }} PlaceholderModule */
+    const placeholderModule = /** @type {Window & { OpenLoopPlaceholder: PlaceholderModule }} */ (/** @type {unknown} */ (window)).OpenLoopPlaceholder;
+    if (!placeholderModule) throw new Error('app: placeholder.js failed to load — the quiet moments are required wiring, not an optional skin');
+    // ── the run timer — OpenLoopRunTimer (runtimer.js); agetime.js must load first ──
+    /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number, mount: (el: HTMLElement, opts?: { took?: number | null, epochMs?: number | null }) => HTMLElement }} RunTimerKit */
+    const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
+    if (!runTimerKit) throw new Error('app: runtimer.js failed to load — the run timer is required wiring, not an optional skin');
+    const launchHint = 'To launch an instance, run <code>openloop</code> from your project folder in the terminal';
+
     const instancePollSeconds = 30;
-    const countdownTickMs = 1000;
-    let countdownValue = instancePollSeconds;
     let personaCache = {};
     let workflowCache = {};
     let instanceStateCache = {};
@@ -115,9 +123,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 : `background:hsl(${getInstanceHue(pp, pp)}, 45%, 58%)`;
             const label = isGlobal
                 ? 'Global (system-wide)'
-                : `Parent: ${escapeHtml(name)}`;
+                : `Parent: ${esc(name)}`;
             sections += `
-            <div class="parent-section" data-parent-path="${escapeHtml(pp)}" data-current-instance-path="${escapeHtml(currentInstancePath || '')}"${isGlobal ? ' data-global-share="true"' : ''}>
+            <div class="parent-section" data-parent-path="${esc(pp)}" data-current-instance-path="${esc(currentInstancePath || '')}"${isGlobal ? ' data-global-share="true"' : ''}>
                 <div class="parent-section-header" role="button" aria-expanded="false" tabindex="0" data-mode="${mode}">
                     <span class="parent-section-dot" style="${dotStyle}"></span>
                     <svg class="parent-section-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
@@ -230,7 +238,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     const emptyMsg = isGlobal ? 'No system-wide personas. Add persona files under <code>~/.local/share/openloop/personas/</code>.' : 'No personas in this instance.';
                     body.innerHTML = pp.length === 0
                         ? `<div class="parent-section-empty">${emptyMsg}</div>`
-                        : pp.map(p => `<div class="persona-selector-item" data-persona-id="${escapeHtml(p.id)}">${getAvatarHtml(p.avatar)}<div class="persona-selector-info"><div class="persona-selector-name-row"><span class="persona-selector-name">${escapeHtml(p.name)}</span>${p.role ? `<span class="persona-selector-role">${escapeHtml(p.role)}</span>` : ''}</div>${p.about ? `<span class="persona-selector-about">${escapeHtml(p.about)}</span>` : ''}</div></div>`).join('');
+                        : pp.map(p => `<div class="persona-selector-item" data-persona-id="${esc(p.id)}">${getAvatarHtml(p.avatar)}<div class="persona-selector-info"><div class="persona-selector-name-row"><span class="persona-selector-name">${esc(p.name)}</span>${p.role ? `<span class="persona-selector-role">${esc(p.role)}</span>` : ''}</div>${p.about ? `<span class="persona-selector-about">${esc(p.about)}</span>` : ''}</div></div>`).join('');
                 } else if (mode === 'workflows') {
                     const ww = await fetchParentWorkflows(parentPath);
                     const filtered = ww.filter(w => w.id !== workflowId);
@@ -239,7 +247,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     const emptyMsg = isGlobal ? 'No system-wide workflows. Add workflow files under <code>~/.local/share/openloop/workflows/</code>.' : 'No workflows in this instance.';
                     body.innerHTML = filtered.length === 0
                         ? `<div class="parent-section-empty">${emptyMsg}</div>`
-                        : filtered.map(w => `<div class="persona-selector-item workflow-selector-item" data-workflow-id="${escapeHtml(w.id)}"><span class="workflow-selector-icon">\u25CB</span><div class="persona-selector-info"><div class="persona-selector-name-row"><span class="wf-id-chip">[${escapeHtml(w.id)}]</span><span class="persona-selector-name">${escapeHtml(w.name)}</span></div>${w.desc ? `<span class="persona-selector-about">${escapeHtml(w.desc)}</span>` : ''}</div></div>`).join('');
+                        : filtered.map(w => `<div class="persona-selector-item workflow-selector-item" data-workflow-id="${esc(w.id)}"><span class="workflow-selector-icon">\u25CB</span><div class="persona-selector-info"><div class="persona-selector-name-row"><span class="wf-id-chip">[${esc(w.id)}]</span><span class="persona-selector-name">${esc(w.name)}</span></div>${w.desc ? `<span class="persona-selector-about">${esc(w.desc)}</span>` : ''}</div></div>`).join('');
                 }
             } catch (err) {
                 console.error('Failed to load parent instance data:', err);
@@ -272,19 +280,22 @@ document.addEventListener('DOMContentLoaded', function() {
     async function fetchInstances(isAutoRefresh = false) {
         refreshIdeasEngine(); // fire-and-forget — self-guarded, paints only the toolbar chip; must ride EVEN the early return below, or an open editor stales the lever for the whole session
         if (isAutoRefresh && (currentInlineEditor || expandedInstances.size > 0)) {
+            countdownChip.reset();
             return;
         }
 
         try {
             if (!isAutoRefresh) {
-                content.innerHTML = '<div class="loading">Loading instances...<div class="loading-hint">To launch an instance, run <code>openloop</code> from your project folder in the terminal</div><div class="loading-hint">Instances are launched by running <code>openloop</code> - launch button appears for stopped/unused instances</div></div>';
+                content.innerHTML = placeholderModule.html({ pose: 'loading', title: 'Loading…', hints: [launchHint] });
             }
 
             const response = await fetch('/api/instances');
             const data = await response.json();
 
+            console.assert(Array.isArray(data.instances), 'fetchInstances: .instances is contract-guaranteed (InstanceListResponse)');
             updateNotifBubble(data.instances || []);
-            updateRunningBubble(data.instances || []);
+            runningBadge.update(data.instances);
+            mountFleetSeat(fleetSeat, seatEpochMs(data.instances)); // same payload, same poll — the seat is the badge's how-long twin
 
             // Always render through the tree — it owns the empty state AND
             // the create-global cell, so the share is offerable even when no
@@ -293,11 +304,16 @@ document.addEventListener('DOMContentLoaded', function() {
             await Promise.all(tree.instances.map(instance => fetchPersonaCount(instance.fullPath)));
             await Promise.all(tree.instances.map(instance => fetchWorkflowCount(instance.fullPath)));
             renderTree(tree);
+            countdownChip.reset();
         } catch (error) {
             console.error('Failed to fetch instances:', error);
             console.error('Error details:', error.message, error.stack);
+            countdownChip.fail();
             if (!isAutoRefresh) {
-                content.innerHTML = `<div class="error">Failed to load instances: ${escapeHtml(error.message)}</div>`;
+                // msg passes raw — the kit escapes it once; a non-Error throw still states its reason
+                const reason = error instanceof Error ? error.message : String(error);
+                content.innerHTML = placeholderModule.html({ pose: 'fail', title: 'Failed to load instances', msg: reason, action: { label: 'Retry' } });
+                content.querySelector('.placeholder-action').addEventListener('click', () => fetchInstances(false));
             }
         }
     }
@@ -325,33 +341,31 @@ document.addEventListener('DOMContentLoaded', function() {
         fetchInstances();
     }
 
-    window.lifecycleAction = async function(action, encodedPath) {
+    // let, not a function declaration: the ISOLATED_RUN suite stubs and restores this binding.
+    let lifecycleAction = async function(action, encodedPath) {
         if (!confirm(confirmMessages[action])) return;
         try { await performLifecycle(action, encodedPath); }
         catch (e) { alert(`Could not ${action} instance — ${e.message}. Refreshing...`); fetchInstances(); }
     };
 
-    // Create-global button (the home page's last cell): the api provisions
-    // and starts the share worker; on success the page refreshes itself and
-    // the real global instance cell replaces this tile.
+    // Window-level by contract: the tile's inline onclick is behavior-frozen (delegating it is a ledger item).
     window.createGlobalShare = async function(btn) {
-        if (btn && btn.disabled) return;
-        const originalLabel = btn ? btn.textContent : null;
-        if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
+        if (!(btn instanceof HTMLButtonElement)) {
+            throw new Error('createGlobalShare: the Create button element is required — the busy state rides it');
+        }
+        if (btn.disabled) return;
+        const originalLabel = btn.textContent;
+        btn.disabled = true; btn.classList.add('busy'); btn.textContent = 'Creating…';
         try {
             const res = await fetch('/api/instances/global/create', { method: 'POST' });
             if (!res.ok) {
-                let reason = `server responded ${res.status}`;
-                try {
-                    const body = await res.json();
-                    if (body && body.reason) reason = body.reason;
-                } catch { /* non-JSON body — keep the status line */ }
-                throw new Error(reason);
+                const body = await res.json().catch(() => null); // non-JSON body — keep the status line
+                throw new Error(body?.reason || `server responded ${res.status}`);
             }
             fetchInstances(); // auto-refresh — the new instance lands last
         } catch (e) {
             alert(`Could not create the global project — ${e.message}.`);
-            if (btn) { btn.disabled = false; btn.textContent = originalLabel; }
+            btn.disabled = false; btn.classList.remove('busy'); btn.textContent = originalLabel;
         }
     };
 
@@ -373,7 +387,8 @@ document.addEventListener('DOMContentLoaded', function() {
         return 'Old logs cleaned.';
     }
 
-    window.cleanOldLogs = async function(encodedPath, bytes) {
+    // let, not a function declaration: the ISOLATED_RUN suite stubs and restores this binding.
+    let cleanOldLogs = async function(encodedPath, bytes) {
         if (cleaningPaths.has(encodedPath)) return;
         if (!confirm(cleanConfirmMessage(formatBytes(bytes)))) return;
         cleaningPaths.add(encodedPath);
@@ -515,7 +530,7 @@ document.addEventListener('DOMContentLoaded', function() {
         let familyInstances = [];
 
         if (tree.instances.length === 0) {
-            html += '<div class="empty-state">No instances found<div class="empty-hint">To launch an instance, run <code>openloop</code> from your project folder in the terminal</div></div>';
+            html += placeholderModule.html({ pose: 'empty', title: 'No instances found', hints: [launchHint] });
         }
 
         function flushFamily() {
@@ -560,25 +575,22 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function formatPath(path, parentPath) {
         if (!path) return '/';
-        if (!parentPath || parentPath === path) return escapeHtml(path);
+        if (!parentPath || parentPath === path) return esc(path);
         const suffix = path.slice(parentPath.length + 1); // skip the '/' separator
         const sharedPrefix = parentPath.length > 35
             ? '…/'
-            : escapeHtml(parentPath) + '/';
-        return `<span class="path-shared">${sharedPrefix}</span><span class="path-unique">${escapeHtml(suffix)}</span>`;
+            : esc(parentPath) + '/';
+        return `<span class="path-shared">${sharedPrefix}</span><span class="path-unique">${esc(suffix)}</span>`;
     }
 
     function renderActionStrip(configEnabled, processRunning, instancePath) {
-        const [btnLabel, btnClass, btnAction] = configEnabled
-            ? ['Disable', 'warn', 'disable']
-            : processRunning ? ['Stop', 'caution', 'stop'] : ['Delete', 'danger', 'delete'];
+        const [btnLabel, btnTone, btnAction] = configEnabled
+            ? ['Disable', 'calm', 'disable']
+            : processRunning ? ['Stop', 'warn', 'stop'] : ['Delete', 'danger', 'delete'];
         const dotClass = processRunning ? 'online' : 'offline';
-        // No inline handler: the path rides as data (attribute-escaped) and the
-        // delegated content listener resolves it — a path with a quote can't
-        // break out of a JS string, because there is no JS string.
         return `<div class="instance-action-strip">
             <span class="status-dot ${dotClass}"></span>
-            <button class="instance-action-btn ${btnClass}" data-action="${btnAction}" data-instance-path="${escapeHtml(instancePath)}">${btnLabel}</button>
+            <button class="btn instance-action-btn" data-tone="${btnTone}" data-size="sm" data-action="${btnAction}" data-instance-path="${esc(instancePath)}">${btnLabel}</button>
         </div>`;
     }
 
@@ -662,7 +674,7 @@ document.addEventListener('DOMContentLoaded', function() {
             <div class="instance-node ${instance.expanded ? 'expanded' : ''}"
                  role="treeitem"
                  aria-expanded="${instance.expanded}"
-                 data-path="${escapeHtml(instance.fullPath)}"
+                 data-path="${esc(instance.fullPath)}"
                  data-depth="${depth}"
                  style="--indent:${depth};--hue:${hue};--depth:${depth}">
                 <div class="instance-row" style="background-color: ${bgColor}">
@@ -670,12 +682,12 @@ document.addEventListener('DOMContentLoaded', function() {
                         <span class="instance-toggle">${instance.expanded ? '▾' : '▸'}</span>
                         <span class="instance-icon" style="color:${iconColor};-webkit-text-fill-color:${iconColor}">●</span>
                         <div class="instance-name-group">
-                            <span class="instance-name">${escapeHtml(instance.name)}</span><span class="info-icon" data-doc="instance" title="What is an instance?">ⓘ</span>
+                            <span class="instance-name">${esc(instance.name)}</span><span class="info-icon" data-doc="instance" title="What is an instance?">ⓘ</span>
                         </div>
                         ${headerRightHtml}
                     </div>
                     <div class="instance-path-row">
-                        <span class="instance-path" title="${escapeHtml(instance.fullPath)}">${pathHtml}</span>
+                        <span class="instance-path" title="${esc(instance.fullPath)}">${pathHtml}</span>
                     </div>
                     ${badgesRowHtml}
                     ${cellFooterHtml}
@@ -686,11 +698,6 @@ document.addEventListener('DOMContentLoaded', function() {
         `;
     }
 
-    // The "no global project yet" tile — LAST cell on the home page. Same
-    // amber language as the Global (system-wide) sections inside projects'
-    // expanded views; dashed because it doesn't exist yet. One button: mkdir
-    // the share, register + start the worker there (the api route), then the
-    // page refreshes itself and the real instance cell takes this slot.
     function renderCreateGlobalCell() {
         return `
             <div class="instance-family" style="--hue:38">
@@ -702,7 +709,7 @@ document.addEventListener('DOMContentLoaded', function() {
                                 <span class="instance-name">Global (system-wide)</span>
                             </div>
                             <div class="instance-action-strip">
-                                <button class="instance-action-btn warn"
+                                <button class="btn instance-action-btn" data-tone="accent" data-size="sm"
                                     onclick="event.stopPropagation(); createGlobalShare(this)">Create</button>
                             </div>
                         </div>
@@ -841,7 +848,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (existing) existing.remove();
 
         const errorsHtml = errors.length > 0
-            ? errors.map(e => `<li>${escapeHtml(e)}</li>`).join('')
+            ? errors.map(e => `<li>${esc(e)}</li>`).join('')
             : '<li>Workflow verification failed. Check workflow configuration.</li>';
 
         const panel = document.createElement('div');
@@ -873,8 +880,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 <span class="error-icon">✗</span>
                 Launch refused
             </div>
-            <ul><li>${escapeHtml(message)}</li></ul>
-            ${hint ? `<div class="error-hint">${escapeHtml(hint)}</div>` : ''}
+            <ul><li>${esc(message)}</li></ul>
+            ${hint ? `<div class="error-hint">${esc(hint)}</div>` : ''}
         `;
 
         const actionsDiv = launcher.querySelector('.launcher-actions');
@@ -929,14 +936,14 @@ document.addEventListener('DOMContentLoaded', function() {
             const timeStr = startDate.toLocaleTimeString() + ' ' + startDate.toLocaleDateString();
 
             return `
-                <div class="manual-workflow-node" data-run-id="${escapeHtml(w.id)}" data-instance-path="${escapeHtml(path)}">
+                <div class="manual-workflow-node" data-run-id="${esc(w.id)}" data-instance-path="${esc(path)}">
                     <div class="manual-workflow-header">
                         <span class="manual-workflow-status ${statusClass}" title="${w.status}">${statusIcon}</span>
-                        <span class="manual-workflow-workflow-id">${escapeHtml(w.workflow_id)}</span>
-                        <span class="manual-workflow-time">${escapeHtml(timeStr)}</span>
-                        <button class="manual-workflow-delete" data-run-id="${escapeHtml(w.id)}" data-instance-path="${escapeHtml(path)}" title="Remove">×</button>
+                        <span class="manual-workflow-workflow-id">${esc(w.workflow_id)}</span>
+                        <span class="manual-workflow-time">${esc(timeStr)}</span>
+                        <button class="manual-workflow-delete" data-run-id="${esc(w.id)}" data-instance-path="${esc(path)}" title="Remove">×</button>
                     </div>
-                    <div class="manual-workflow-ask">${escapeHtml(w.ask)}</div>
+                    <div class="manual-workflow-ask">${esc(w.ask)}</div>
                     ${w.output ? `<div class="manual-workflow-output">${renderLogContent(w.output)}</div>` : ''}
                 </div>
             `;
@@ -947,15 +954,15 @@ document.addEventListener('DOMContentLoaded', function() {
         closeManualWorkflowLauncher();
 
         const launcherHtml = `
-            <div class="manual-workflow-launcher" data-instance-path="${escapeHtml(instancePath)}" data-workflow-id="${escapeHtml(workflowId)}">
+            <div class="manual-workflow-launcher" data-instance-path="${esc(instancePath)}" data-workflow-id="${esc(workflowId)}">
                 <div class="launcher-header">
-                    <h3>Launch Workflow: ${escapeHtml(workflowName)}</h3>
+                    <h3>Launch Workflow: ${esc(workflowName)}</h3>
                     <button class="launcher-close-btn">&times;</button>
                 </div>
                 <div class="launcher-body">
                     <div class="form-group">
                         <label for="workflow-ask-input">Ask (task description):</label>
-                        <textarea id="workflow-ask-input" class="workflow-ask-input" rows="6" placeholder="Enter the task for this workflow...">${escapeHtml(workflowAsk)}</textarea>
+                        <textarea id="workflow-ask-input" class="workflow-ask-input" rows="6" placeholder="Enter the task for this workflow...">${esc(workflowAsk)}</textarea>
                     </div>
                     <div class="launcher-actions">
                         <button class="launcher-cancel-btn">Cancel</button>
@@ -1062,27 +1069,27 @@ document.addEventListener('DOMContentLoaded', function() {
         const pickerParentWorkflowsHtml = renderParentSectionsHtml(parentChain, 'workflows');
 
         const personasHtml = personas.map(p => `
-            <div class="persona-selector-item" data-persona-id="${escapeHtml(p.id)}">
+            <div class="persona-selector-item" data-persona-id="${esc(p.id)}">
                 ${getAvatarHtml(p.avatar)}
                 <div class="persona-selector-info">
                     <div class="persona-selector-name-row">
-                        <span class="persona-selector-name">${escapeHtml(p.name)}</span>
-                        ${p.role ? `<span class="persona-selector-role">${escapeHtml(p.role)}</span>` : ''}
+                        <span class="persona-selector-name">${esc(p.name)}</span>
+                        ${p.role ? `<span class="persona-selector-role">${esc(p.role)}</span>` : ''}
                     </div>
-                    ${p.about ? `<span class="persona-selector-about">${escapeHtml(p.about)}</span>` : ''}
+                    ${p.about ? `<span class="persona-selector-about">${esc(p.about)}</span>` : ''}
                 </div>
             </div>
         `).join('');
 
         const workflowsHtml = filteredWorkflows.map(w => `
-            <div class="persona-selector-item workflow-selector-item" data-workflow-id="${escapeHtml(w.id)}">
+            <div class="persona-selector-item workflow-selector-item" data-workflow-id="${esc(w.id)}">
                 <span class="workflow-selector-icon">○</span>
                 <div class="persona-selector-info">
                     <div class="persona-selector-name-row">
-                        <span class="wf-id-chip">[${escapeHtml(w.id)}]</span>
-                        <span class="persona-selector-name">${escapeHtml(w.name)}</span>
+                        <span class="wf-id-chip">[${esc(w.id)}]</span>
+                        <span class="persona-selector-name">${esc(w.name)}</span>
                     </div>
-                    ${w.desc ? `<span class="persona-selector-about">${escapeHtml(w.desc)}</span>` : ''}
+                    ${w.desc ? `<span class="persona-selector-about">${esc(w.desc)}</span>` : ''}
                 </div>
             </div>
         `).join('');
@@ -1245,9 +1252,9 @@ document.addEventListener('DOMContentLoaded', function() {
     function renderLogContent(text, truncateThreshold = 300) {
         const copyBtn = '<button class="log-copy-btn" title="Copy text"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>';
         if (text.length > truncateThreshold) {
-            return `${copyBtn}<div class="log-bubble-content truncated">${escapeHtml(text)}</div><span class="log-expand-btn">show more</span>`;
+            return `${copyBtn}<div class="log-bubble-content truncated">${esc(text)}</div><span class="log-expand-btn">show more</span>`;
         }
-        return `${copyBtn}<div class="log-bubble-content">${escapeHtml(text)}</div>`;
+        return `${copyBtn}<div class="log-bubble-content">${esc(text)}</div>`;
     }
 
     function renderPersonaLogsHtml(logs, personaId) {
@@ -1265,7 +1272,7 @@ document.addEventListener('DOMContentLoaded', function() {
             log.msg.parents.forEach(p => {
                 inputBubbles.push(`
                     <div class="log-bubble context">
-                        <span class="log-bubble-subtitle">Context from ${escapeHtml(p.id)}</span>
+                        <span class="log-bubble-subtitle">Context from ${esc(p.id)}</span>
                         ${renderLogContent(p.text)}
                     </div>
                 `);
@@ -1274,7 +1281,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (log.msg.input) {
                 inputBubbles.push(`
                     <div class="log-bubble input">
-                        <span class="log-bubble-subtitle">INPUT MESSAGE${log.workflowId ? ` (${escapeHtml(log.workflowId)})` : ''}</span>
+                        <span class="log-bubble-subtitle">INPUT MESSAGE${log.workflowId ? ` (${esc(log.workflowId)})` : ''}</span>
                         ${renderLogContent(log.msg.input)}
                     </div>
                 `);
@@ -1288,7 +1295,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     <span class="log-bubble-subtitle">output</span>
                     ${renderLogContent(log.msg.output || '(empty)')}
                 </div>
-                <div class="log-duration">took ${log.took}s</div>
+                ${runTimerKit.html({ took: log.took })}
             </div>
         `;
         }).join('');
@@ -1311,7 +1318,7 @@ document.addEventListener('DOMContentLoaded', function() {
             log.msg.parents.forEach(p => {
                 inputBubbles.push(`
                     <div class="log-bubble context">
-                        <span class="log-bubble-subtitle">Context from ${escapeHtml(p.id)}</span>
+                        <span class="log-bubble-subtitle">Context from ${esc(p.id)}</span>
                         ${renderLogContent(p.text)}
                     </div>
                 `);
@@ -1320,7 +1327,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (log.msg.input) {
                 inputBubbles.push(`
                     <div class="log-bubble input">
-                        <span class="log-bubble-subtitle">INPUT MESSAGE${log.workflowId ? ` (${escapeHtml(log.workflowId)})` : ''}</span>
+                        <span class="log-bubble-subtitle">INPUT MESSAGE${log.workflowId ? ` (${esc(log.workflowId)})` : ''}</span>
                         ${renderLogContent(log.msg.input)}
                     </div>
                 `);
@@ -1335,7 +1342,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     <span class="log-bubble-subtitle">output</span>
                     ${renderLogContent(log.msg.output || '(empty)')}
                 </div>
-                <div class="log-duration">took ${log.took}s</div>
+                ${runTimerKit.html({ took: log.took })}
             </div>
         `;
         }).join('');
@@ -1413,12 +1420,6 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    function escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML.replace(/"/g, '&quot;'); // attribute-safe too — ids/names land in data-* slots
-    }
-
     function parsePersonaRef(input) {
         if (input.startsWith(':')) {
             return { id: input, isRW: false };
@@ -1446,7 +1447,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (!avatar) {
             return '<span class="persona-icon">○</span>';
         }
-        return `<img class="persona-avatar" src="${escapeHtml(avatar)}" alt="" onerror="this.outerHTML='<span class=\\'persona-icon\\'>○</span>'">`;
+        return `<img class="persona-avatar" src="${esc(avatar)}" alt="" onerror="this.outerHTML='<span class=\\'persona-icon\\'>○</span>'">`;
     }
 
     function getPersonaStats(path, personaId) {
@@ -1462,20 +1463,20 @@ document.addEventListener('DOMContentLoaded', function() {
             <div class="persona-node"
                  role="treeitem"
                  draggable="true"
-                 data-instance-path="${escapeHtml(path)}"
-                 data-persona-id="${escapeHtml(p.id)}"
-                 data-persona-name="${escapeHtml(p.name)}">
+                 data-instance-path="${esc(path)}"
+                 data-persona-id="${esc(p.id)}"
+                 data-persona-name="${esc(p.name)}">
                 <span class="persona-grip" title="Drag to workflow">⋮⋮</span>
                 ${getAvatarHtml(p.avatar)}
-                <span class="persona-label">${escapeHtml(p.name)}</span>
-                <span class="persona-role">${escapeHtml(p.role || '')}</span>
-                <div class="persona-stats" data-persona-id="${escapeHtml(p.id)}">
+                <span class="persona-label">${esc(p.name)}</span>
+                <span class="persona-role">${esc(p.role || '')}</span>
+                <div class="persona-stats" data-persona-id="${esc(p.id)}">
                     <span class="stat-errors" title="Errors">${stat.errors}</span>
                     <span class="stat-success" title="Success">${stat.success}</span>
                     <span class="stat-total">/ ${stat.total}</span>
                 </div>
-                <button class="persona-knowledge-btn" data-persona-id="${escapeHtml(p.id)}" data-persona-name="${escapeHtml(p.name)}" data-instance-path="${escapeHtml(path)}" title="Knowledge files"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
-                <button class="persona-logs-btn" data-persona-id="${escapeHtml(p.id)}" data-persona-name="${escapeHtml(p.name)}" title="View logs">→</button>
+                <button class="persona-knowledge-btn" data-persona-id="${esc(p.id)}" data-persona-name="${esc(p.name)}" data-instance-path="${esc(path)}" title="Knowledge files"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
+                <button class="persona-logs-btn" data-persona-id="${esc(p.id)}" data-persona-name="${esc(p.name)}" title="View logs">→</button>
             </div>
         `}).join('');
     }
@@ -1486,16 +1487,16 @@ document.addEventListener('DOMContentLoaded', function() {
         const launchPath = launchContextPath || path;
         return workflows.map(w => `
             <div class="workflow-node"
-                 data-instance-path="${escapeHtml(path)}"
-                 data-workflow-id="${escapeHtml(w.id)}">
+                 data-instance-path="${esc(path)}"
+                 data-workflow-id="${esc(w.id)}">
                 <span class="workflow-icon">○</span>
                 <div class="workflow-content">
                     <div class="workflow-id-row">
-                        <span class="workflow-id">${escapeHtml(w.id)}</span><span class="info-icon" data-doc="workflow" title="What is a workflow?">ⓘ</span>
+                        <span class="workflow-id">${esc(w.id)}</span><span class="info-icon" data-doc="workflow" title="What is a workflow?">ⓘ</span>
                     </div>
-                    <span class="workflow-label">${escapeHtml(w.name)}</span>
-                    <span class="workflow-desc">${escapeHtml(w.desc || '')}</span>
-                    <button class="workflow-launch-btn" data-instance-path="${escapeHtml(launchPath)}" data-workflow-id="${escapeHtml(w.id)}" data-workflow-name="${escapeHtml(w.name)}" data-workflow-ask="${escapeHtml(w.ask || '')}" title="Launch workflow manually">▶ Launch</button>
+                    <span class="workflow-label">${esc(w.name)}</span>
+                    <span class="workflow-desc">${esc(w.desc || '')}</span>
+                    <button class="workflow-launch-btn" data-instance-path="${esc(launchPath)}" data-workflow-id="${esc(w.id)}" data-workflow-name="${esc(w.name)}" data-workflow-ask="${esc(w.ask || '')}" title="Launch workflow manually">▶ Launch</button>
                 </div>
             </div>
         `).join('');
@@ -1509,10 +1510,10 @@ document.addEventListener('DOMContentLoaded', function() {
                         <span>Personas</span>
                         <div class="subview-search-wrapper">
                             <svg class="subview-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
-                            <input class="subview-search" type="text" placeholder="Filter…" data-filter="personas" data-instance-path="${escapeHtml(path)}" aria-label="Filter personas" autocomplete="off" spellcheck="false">
+                            <input class="subview-search" type="text" placeholder="Filter…" data-filter="personas" data-instance-path="${esc(path)}" aria-label="Filter personas" autocomplete="off" spellcheck="false">
                         </div>
                     </div>
-                    <button class="add-item-btn" data-action="create-persona" data-instance-path="${escapeHtml(path)}">+ Add Persona</button>
+                    <button class="add-item-btn" data-action="create-persona" data-instance-path="${esc(path)}">+ Add Persona</button>
                     <div class="persona-list">${personasHtml}</div>
                     ${renderParentSectionsHtml(getParentChain(path), 'personas', path)}
                 </div>
@@ -1521,15 +1522,15 @@ document.addEventListener('DOMContentLoaded', function() {
                         <span>Workflows</span>
                         <div class="subview-search-wrapper">
                             <svg class="subview-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
-                            <input class="subview-search" type="text" placeholder="Filter…" data-filter="workflows" data-instance-path="${escapeHtml(path)}" aria-label="Filter workflows" autocomplete="off" spellcheck="false">
+                            <input class="subview-search" type="text" placeholder="Filter…" data-filter="workflows" data-instance-path="${esc(path)}" aria-label="Filter workflows" autocomplete="off" spellcheck="false">
                         </div>
                     </div>
-                    <button class="add-item-btn" data-action="create-workflow" data-instance-path="${escapeHtml(path)}">+ Add Workflow</button>
+                    <button class="add-item-btn" data-action="create-workflow" data-instance-path="${esc(path)}">+ Add Workflow</button>
                     <div class="workflow-list">${workflowsHtml}</div>
                     ${renderParentSectionsHtml(getParentChain(path), 'workflows', path)}
                     <div class="manual-workflows-section">
-                        <div class="subview-header">Manual Workflows <button class="text-btn manual-workflows-refresh" data-instance-path="${escapeHtml(path)}">Refresh</button></div>
-                        <div class="manual-workflows-list" data-instance-path="${escapeHtml(path)}">
+                        <div class="subview-header">Manual Workflows <button class="text-btn manual-workflows-refresh" data-instance-path="${esc(path)}">Refresh</button></div>
+                        <div class="manual-workflows-list" data-instance-path="${esc(path)}">
                             <div class="loading-manual-workflows">Loading...</div>
                         </div>
                     </div>
@@ -1553,43 +1554,40 @@ document.addEventListener('DOMContentLoaded', function() {
     let ideaDrafts = {};    // instance path → { text, workflowId } — saved only with a workflow choice; survives the 30s grid re-render
     let ideaWorkflows = {}; // instance path → own workflows (undefined = not fetched yet)
 
-    // ── Project ideas hold — the per-cell lever. The old ideas-link slot, turned split control:
-    //    [💡 Ideas] holds/releases THIS project's ideas, [↗] opens the queue deep-linked to it.
-    function ideasToggleTitle(paused) {
-        return paused
-            ? "This project's ideas are held — no new turns for them until resumed; a turn already running finishes first. Other projects keep rotating. Click to resume."
-            : "Hold this project's ideas — no new turns for them until resumed; other projects keep rotating. Click to hold.";
-    }
+    // ── The ideas lever (idealever.js) — one pause/play pill, machine-wide or per project ──
+    /** @typedef {{ html: (o: object) => string, mount: (el: HTMLElement, o: object) => { update: (s: { held: boolean }) => void }, alertText: (action: string, scope: string, reason: string) => string }} IdeaLeverGlobal */
+    const ideaLever = /** @type {Window & { OpenLoopIdeaLever: IdeaLeverGlobal }} */ (/** @type {unknown} */ (window)).OpenLoopIdeaLever;
+    if (!ideaLever) throw new Error('app: idealever.js failed to load — the ideas levers are required wiring, not an optional skin');
+    const projectLeverOpts = { scope: 'project', label: 'Ideas', identity: ideaBulbSvg };
 
+    // ── Project ideas hold — the per-cell lever: [💡 Ideas] holds/releases this project's ideas, [↗] opens the queue deep-linked to it ──
     function getIdeasControlHtml(instance) {
+        console.assert(typeof instance.fullPath === 'string' && instance.fullPath !== '', 'getIdeasControlHtml: the lever POSTs and deep-links ride instance.fullPath (InstanceListResponse)');
         const paused = instance.ideasPaused === true;
-        return `<span class="ideas-control${paused ? ' paused' : ''}">
-            <button type="button" class="ideas-toggle" data-instance-path="${escapeHtml(instance.fullPath)}"
-                aria-pressed="${paused}" title="${ideasToggleTitle(paused)}">${ideaBulbSvg} <span class="ideas-toggle-label">${paused ? 'Ideas ⏸' : 'Ideas'}</span></button>
+        const lever = ideaLever.html({ ...projectLeverOpts, cls: 'ideas-toggle', held: paused, data: { 'instance-path': instance.fullPath } });
+        return `<span class="ideas-control${paused ? ' paused' : ''}">${lever}
             <a class="ideas-queue-link" href="/ideas.html?instance=${encodeURIComponent(instance.fullPath)}" target="_blank" rel="noopener noreferrer"
                 title="This project's ideas in the machine-wide queue (opens in a new tab)">↗</a>
         </span>`;
     }
 
-    function paintIdeasToggle(btn, paused) {
-        btn.setAttribute('aria-pressed', String(paused));
-        btn.title = ideasToggleTitle(paused);
-        const label = btn.querySelector('.ideas-toggle-label');
-        if (label) label.textContent = paused ? 'Ideas ⏸' : 'Ideas';
-        btn.closest('.ideas-control')?.classList.toggle('paused', paused);
-    }
-
     async function refreshProjectIdeas(btn) {
+        console.assert(Boolean(btn.dataset.instancePath), 'refreshProjectIdeas: the POST target rides as data-instance-path (getIdeasControlHtml paints it)');
+        // the split pill tints as one unit (it must tint the ↗ half too) — the wrapper is required anatomy, not optional chrome
+        const wrap = btn.closest('.ideas-control');
+        if (!(wrap instanceof HTMLElement)) throw new Error('app: the ideas lever must sit inside its .ideas-control wrapper');
         try {
             const response = await fetch(`/api/instances/${encodeURIComponent(btn.dataset.instancePath)}/ideas/engine`);
             if (!response.ok) return;
             const data = await response.json();
             if (typeof data.paused !== 'boolean') return;
-            paintIdeasToggle(btn, data.paused);
+            ideaLever.mount(btn, projectLeverOpts).update({ held: data.paused });
+            wrap.classList.toggle('paused', data.paused);
         } catch { /* keep the last paint — the 30s cycle re-renders from the instance list */ }
     }
 
     async function toggleProjectIdeas(btn) {
+        console.assert(Boolean(btn.dataset.instancePath), 'toggleProjectIdeas: the POST target rides as data-instance-path (getIdeasControlHtml paints it)');
         if (btn.disabled) return;
         btn.disabled = true;
         const action = btn.getAttribute('aria-pressed') === 'true' ? 'resume' : 'pause';
@@ -1603,7 +1601,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             await refreshProjectIdeas(btn); // repaint from the server — a fast second click must not read a stale aria-pressed
         } catch (e) {
-            alert(`Could not ${action === 'pause' ? 'hold' : 'resume'} this project's ideas — ${e.message}. Nothing changed.`);
+            alert(ideaLever.alertText(action, 'project', e instanceof Error ? e.message : String(e)));
         } finally {
             btn.disabled = false;
         }
@@ -1611,8 +1609,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function ideaCaptureRowHtml(path) {
         const draft = ideaDrafts[path];
-        return `<div class="idea-capture${draft?.text ? ' open' : ''}" data-instance-path="${escapeHtml(path)}">
-            ${ideaBulbSvg}<textarea class="idea-text" rows="2" placeholder="Type a raw idea…" aria-label="Raw idea for ${escapeHtml(path)}">${escapeHtml(draft?.text ?? '')}</textarea>
+        return `<div class="idea-capture${draft?.text ? ' open' : ''}" data-instance-path="${esc(path)}">
+            ${ideaBulbSvg}<textarea class="idea-text" rows="2" placeholder="Type a raw idea…" aria-label="Raw idea for ${esc(path)}">${esc(draft?.text ?? '')}</textarea>
             <div class="idea-actions">${ideaWorkflowPickerHtml(path, draft?.workflowId)}${ideaSubmitBtnHtml(path)}</div>
             <span class="idea-saved-note" aria-live="polite">✓ Queued</span>
             <div class="idea-error" hidden></div>
@@ -1621,15 +1619,15 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function ideaPickerLabelHtml(selected) {
         if (!selected) return '<span class="idea-picker-placeholder">Workflow…</span>';
-        return `<span class="wf-id-chip">[${escapeHtml(selected.id)}]</span> ${escapeHtml(selected.name)}`;
+        return `<span class="wf-id-chip">[${esc(selected.id)}]</span> ${esc(selected.name)}`;
     }
 
     function ideaWorkflowItemHtml(w, selectedId) {
         const on = w.id === selectedId;
         return `<div class="idea-picker-item${on ? ' selected' : ''}" role="option" aria-selected="${on}"
-            data-workflow-id="${escapeHtml(w.id)}" tabindex="-1">
-            <span class="idea-picker-name"><span class="wf-id-chip">[${escapeHtml(w.id)}]</span> ${escapeHtml(w.name)}</span>
-            ${w.desc ? `<span class="idea-picker-desc">${escapeHtml(w.desc)}</span>` : ''}
+            data-workflow-id="${esc(w.id)}" tabindex="-1">
+            <span class="idea-picker-name"><span class="wf-id-chip">[${esc(w.id)}]</span> ${esc(w.name)}</span>
+            ${w.desc ? `<span class="idea-picker-desc">${esc(w.desc)}</span>` : ''}
         </div>`;
     }
 
@@ -1641,7 +1639,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const list = known ?? []; // undefined = not fetched yet → empty listbox; openIdeaComposer's fetch re-renders it
         const selected = list.find(w => w.id === selectedId);
         const items = list.map(w => ideaWorkflowItemHtml(w, selectedId)).join('');
-        return `<div class="idea-picker" data-value="${escapeHtml(selected?.id ?? '')}">
+        return `<div class="idea-picker" data-value="${esc(selected?.id ?? '')}">
             <button type="button" class="idea-picker-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Workflow to run for this idea">
                 <span class="idea-picker-label">${ideaPickerLabelHtml(selected)}</span>
                 <svg class="idea-picker-chevron" width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -1805,69 +1803,29 @@ document.addEventListener('DOMContentLoaded', function() {
         lastNotifTotal = total;
     }
 
-    const runningBadgeLabelCap = 99;
-    let lastRunningTotal = 0;
-
-    function runningBreakdown(instances) {
-        return instances.reduce((acc, d) => ({
-            workflows: acc.workflows + (d.state?.activeRunningWorkflows || 0),
-            manual: acc.manual + (d.manualActive || 0),
-            runs: acc.runs + (d.runningGraphRuns || 0) + (d.runningSessionRuns || 0)
-        }), { workflows: 0, manual: 0, runs: 0 });
-    }
-
-    function runningTooltip(b, total) {
-        return `Running tasks: ${total}
-${b.workflows} workflows · ${b.manual} manual · ${b.runs} graph & convo runs
-updates with the instance list, every ${instancePollSeconds} s`;
-    }
-
-    function popOnce(el) {
-        el.classList.remove('badge-pop');
-        void el.offsetWidth;
-        el.classList.add('badge-pop');
-    }
-
-    function updateRunningBubble(instances) {
-        const badge = document.getElementById('running-badge');
-        const count = document.getElementById('running-count');
-        if (!badge || !count) return;
-        const b = runningBreakdown(instances);
-        const total = b.workflows + b.manual + b.runs;
-        badge.title = runningTooltip(b, total);
-        const label = total > runningBadgeLabelCap ? runningBadgeLabelCap + '+' : String(total);
-        if (count.textContent !== label) count.textContent = label;
-        badge.classList.toggle('is-running', total > 0);
-        if (total > 0 && lastRunningTotal === 0) popOnce(badge);
-        lastRunningTotal = total;
-    }
-
     // ── Ideas engine pause — the machine-level lever ("no new turns"; a turn in flight finishes) ──
-    const ideasEngineBtn = document.getElementById('ideas-engine-btn');
-    const ideasEngineLabel = document.getElementById('ideas-engine-label');
+    const ideasEngineFound = document.getElementById('ideas-engine-btn');
+    if (!(ideasEngineFound instanceof HTMLButtonElement)) throw new Error('app: #ideas-engine-btn missing — the engine lever is required markup');
+    const ideasEngineBtn = ideasEngineFound; // the rebinding carries the guard-narrowed type into closures (tsc resets instanceof narrowing in functions)
     let ideasEngineKnown = false; // unknown until the first fetch lands — the button stays hidden
+    const engineLever = ideaLever.mount(ideasEngineBtn, { scope: 'machine', label: 'Ideas' });
 
-    function paintIdeasEngine(paused) {
-        if (!ideasEngineBtn || !ideasEngineLabel) return;
-        ideasEngineBtn.hidden = false;
-        ideasEngineKnown = true;
-        ideasEngineBtn.setAttribute('aria-pressed', String(paused));
-        ideasEngineLabel.textContent = paused ? 'Ideas paused' : 'Ideas';
-        ideasEngineBtn.title = paused
-            ? 'Ideas engine paused on this machine — no new turns start; a turn already running finishes first. Click to resume.'
-            : 'Ideas engine — tends the machine-wide idea queue 24/7. Click to pause (no new turns start; a running turn finishes first).';
+    // TODO: dedicated 30 s engine-flag timer + visibilitychange refresh + BroadcastChannel('openloop-engine') cross-tab convergence — Tanya's UX spec §8.5; mount()'s update() is the subscribable entry.
+    async function refreshIdeasEngine() {
+        try {
+            const data = await engineFlag();
+            ideasEngineKnown = true;
+            ideasEngineBtn.hidden = false;
+            engineLever.update({ held: data.paused });
+        } catch { /* keep the last paint — the 30s cycle retries */ }
     }
 
-    // TODO: dedicated 30 s engine-flag timer + visibilitychange refresh + BroadcastChannel('openloop-engine') cross-tab convergence — Tanya's UX spec §8.5.
-    async function refreshIdeasEngine() {
-        if (!ideasEngineBtn) return;
-        try {
-            const response = await fetch('/api/ideas/engine');
-            if (!response.ok) return;
-            const data = await response.json();
-            if (typeof data.paused !== 'boolean') return;
-            paintIdeasEngine(data.paused);
-        } catch { /* keep the last paint — the 30s cycle retries */ }
+    async function engineFlag() {
+        const response = await fetch('/api/ideas/engine');
+        if (!response.ok) throw new Error('engine flag unavailable');
+        const data = await response.json();
+        if (typeof data.paused !== 'boolean') throw new Error('malformed engine flag');
+        return data;
     }
 
     async function toggleIdeasEngine() {
@@ -1884,13 +1842,13 @@ updates with the instance list, every ${instancePollSeconds} s`;
             }
             await refreshIdeasEngine();
         } catch (e) {
-            alert(`Could not ${action} the ideas engine — ${e.message}.`);
+            alert(ideaLever.alertText(action, 'machine', e instanceof Error ? e.message : String(e)));
         } finally {
             ideasEngineBtn.disabled = false;
         }
     }
 
-    ideasEngineBtn?.addEventListener('click', toggleIdeasEngine);
+    ideasEngineBtn.addEventListener('click', toggleIdeasEngine);
 
     function getPersonaCountHtml(path, state, totalFromFetch) {
         const total = totalFromFetch !== undefined ? totalFromFetch : (personaCache[path] !== undefined ? personaCache[path] : 0);
@@ -1946,7 +1904,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
         if (!bytes) return '';
         const state = instance.needsClean ? 'over' : (bytes >= dbWatchBytes ? 'watch' : '');
         const label = formatBytes(bytes);
-        const pill = `<span class="db-size ${state}" title="${escapeHtml(dbSizeTooltip(bytes, instance.needsClean))}"
+        const pill = `<span class="db-size ${state}" title="${esc(dbSizeTooltip(bytes, instance.needsClean))}"
             aria-label="Database size ${label}"><span class="db-size-label">DB:</span><span class="db-size-value">${label}</span></span>`;
         return `<span class="db-size-cluster">${pill}${getCleanBtnHtml(instance, bytes)}</span>`;
     }
@@ -1955,8 +1913,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
         if (!instance.needsClean) return '';
         const enc = encodeURIComponent(instance.fullPath);
         const inFlight = cleaningPaths.has(enc);
-        // Same data-* contract as the lifecycle buttons — no inline JS carrying a path.
-        return `<button class="instance-action-btn danger clean-btn" data-instance-path="${escapeHtml(instance.fullPath)}" data-bytes="${escapeHtml(bytes)}"${inFlight ? ' disabled' : ''}
+        return `<button class="btn instance-action-btn clean-btn${inFlight ? ' busy' : ''}" data-tone="danger" data-size="sm" data-instance-path="${esc(instance.fullPath)}" data-bytes="${esc(bytes)}"${inFlight ? ' disabled' : ''}
             aria-label="Clean logs older than 1 month">${inFlight ? 'Cleaning…' : 'Clean'}</button>`;
     }
 
@@ -2057,40 +2014,77 @@ updates with the instance list, every ${instancePollSeconds} s`;
         }
     }
 
+    /** @typedef {{ start: () => void, reset: () => void, fail: () => void }} ChipClock */
+    /** @typedef {(el: HTMLElement, seconds: number, opts?: object) => ChipClock} ChipFactory */
+    /** @type {ChipClock} */ let countdownChip;
+
+    if (!(refreshBtn instanceof HTMLButtonElement)) throw new Error('app: #refreshBtn chip missing — the countdown chip is required markup');
+    const chipBtn = refreshBtn;
+
+    const chipTitle = `Refresh now · auto-refreshes every ${instancePollSeconds}s`;
+    const chipFailTitle = `Couldn't refresh — retrying every ${instancePollSeconds}s`;
+
+    /** @param {HTMLElement | null} chip @param {HTMLElement | null} digits @returns {ChipClock} */
+    function makeCountdownChip(chip, digits) {
+        const factory = /** @type {Window & { OpenLoopCountdown: ChipFactory }} */ (/** @type {unknown} */ (window)).OpenLoopCountdown;
+        if (!factory) throw new Error('app: countdown.js failed to load — the poll chip is required wiring, not an optional skin');
+        if (!(chip instanceof HTMLButtonElement) || !(digits instanceof HTMLElement)) throw new Error('app: countdown-chip markup missing — button and .countdown-chip-digits are required');
+        const cd = factory(chip, instancePollSeconds, {
+            digits: digits,
+            onZero: () => fetchInstances(true),
+            isPaused: () => !!currentInlineEditor,
+            title: chipTitle,
+            failTitle: chipFailTitle
+        });
+        cd.start();
+        chip.addEventListener('click', manualRefresh);
+        return cd;
+    }
+
     function startAutoRefresh() {
-        setInterval(() => fetchInstances(true), instancePollSeconds * 1000); // page-lifetime — never stopped
-        startCountdown();
+        countdownChip = makeCountdownChip(chipBtn, document.getElementById('refreshCountdown'));
     }
 
-    // TODO: migrate this trio onto OpenLoopCountdown (Public/countdown.js) — kills the duplication, the six-paints-per-five-seconds off-by-one, and the interval/ticker drift in one sweep.
-    function updateCountdown() {
-        const el = document.getElementById('refreshCountdown');
-        if (!el) return;
-        if (currentInlineEditor) {
-            el.textContent = '--';
-            el.classList.add('paused');
-            el.classList.remove('warning');
-            return;
-        }
-        el.classList.remove('paused');
-        el.textContent = countdownValue + 's';
-        el.classList.toggle('warning', countdownValue <= 10);
-        countdownValue--;
-        if (countdownValue < 0) countdownValue = instancePollSeconds;
+    // ── running-tasks badge — the shared OpenLoopRunningBadge (runningbadge.js); this page's copy is retired ──
+    /** @typedef {{ update: (instances: object[]) => void }} RunningBadgeHandle */
+    /** @typedef {{ mount: (el: HTMLElement, opts: { pollSeconds: number }) => RunningBadgeHandle }} RunningBadgeFactory */
+    /** @type {RunningBadgeHandle} */ let runningBadge;
+
+    function makeRunningBadge() {
+        const factory = /** @type {Window & { OpenLoopRunningBadge: RunningBadgeFactory }} */ (/** @type {unknown} */ (window)).OpenLoopRunningBadge;
+        if (!factory) throw new Error('app: runningbadge.js failed to load — the running badge is required wiring, not an optional skin');
+        const badge = document.getElementById('running-badge');
+        if (!(badge instanceof HTMLElement)) throw new Error('app: #running-badge missing — the running badge is required markup');
+        return factory.mount(badge, { pollSeconds: instancePollSeconds }); // fleet view — no scope on the home page
     }
 
-    function startCountdown() {
-        countdownValue = instancePollSeconds;
-        updateCountdown();
-        setInterval(updateCountdown, countdownTickMs); // page-lifetime — never stopped
+    // ── fleet run-timer seat — the header's how-long twin of the badge; rides fetchInstances' own poll ──
+    /** @type {HTMLElement} */ let fleetSeat;
+
+    function makeFleetSeat() {
+        const el = document.getElementById('running-timer');
+        if (!(el instanceof HTMLElement)) throw new Error('app: #running-timer missing — the run timer seat is required markup');
+        return el;
     }
 
-    function resetCountdown() {
-        countdownValue = instancePollSeconds;
-        updateCountdown();
+    // the seat's epoch: the earliest runningSinceUnixMs across the fleet — nil-propagating, never epoch 0
+    // TODO: third consumer of this scope-min → promote beside the kit (two page seats today)
+    /** @param {{runningSinceUnixMs?: number|null}[]} instances @returns {number|null} */
+    const seatEpochMs = instances => {
+        const epochs = instances.map(i => i.runningSinceUnixMs).filter(e => typeof e === 'number' && isFinite(e));
+        console.assert(epochs.every(e => e > 0),
+            'seatEpochMs: the wire carries real epoch ms — 0 would mount a live "running since 1970" seat, the lie the kit guards catch');
+        return epochs.length ? Math.min(.../** @type {number[]} */ (epochs)) : null; // the filter's typeof guard owns the narrowing; checkJs needs it said once
+    };
+
+    // Explicit opts always — a bare mount would resurrect the seat's own stale data-epoch-ms on live→idle.
+    /** @param {HTMLElement} el @param {number|null} epochMs */
+    function mountFleetSeat(el, epochMs) {
+        runTimerKit.mount(el, epochMs != null ? { epochMs } : {});
     }
 
-    refreshBtn.addEventListener('click', () => {
+    async function manualRefresh() {
+        chipBtn.disabled = true;
         personaCache = {};
         workflowCache = {};
         instanceStateCache = {};
@@ -2099,9 +2093,9 @@ updates with the instance list, every ${instancePollSeconds} s`;
         instanceWorkflows = {};
         parentInstanceData = {};
         closeInlinePersonaEditor();
-        resetCountdown();
-        fetchInstances();
-    });
+        await fetchInstances();
+        chipBtn.disabled = false;
+    }
     
     content.addEventListener('click', (e) => {
         if (currentInlineEditor && currentInlineEditor.contains(e.target)) {
@@ -2110,20 +2104,25 @@ updates with the instance list, every ${instancePollSeconds} s`;
 
         document.querySelectorAll('.idea-picker.open').forEach(p => { if (!p.contains(e.target)) closeIdeaPicker(p); });
 
-        // Lifecycle buttons (Disable/Stop/Delete) and the Clean button carry
-        // their target as data-*; this one delegated listener replaces inline
-        // onclick handlers, so a path with a quote is just data, never code.
         const lifecycleBtn = e.target.closest('.instance-action-btn[data-action]');
         if (lifecycleBtn) {
             e.stopPropagation();
-            window.lifecycleAction(lifecycleBtn.dataset.action, encodeURIComponent(lifecycleBtn.dataset.instancePath));
+            const { action, instancePath } = lifecycleBtn.dataset;
+            if (!instancePath || !(action in confirmMessages)) {
+                throw new Error('instance action button broke its data-action/data-instance-path contract — markup drift');
+            }
+            lifecycleAction(action, encodeURIComponent(instancePath));
             return;
         }
 
         const cleanBtn = e.target.closest('.clean-btn');
         if (cleanBtn) {
             e.stopPropagation();
-            window.cleanOldLogs(encodeURIComponent(cleanBtn.dataset.instancePath), Number(cleanBtn.dataset.bytes));
+            const bytes = Number(cleanBtn.dataset.bytes);
+            if (!cleanBtn.dataset.instancePath || !Number.isInteger(bytes) || bytes <= 0) {
+                throw new Error('clean button broke its data-instance-path/data-bytes contract — markup drift');
+            }
+            cleanOldLogs(encodeURIComponent(cleanBtn.dataset.instancePath), bytes);
             return;
         }
 
@@ -2348,8 +2347,10 @@ updates with the instance list, every ${instancePollSeconds} s`;
         }
     });
 
-    fetchInstances();
     startAutoRefresh();
+    runningBadge = makeRunningBadge(); // before the first fetch — fetchInstances already feeds it
+    fleetSeat = makeFleetSeat(); // same order, same reason — the seat rides the badge's feed
+    fetchInstances();
 
     async function fetchMarkdown(filename) {
         const langResponse = await fetch(`/docs/${filename}.${currentLang}.md`);
@@ -2534,7 +2535,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
             };
 
             const avatarPreviewHtml = persona.avatar
-                ? `<img class="avatar-preview-img" src="${escapeHtml(persona.avatar)}" alt="" onerror="this.outerHTML='<span class=\\'avatar-preview-placeholder\\'>○</span>'">`
+                ? `<img class="avatar-preview-img" src="${esc(persona.avatar)}" alt="" onerror="this.outerHTML='<span class=\\'avatar-preview-placeholder\\'>○</span>'">`
                 : '<span class="avatar-preview-placeholder">○</span>';
 
             const editorHtml = `
@@ -2542,24 +2543,24 @@ updates with the instance list, every ${instancePollSeconds} s`;
                     <button class="persona-editor-close" title="Close">&times;</button>
                     <div class="persona-field">
                         <label>Name</label>
-                        <input type="text" class="persona-input" data-field="name" value="${escapeHtml(persona.name || '')}">
+                        <input type="text" class="persona-input" data-field="name" value="${esc(persona.name || '')}">
                     </div>
                     <div class="persona-field avatar-field">
                         <label>Avatar</label>
                         <div class="avatar-input-row">
                             <div class="avatar-preview">${avatarPreviewHtml}</div>
                             <div class="avatar-inputs">
-                                <input type="text" class="persona-input avatar-url-input" data-field="avatar" placeholder="https://example.com/avatar.png" value="${escapeHtml(persona.avatar || '')}">
+                                <input type="text" class="persona-input avatar-url-input" data-field="avatar" placeholder="https://example.com/avatar.png" value="${esc(persona.avatar || '')}">
                             </div>
                         </div>
                     </div>
                     <div class="persona-field">
                         <label>Role</label>
-                        <input type="text" class="persona-input" data-field="role" value="${escapeHtml(persona.role || '')}" placeholder="2-3 words position title, like: UIX Designer, Frontend engineer">
+                        <input type="text" class="persona-input" data-field="role" value="${esc(persona.role || '')}" placeholder="2-3 words position title, like: UIX Designer, Frontend engineer">
                     </div>
                     <div class="persona-field">
                         <label>Agent</label>
-                        <input type="text" class="persona-input" data-field="agent" placeholder="Can be empty" value="${escapeHtml(persona.agent || '')}">
+                        <input type="text" class="persona-input" data-field="agent" placeholder="Can be empty" value="${esc(persona.agent || '')}">
                         <div class="persona-agent-presets">
                             <button type="button" class="preset-btn agent-preset-btn" data-agent="cc_docker">cc_docker</button>
                             <button type="button" class="preset-btn agent-preset-btn" data-agent="cc_docker-swift">cc_docker-swift</button>
@@ -2569,11 +2570,11 @@ updates with the instance list, every ${instancePollSeconds} s`;
                     </div>
                     <div class="persona-field">
                         <label>About</label>
-                        <textarea class="persona-input persona-textarea" data-field="about" rows="4" placeholder="This is system_prompt (will be used as system prompt for LLMs)">${escapeHtml(persona.about || '')}</textarea>
+                        <textarea class="persona-input persona-textarea" data-field="about" rows="4" placeholder="This is system_prompt (will be used as system prompt for LLMs)">${esc(persona.about || '')}</textarea>
                     </div>
                     <div class="persona-field">
                         <label>Task</label>
-                        <textarea class="persona-input persona-textarea" data-field="task" rows="5">${escapeHtml(persona.task || '')}</textarea>
+                        <textarea class="persona-input persona-textarea" data-field="task" rows="5">${esc(persona.task || '')}</textarea>
                     </div>
                     <button class="delete-btn" data-action="delete-persona">Delete</button>
                 </div>
@@ -2597,7 +2598,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
                     <div class="logs-panel">
                         <div class="logs-panel-header">
                             <button class="logs-back-btn" title="Back to personas">&larr;</button>
-                            <span class="logs-panel-title">Logs: ${escapeHtml(persona.name)}</span>
+                            <span class="logs-panel-title">Logs: ${esc(persona.name)}</span>
                         </div>
                         <div class="logs-pagination logs-pagination-top">
                             <button class="logs-prev-btn" title="Previous logs">&larr;</button>
@@ -2754,7 +2755,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
         if (!preview) return;
 
         if (avatar) {
-            preview.innerHTML = `<img class="avatar-preview-img" src="${escapeHtml(avatar)}" alt="" onerror="this.outerHTML='<span class=\\'avatar-preview-placeholder\\'>○</span>'">`;
+            preview.innerHTML = `<img class="avatar-preview-img" src="${esc(avatar)}" alt="" onerror="this.outerHTML='<span class=\\'avatar-preview-placeholder\\'>○</span>'">`;
         } else {
             preview.innerHTML = '<span class="avatar-preview-placeholder">○</span>';
         }
@@ -2890,16 +2891,16 @@ updates with the instance list, every ${instancePollSeconds} s`;
                 <div class="workflow-editor-inline">
                     <div class="wf-header">
                         <div class="wf-title-row">
-                            <input type="text" class="wf-name-input" data-field="name" value="${escapeHtml(workflow.name || workflowId)}" placeholder="Workflow name">
+                            <input type="text" class="wf-name-input" data-field="name" value="${esc(workflow.name || workflowId)}" placeholder="Workflow name">
                             <div class="wf-header-actions">
                                 <span class="wf-save-indicator"></span>
                                 <button class="delete-btn" data-action="delete-workflow">Delete</button>
                             </div>
                         </div>
-                        <input type="text" class="wf-desc-input" data-field="desc" value="${escapeHtml(workflow.desc || '')}" placeholder="Description (optional)">
+                        <input type="text" class="wf-desc-input" data-field="desc" value="${esc(workflow.desc || '')}" placeholder="Description (optional)">
                         <div class="wf-agent-field">
                             <label>Agent</label>
-                            <input type="text" class="wf-agent-input" data-field="agent" value="${escapeHtml(workflow.agent || 'oc_docker')}" placeholder="oc_docker">
+                            <input type="text" class="wf-agent-input" data-field="agent" value="${esc(workflow.agent || 'oc_docker')}" placeholder="oc_docker">
                         </div>
                         <div class="wf-agent-presets">
                             <button type="button" class="preset-btn agent-preset-btn" data-agent="cc_docker">cc_docker</button>
@@ -2909,7 +2910,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
                         </div>
                         <div class="wf-ask-field">
                             <label>Ask</label>
-                            <textarea class="wf-ask-input" data-field="ask" rows="3" placeholder="Default task prompt for this workflow...">${escapeHtml(workflow.ask || '')}</textarea>
+                            <textarea class="wf-ask-input" data-field="ask" rows="3" placeholder="Default task prompt for this workflow...">${esc(workflow.ask || '')}</textarea>
                         </div>
                         <span class="wf-subtitle">Workflow Levels <span class="wf-hint">(drag personas from the left or click +)</span></span>
                     </div>
@@ -2929,7 +2930,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
                             <button type="button" class="preset-btn" data-secs="86400">24h</button>
                         </div>
                         <div class="wf-canvas">
-                            <div class="wf-levels-container" data-instance-path="${escapeHtml(instancePath)}" data-workflow-id="${escapeHtml(workflowId)}">${levelsHtml}</div>
+                            <div class="wf-levels-container" data-instance-path="${esc(instancePath)}" data-workflow-id="${esc(workflowId)}">${levelsHtml}</div>
                             <button class="wf-add-level-btn">+ Add Level</button>
                         </div>
                     </div>
@@ -3161,7 +3162,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
                 if (showToggle) {
                     const rwActive = ref.isRW;
                     toggleHtml = `
-                        <div class="wf-mode-toggle" role="radiogroup" aria-label="Execution mode for ${escapeHtml(ref.id)}">
+                        <div class="wf-mode-toggle" role="radiogroup" aria-label="Execution mode for ${esc(ref.id)}">
                             <button class="wf-mode-opt${!rwActive ? ' active' : ''}" data-mode="ro" role="radio" aria-checked="${!rwActive}" tabindex="0">ro</button>
                             <button class="wf-mode-opt${rwActive ? ' active active-rw' : ''}" data-mode="rw" role="radio" aria-checked="${rwActive}" tabindex="0">rw</button>
                         </div>
@@ -3169,8 +3170,8 @@ updates with the instance list, every ${instancePollSeconds} s`;
                 }
 
                 return `
-                    <div class="${slotClass}" data-level="${levelIndex}" data-slot="${slotIndex}" data-persona-id="${escapeHtml(entryId)}">
-                        <span class="wf-slot-name">${escapeHtml(displayName)}</span>
+                    <div class="${slotClass}" data-level="${levelIndex}" data-slot="${slotIndex}" data-persona-id="${esc(entryId)}">
+                        <span class="wf-slot-name">${esc(displayName)}</span>
                         ${toggleHtml}
                         <button class="wf-slot-remove" title="Remove">×</button>
                     </div>
@@ -4036,15 +4037,14 @@ updates with the instance list, every ${instancePollSeconds} s`;
         });
     }
 
+    // TODO: hl — page-local single-hit variant of esc.js's window global (hl marks *every* hit; retiring needs that behavior delta signed off, not a blind swap)
     function highlightMatch(text, query) {
-        // Escape-first: the text is user-typed (persona/workflow names) and this
-        // string is assigned to innerHTML — only the <mark> we add may be markup.
-        if (!query) return escapeHtml(text);
+        console.assert(typeof text === 'string' && typeof query === 'string', 'highlightMatch: a missing value is a rendering bug — declare optionality at the call site');
+        console.assert(String(query) === String(query).toLowerCase(), 'highlightMatch: query must be lowercased at the seam (applySubviewFilter) — mixed-case queries never match');
+        if (!query) return esc(text);
         const idx = text.toLowerCase().indexOf(query);
-        if (idx === -1) return escapeHtml(text);
-        return escapeHtml(text.slice(0, idx))
-             + '<mark>' + escapeHtml(text.slice(idx, idx + query.length)) + '</mark>'
-             + escapeHtml(text.slice(idx + query.length));
+        if (idx === -1) return esc(text);
+        return `${esc(text.slice(0, idx))}<mark>${esc(text.slice(idx, idx + query.length))}</mark>${esc(text.slice(idx + query.length))}`;
     }
 
     function shouldShowNoResults(query, anyVisible, unloadedRemaining) {
@@ -4264,25 +4264,29 @@ updates with the instance list, every ${instancePollSeconds} s`;
         console.log('OK: checkIdeaCaptureRow');
     }
 
-    // The engine toolbar lever: unknown no-ops + stays hidden; a rejected POST never leaves it disabled — fetch+alert stubbed, hermetic.
+    // The engine toolbar lever: unknown no-ops + stays hidden; paints through the shared component; a rejected POST never leaves it disabled — fetch+alert stubbed, hermetic.
     async function checkEngineToolbar() {
-        if (!ideasEngineBtn || !ideasEngineLabel) { console.log('OK: checkEngineToolbar (no button on this page)'); return; }
         const realFetch = window.fetch, realAlert = window.alert;
         let alerts = 0;
-        window.fetch = () => Promise.reject(new Error('network down'));
         window.alert = () => { alerts += 1; };
         try {
+            window.fetch = () => Promise.reject(new Error('network down'));
             ideasEngineKnown = false;
             ideasEngineBtn.hidden = true;
             ideasEngineBtn.disabled = false;
             await toggleIdeasEngine();
             console.assert(ideasEngineBtn.hidden && !ideasEngineKnown, 'engine: unknown no-ops — invisible, never POSTs');
-            paintIdeasEngine(false);
-            console.assert(!ideasEngineBtn.hidden && ideasEngineLabel.textContent === 'Ideas'
+            window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ paused: false }) });
+            await refreshIdeasEngine();
+            const label = ideasEngineBtn.querySelector('.idea-lever-label');
+            console.assert(!ideasEngineBtn.hidden && label?.textContent === 'Ideas'
                 && ideasEngineBtn.getAttribute('aria-pressed') === 'false', 'engine: running paints visible + labelled');
-            paintIdeasEngine(true);
-            console.assert(ideasEngineLabel.textContent === 'Ideas paused'
-                && ideasEngineBtn.getAttribute('aria-pressed') === 'true', 'engine: paused swaps label + aria');
+            window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ paused: true }) });
+            await refreshIdeasEngine();
+            console.assert(label?.textContent === 'Ideas · paused'
+                && ideasEngineBtn.getAttribute('aria-pressed') === 'true' && ideasEngineBtn.title.includes('Click to resume'),
+            'engine: paused swaps label + aria through the one grammar');
+            window.fetch = () => Promise.reject(new Error('network down'));
             await toggleIdeasEngine();
             console.assert(!ideasEngineBtn.disabled && alerts === 1, 'engine: a rejected POST re-enables + alerts');
         } finally {
@@ -4292,7 +4296,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
         console.log('OK: checkEngineToolbar');
     }
 
-    // The per-cell ideas lever: split control anatomy, paint flip, and a rejected POST never leaves it disabled — fetch+alert stubbed, hermetic.
+    // The per-cell ideas lever: split control anatomy, paint flip through the shared component, and a rejected POST never leaves it disabled — fetch+alert stubbed, hermetic.
     async function checkIdeasCellToggle() {
         const host = document.createElement('div');
         document.body.appendChild(host);
@@ -4302,29 +4306,32 @@ updates with the instance list, every ${instancePollSeconds} s`;
         const btn = host.querySelector('.ideas-toggle');
         const queueLink = host.querySelector('.ideas-queue-link');
         console.assert(!!btn && !!queueLink, 'cell: the control is a toggle + a queue deep link');
-        console.assert(btn.dataset.instancePath === path && btn.getAttribute('aria-pressed') === 'false',
-            'cell: the POST target rides as data, the state as aria-pressed');
+        console.assert(btn.classList.contains('idea-lever') && btn.dataset.instancePath === path
+            && btn.getAttribute('aria-pressed') === 'false',
+            'cell: the lever half is wired to the component; the POST target rides as data, the state as aria-pressed');
         console.assert(queueLink.getAttribute('href') === `/ideas.html?instance=${encodeURIComponent(path)}`,
             'cell: the deep link points at this project in the queue');
-        console.assert(!control.classList.contains('paused') && btn.textContent.includes('Ideas') && !btn.textContent.includes('⏸'),
+        console.assert(!control.classList.contains('paused') && btn.textContent === 'Ideas',
             'cell: rotating paints the plain label');
-        paintIdeasToggle(btn, true);
-        console.assert(control.classList.contains('paused') && btn.getAttribute('aria-pressed') === 'true'
-            && btn.textContent.includes('⏸') && btn.title.includes('held'),
-            'cell: held paints amber class + label + aria + title');
-        paintIdeasToggle(btn, false);
-        console.assert(!control.classList.contains('paused') && !btn.textContent.includes('⏸'), 'cell: resume paints back');
         const realFetch = window.fetch, realAlert = window.alert;
         let alerts = 0, posted = '';
-        window.fetch = (url) => { posted = url; return Promise.reject(new Error('network down')); };
         window.alert = () => { alerts += 1; };
         try {
+            window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ paused: true }) });
+            await refreshProjectIdeas(btn);
+            console.assert(control.classList.contains('paused') && btn.getAttribute('aria-pressed') === 'true'
+                && btn.textContent === 'Ideas · held' && btn.title.includes('held'),
+                'cell: held paints amber class + label + aria + title');
+            window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ paused: false }) });
+            await refreshProjectIdeas(btn);
+            console.assert(!control.classList.contains('paused') && btn.textContent === 'Ideas', 'cell: resume paints back');
+            window.fetch = (url) => { posted = url; return Promise.reject(new Error('network down')); };
             btn.disabled = false;
             await toggleProjectIdeas(btn);
             console.assert(posted.includes(`/api/instances/${encodeURIComponent(path)}/ideas/engine/pause`),
                 `cell: an unheld project POSTs pause — got ${posted}`);
             console.assert(!btn.disabled && alerts === 1, 'cell: a rejected POST re-enables + alerts');
-            paintIdeasToggle(btn, true);
+            btn.setAttribute('aria-pressed', 'true');
             await toggleProjectIdeas(btn);
             console.assert(posted.includes('/ideas/engine/resume'), 'cell: a held project POSTs resume');
         } finally {
@@ -4355,7 +4362,7 @@ updates with the instance list, every ${instancePollSeconds} s`;
         console.log('OK: checkHighlightMatchEscapes');
     }
 
-    // ── Sanity: data-path round-trips through escapeHtml in the attribute and CSS.escape in the
+    // ── Sanity: data-path round-trips through esc in the attribute and CSS.escape in the
     // selector — HTML escaping is not CSS escaping, so a path with & or " must use both dialects.
     function checkPathSelectorEscapes() {
         const path = '/proj/we"ird&path';
@@ -4385,10 +4392,10 @@ updates with the instance list, every ${instancePollSeconds} s`;
     // delegated content listener — no inline onclick means no JS-string breakout.
     async function checkDelegatedInstanceActions() {
         const path = "/proj/we\"ird'o";
-        const realLifecycle = window.lifecycleAction, realClean = window.cleanOldLogs;
+        const realLifecycle = lifecycleAction, realClean = cleanOldLogs;
         let lifecycleArgs = null, cleanArgs = null;
-        window.lifecycleAction = (action, enc) => { lifecycleArgs = [action, enc]; };
-        window.cleanOldLogs = (enc, bytes) => { cleanArgs = [enc, bytes]; };
+        lifecycleAction = (action, enc) => { lifecycleArgs = [action, enc]; };
+        cleanOldLogs = (enc, bytes) => { cleanArgs = [enc, bytes]; };
         const host = document.createElement('div');
         content.appendChild(host);
         try {
@@ -4407,11 +4414,39 @@ updates with the instance list, every ${instancePollSeconds} s`;
             console.assert(cleanArgs && cleanArgs[0] === encodeURIComponent(path) && cleanArgs[1] === 1234,
                 'actions: a tap reaches cleanOldLogs with the encoded path + bytes');
         } finally {
-            window.lifecycleAction = realLifecycle;
-            window.cleanOldLogs = realClean;
+            lifecycleAction = realLifecycle;
+            cleanOldLogs = realClean;
             host.remove();
         }
         console.log('OK: checkDelegatedInstanceActions');
+    }
+
+    // ── Sanity: round 1 of the button-kit seat flip is paint-only — every seat keeps its
+    // identity hooks and gains the kit attributes; the legacy tone classes must vanish.
+    function checkKitSeatMarkup() {
+        const toneOf = html => {
+            const m = html.match(/data-tone="([a-z]+)"/);
+            if (!m) throw new Error(`checkKitSeatMarkup: a seat rendered without data-tone — ${html}`);
+            return m[1];
+        };
+        const tones = [renderActionStrip(true, false, '/a'), renderActionStrip(false, true, '/a'), renderActionStrip(false, false, '/a')];
+        console.assert(tones.every(h => h.includes('class="btn instance-action-btn"') && h.includes('data-size="sm"')) &&
+            JSON.stringify(tones.map(toneOf)) === '["calm","warn","danger"]',
+            'kit seats: Disable=calm, Stop=warn, Delete=danger — the reversibility ladder, sm density');
+        const create = renderCreateGlobalCell();
+        console.assert(create.includes('class="btn instance-action-btn" data-tone="accent" data-size="sm"') &&
+            create.includes('createGlobalShare(this)'),
+            'kit seats: the Create tile is the page\'s one raised accent; the inline onclick is behavior-frozen');
+        cleaningPaths.add(encodeURIComponent('/b'));
+        const busy = getCleanBtnHtml({ fullPath: '/b', needsClean: true }, 1234);
+        console.assert(busy.includes('btn instance-action-btn clean-btn busy" data-tone="danger"') && busy.includes(' disabled') &&
+            busy.includes('>Cleaning…<'),
+            'kit seats: in-flight Clean renders disabled + .busy together (the kit contract: JS sets both)');
+        cleaningPaths.delete(encodeURIComponent('/b'));
+        const rest = [tones.join(''), create, getCleanBtnHtml({ fullPath: '/c', needsClean: true }, 5)].join('');
+        console.assert(!/(instance-action-btn|btn) (warn|caution|danger)[" ]/.test(rest),
+            'kit seats: the legacy tone classes are gone from every emitted markup path');
+        console.log('OK: checkKitSeatMarkup');
     }
 
     // ── Sanity: the log copy button goes through the shared clipboard dialect (API with an
@@ -4439,12 +4474,124 @@ updates with the instance list, every ${instancePollSeconds} s`;
         console.log('OK: checkLogCopyButton');
     }
 
+    async function checkCountdownChip() {
+        const realFetch = window.fetch;
+        const savedChip = countdownChip;
+        let calls = 0, deadPoll = false;
+        window.fetch = /** @type {typeof fetch} */ (/** @type {unknown} */ ((/** @type {RequestInfo | URL} */ url) => {
+            if (String(url).includes('/api/instances')) calls += 1;
+            return deadPoll
+                ? Promise.reject(new Error('network down'))
+                : Promise.resolve({ ok: true, json: () => Promise.resolve({ instances: [] }) });
+        }));
+        const host = document.createElement('div');
+        host.innerHTML = '<button type="button" class="countdown-chip" aria-label="Refresh now"><svg></svg><span class="countdown-chip-digits">--</span></button>';
+        document.body.append(host);
+        const chipEl = host.firstElementChild;
+        const digitsEl = chipEl ? chipEl.querySelector('.countdown-chip-digits') : null;
+        if (!(chipEl instanceof HTMLButtonElement) || !(digitsEl instanceof HTMLElement)) throw new Error('app sanity: chip fixture malformed');
+        const realSetInterval = window.setInterval;
+        let tickFn = /** @type {() => void} */ (() => {});
+        window.setInterval = fn => { tickFn = /** @type {() => void} */ (fn); return 0; };
+        countdownChip = makeCountdownChip(chipEl, digitsEl);
+        try {
+            console.assert(digitsEl.textContent === instancePollSeconds + 's', 'chip: start paints the full period');
+            for (let i = 0; i < instancePollSeconds; i += 1) tickFn();
+            console.assert(calls === 1, 'chip: one period fires exactly one poll — got ' + calls);
+            await new Promise(r => setTimeout(r, 0));
+            console.assert(digitsEl.textContent === instancePollSeconds + 's' && !chipEl.classList.contains('is-failed'),
+                'chip: a good poll repaints the full period');
+            deadPoll = true;
+            for (let i = 0; i < instancePollSeconds; i += 1) tickFn();
+            await new Promise(r => setTimeout(r, 0));
+            console.assert(chipEl.classList.contains('is-failed') && digitsEl.textContent === '--',
+                'chip: a dead poll wears the failed pose (danger ink, digits --)');
+            countdownChip.reset();
+            console.assert(!chipEl.classList.contains('is-failed') && digitsEl.textContent === instancePollSeconds + 's',
+                'chip: reset repaints and clears the failure');
+        } finally {
+            window.setInterval = realSetInterval;
+            window.fetch = realFetch;
+            countdownChip = savedChip;
+            countdownChip.reset();
+            host.remove();
+        }
+        console.log('OK: checkCountdownChip');
+    }
+
+    // one wiring check — the counting grammar lives once, in runningbadge.js's own ISOLATED_RUN suite
+    function checkRunningBadge() {
+        const badge = document.getElementById('running-badge'), count = document.getElementById('running-count');
+        if (!(badge instanceof HTMLElement) || !(count instanceof HTMLElement)) throw new Error('app sanity: #running-badge fixture malformed');
+        runningBadge.update([{ path: '/a', state: { activeRunningWorkflows: 1 }, manualActive: 1, runningGraphRuns: 1 }]);
+        console.assert(count.textContent === '3' && badge.classList.contains('is-running'),
+            'running badge: pushed instances paint #running-count + the live pose');
+        runningBadge.update([]);
+        console.assert(count.textContent === '0' && !badge.classList.contains('is-running'),
+            'running badge: an empty fleet repaints the dormant pose');
+        console.log('OK: checkRunningBadge');
+    }
+
+    // one wiring check — the poses/tick live once, in runtimer.js's own ISOLATED_RUN suite
+    function checkRunTimer() {
+        const row = `<div class="log-entry">${runTimerKit.html({ took: 150 })}</div>`;
+        console.assert(row.includes('rt is-settled') && row.includes('>3m<'),
+            'run timer: log rows read the kit wording — the raw-seconds straggler (took 150s) is dead');
+        console.assert(runTimerKit.html({ took: null }).includes('is-idle'),
+            'run timer: a null took reads the honest dash');
+        console.log('OK: checkRunTimer');
+    }
+
+    // one wiring check — the header seat's feed derivation + the open-editor hold; poses live in runtimer.js's own suite
+    function checkFleetSeatWiring() {
+        const seat = document.getElementById('running-timer');
+        if (!(seat instanceof HTMLElement)) throw new Error('app sanity: #running-timer fixture malformed');
+        console.assert(seatEpochMs([{ runningSinceUnixMs: 3000 }, { runningSinceUnixMs: 2000 }]) === 2000,
+            'fleet seat: the home header reads the fleet min — the engine\'s streak, not the newest run');
+        console.assert(seatEpochMs([{}, { runningSinceUnixMs: null }]) === null,
+            'fleet seat: nothing running → null epoch — absent and null fields both read the dash, never 0');
+        mountFleetSeat(seat, 2000);
+        console.assert(seat.getAttribute('data-epoch-ms') === '2000' && seat.classList.contains('is-live'),
+            'fleet seat: the header seat arms the kit live pose');
+        checkEditorHoldKeepsReading(seat);
+        mountFleetSeat(seat, null);
+        console.assert(seat.classList.contains('is-idle') && seat.getAttribute('data-epoch-ms') === null,
+            'fleet seat: an emptied fleet settles to the honest dash (no stale-epoch resurrection)');
+        console.log('OK: checkFleetSeatWiring');
+    }
+
+    // the open-editor early return skips the whole feed — the seat holds its last reading (status, not content)
+    /** @param {HTMLElement} seat */
+    function checkEditorHoldKeepsReading(seat) {
+        const realFetch = window.fetch;
+        const savedEditor = currentInlineEditor;
+        let calls = 0;
+        window.fetch = /** @type {typeof fetch} */ (/** @type {unknown} */ ((/** @type {RequestInfo | URL} */ url) => {
+            if (String(url).includes('/api/instances')) calls += 1; // the seat's feed only — refreshIdeasEngine rides even the early return, by design
+            return Promise.resolve({ ok: true, json: () => Promise.resolve({ instances: [] }) });
+        }));
+        currentInlineEditor = /** @type {HTMLElement} */ (/** @type {unknown} */ (true)); // truthy — the guard asks exactly one question
+        try {
+            fetchInstances(true); // auto-refresh path
+            console.assert(calls === 0 && seat.getAttribute('data-epoch-ms') === '2000',
+                'fleet seat: an open editor skips the feed — the seat keeps its last reading, never panics to the dash');
+        } finally {
+            currentInlineEditor = savedEditor;
+            window.fetch = realFetch;
+        }
+    }
+
     async function runAppSanityChecks() {
+        await checkCountdownChip();
+        checkRunningBadge();
+        checkRunTimer();
+        checkFleetSeatWiring();
         await checkBindArmedDelete();
         checkIdeaCaptureRow();
         checkHighlightMatchEscapes();
         checkPathSelectorEscapes();
         await checkDelegatedInstanceActions();
+        checkKitSeatMarkup();
         await checkLogCopyButton();
         await checkEngineToolbar();
         await checkIdeasCellToggle();

@@ -203,34 +203,23 @@ body.panel-resizing #graph-canvas { transition: none; }
 
 /* The capsule: field + send circle in one row, one rounded container —
    the universal chat grammar, so the dock reads as a conversation, not a
-   form. The capsule IS the field: the textarea is transparent and
-   borderless inside it. */
+   form. The capsule IS the field: the skin + the one focus grammar
+   (accent border + halo on :focus-within) live in field.css's
+   .field-capsule; here only the row geometry and the send pocket stay. */
 .run-composer {
     display: flex;
     align-items: flex-end;
     gap: 8px;
-    background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.10);
-    border-radius: 10px;
     padding: 4px 4px 4px 12px;
-    transition: border-color 0.15s ease;
 }
-.run-composer:focus-within { border-color: rgba(52,199,89,0.5); }
 .run-composer textarea {
     flex: 1;
     min-width: 0;
-    background: transparent;
-    border: none;
-    color: var(--text-primary);
-    font-family: inherit;
-    font-size: 12px;
-    line-height: 1.5;
     padding: 8px 0;
     resize: vertical;
     max-height: 40vh; /* the stream always keeps at least half the panel */
     overflow-y: auto;
 }
-.run-composer textarea:focus { outline: none; }
 
 /* Send: a circular icon button — quiet until there is something to send,
    then solid green with a dark glyph (≈7.7:1; a white glyph would fail
@@ -254,75 +243,15 @@ body.panel-resizing #graph-canvas { transition: none; }
 .composer-send:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
 
 /* ── The per-turn delete button (thread rows, both pages' thread views).
-   One skin, one home: markup is 6 lines per page, behavior lives in
-   panel.js's armedButton, this is the whole look. Danger is calm until
-   armed — quiet chrome at rest (the same whisper as every meta-row
-   control), red arrives only as intent (hover), then the armed fill for
-   the 3s confirm window. ::before carries the armed fuse bar; ::after
-   stays free for the mobile inset hit area. Red tokens fall back so a
-   page that never defined the trio still renders (deep = white text at
-   4.5:1, matching graph.html's Danger-zone fill). */
+   The skin is button.css's (.btn + danger·xs): quiet chrome at rest, red as
+   intent on hover, the kit's armed fill + shake + --btn-fuse countdown, and
+   disabled + .busy while a splice is in flight. The seat keeps only its
+   inline-ride geometry — no margin-left:auto: the bin follows the caption
+   (the page's flex .run-log-meta + its gap do the spacing); right-edge
+   pinning is the post-item focus row's job alone (.run-log-focus-row). */
 .run-del-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px; height: 24px;
-    /* No margin-left:auto: the bin rides INLINE, right after the caption
-       (the page's flex .run-log-meta + its gap do the spacing). Pinning to
-       the right edge is the post-item focus row's job alone
-       (.run-log-focus-row, flex-end) — headers keep controls next to text. */
-    background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.10);
-    border-radius: 6px;
-    color: var(--text-muted);
-    cursor: pointer;
-    padding: 0;
-    position: relative;
     flex-shrink: 0;
-    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.run-del-btn:hover:not(:disabled):not(.armed) {
-    background: rgba(255,69,58,0.10);
-    border-color: rgba(255,69,58,0.35);
-    color: var(--accent-red, #ff453a);
-}
-.run-del-btn:focus-visible { outline: 2px solid var(--accent-red, #ff453a); outline-offset: 2px; }
-.run-del-btn:disabled { opacity: 0.35; cursor: default; }
-.run-del-btn.armed {
-    background: var(--accent-red-deep, #d70015);
-    border-color: rgba(255,69,58,0.80);
-    color: #fff;
-    box-shadow: 0 4px 20px rgba(255,69,58,0.35), 0 0 0 1px rgba(255,69,58,0.55);
-    animation: run-del-arm 0.5s ease; /* the small-button "are you sure?" — see below */
-}
-/* The arm shake: the node delete swaps its LABEL when armed ("Confirm —
-   delete N nodes"); a 24px bin has no room for words, so the button itself
-   speaks — one short head-shake at arm time says "not yet — tap again to
-   mean it". Runs once, ~0.5s: attention, not alarm; after it settles, the
-   red fill holds the state and the fuse below counts it down. */
-@keyframes run-del-arm {
-    0%, 100% { transform: translateX(0) rotate(0); }
-    15% { transform: translateX(-2px) rotate(-10deg); }
-    30% { transform: translateX(2px) rotate(10deg); }
-    45% { transform: translateX(-1.5px) rotate(-7deg); }
-    60% { transform: translateX(1.5px) rotate(7deg); }
-    75% { transform: translateX(-1px) rotate(-4deg); }
-    90% { transform: translateX(1px) rotate(4deg); }
-}
-/* The fuse: the 3s disarm window shrinking to zero, the same grammar as
-   the node delete's countdown bar. */
-.run-del-btn.armed::before {
-    content: '';
-    position: absolute;
-    left: 0; right: 0; bottom: 0;
-    height: 2px;
-    background: rgba(255,255,255,0.40);
-    transform-origin: left;
-    animation: run-del-fuse 3s linear forwards;
-}
-@keyframes run-del-fuse { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-.run-del-btn.deleting { animation: run-del-pulse 1.2s ease-in-out infinite; }
-@keyframes run-del-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 /* The splice beat: the dying row gets one 150ms exhale (fade + 2px lift)
    before the re-render lands — the turn reads as lifted off the thread,
@@ -457,24 +386,19 @@ body.panel-resizing #graph-canvas { transition: none; }
 }
 .regen-submit:disabled { opacity: 0.55; cursor: default; }
 
-/* The steer note: full-width row under the buttons, the composer's own skin at a smaller cut. */
+/* The steer note: full-width row under the buttons — the skin is
+   field.css's (.field on squeeze.js's textarea); the seat keeps the
+   full-width wrap and the resize policy. */
 .squeeze-bar textarea {
     flex: 1 1 100%;
-    background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.12);
-    border-radius: 8px;
-    color: inherit;
-    font-family: inherit;
-    font-size: 12px;
-    line-height: 1.45;
-    padding: 8px 10px;
     resize: vertical;
 }
-.squeeze-bar textarea:focus {
-    outline: none;
-    border-color: var(--accent-green, #34c759);
+/* desktop voices — the phone wears field.css's 16px/44px diet
+   (12px at this specificity would otherwise out-rank the kit's class rule) */
+@media (min-width: 769px) {
+    .run-composer textarea,
+    .squeeze-bar textarea { font-size: 12px; }
 }
-.squeeze-bar textarea::placeholder { color: var(--text-muted); }
 
 .detail-section-label {
     font-size: 9px; font-weight: 600;
@@ -610,10 +534,8 @@ body.panel-resizing #graph-canvas { transition: none; }
     .composer-send { width: 40px; height: 40px; }
     .composer-send::after { content: ''; position: absolute; inset: -2px; border-radius: 50%; }
 
-    /* Per-turn delete: 32px visual, 44px hit via the inset ::after — the
-       meta-row inset-hit convention (.run-focus-btn on graph.html). */
-    .run-del-btn { width: 32px; height: 32px; }
-    .run-del-btn::after { content: ''; position: absolute; inset: -6px; }
+    /* Per-turn delete: the kit's xs diet owns it now (32px visual, 44px hit
+       via its own inset ::after) — no page copy to keep in sync. */
 
     /* Squeeze pose: thumb-sized dots (44px hit via the inset) — the 32px dot column just widens. */
     .header-btn-label { display: none; } /* space wins — the bare icons keep their square hit areas */
@@ -632,9 +554,6 @@ body.panel-resizing #graph-canvas { transition: none; }
     #detail-panel, #graph-canvas { transition: none; }
     .detail-panel-footer, .run-composer, .composer-send { transition: none; }
     .wl-bubble-text { transition: none; } /* the reveal's mask dissolve is instant */
-    .run-del-btn.armed { animation: none; } /* no head-shake: the red fill alone carries "armed" */
-    .run-del-btn.armed::before { animation: none; background: rgba(255,255,255,0.25); } /* armed reads as state, not countdown */
-    .run-del-btn.deleting { animation: none; }
     .run-log.run-del-dying { transition: none; } /* the splice beat is instant */
     .squeeze-btn .squeeze-spin { animation: none; }
 }

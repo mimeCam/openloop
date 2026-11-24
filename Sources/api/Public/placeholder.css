@@ -1,0 +1,78 @@
+/* placeholder.css — the one quiet moment: loading / empty / fail poses for any page (beacon.css/countdown.css kit precedent). */
+/* Markup: .placeholder.placeholder--{loading|empty|fail} > .placeholder-icon(svg) + .placeholder-title + .placeholder-hint* + .placeholder-msg? + .placeholder-cadence? + .placeholder-action? — frozen names; grammar: OpenLoopPlaceholder.html (placeholder.js). */
+/* Link this sheet BEFORE the page's own <style> — equal specificity, the page wins; seats keep their wrappers/geometry, the card is transparent (no fill, no border, no shadow — the room is the frame). */
+/* Tokens: --ph-icon-ink -load-ink -title-ink -hint-ink -fail-ink (-fail-wash/-fail-border: opt-in card, unused at rest) -action-ink -action-hover-ink -action-border — light-room fallbacks inline; dark rooms re-ink the action trio in their <style>. */
+/* Faint is banned here entirely: instructional copy is muted, never faint (AA ≥4.5:1 both rooms). */
+:root {
+    --ph-icon-ink: var(--text-muted, #6e6e8a);
+    --ph-load-ink: var(--accent-green, #16a34a);
+    --ph-title-ink: var(--text-primary, #1a1a2e);
+    --ph-hint-ink: var(--text-muted, #6e6e8a);
+    --ph-fail-ink: var(--danger-text, var(--accent-red, #b91c1c));
+    --ph-fail-wash: #fef2f2;             /* opt-in fail card — flat grammar by default */
+    --ph-fail-border: #fecaca;
+    --ph-action-ink: var(--text-muted, #6e6e8a);
+    --ph-action-hover-ink: var(--accent-primary, #7c5cff);
+    --ph-action-border: var(--border-medium, rgba(0, 0, 0, 0.1));
+}
+/* doctrine order top-to-bottom: state (icon+title) → reason (hints/msg) → path (cadence) → handle (action) */
+.placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 60px 20px;
+    color: var(--ph-hint-ink);
+}
+.placeholder-icon { color: var(--ph-icon-ink); margin-bottom: 12px; }
+.placeholder-icon svg { display: block; width: 28px; height: 28px; } /* one icon size — scale comes from the seat's whitespace, not its type */
+.placeholder-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--ph-title-ink); }
+.placeholder-hint { margin: 4px 0 0; max-width: 360px; line-height: 1.5; font-size: 13px; }
+.placeholder-hint + .placeholder-hint { margin-top: 6px; }
+.placeholder code { /* chip grammar promoted from styles.css/ideas — 2px 8px, radius 4px, mono 12px */
+    background: var(--bg-secondary, var(--bg-card, rgba(127, 127, 127, 0.12)));
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+    font-size: 12px;
+}
+/* msg — the machine's verbatim reason, fail pose only; wrapped, never stretched */
+.placeholder-msg {
+    margin: 4px 0 0; max-width: 360px; overflow-wrap: anywhere;
+    font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+    font-size: 12px; color: var(--ph-fail-ink);
+}
+/* cadence — the machine's promise ("Updates every 30 s.") */
+.placeholder-cadence {
+    margin: 8px 0 0;
+    font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+    font-size: 11px; color: var(--ph-hint-ink);
+}
+/* the one quiet handle — 32px pill, 8px radius (toolbar-chrome rhyme, not the full instrument pill) */
+.placeholder-action {
+    margin-top: 16px;
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 32px; padding: 0 16px;
+    background: none; border: 1px solid var(--ph-action-border); border-radius: 8px;
+    color: var(--ph-action-ink); font: inherit; font-size: 12px;
+    cursor: pointer; text-decoration: none;
+    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+.placeholder-action:hover { color: var(--ph-action-hover-ink); border-color: var(--ph-action-hover-ink); } /* ink-and-border shift only — no lift, no glow */
+.placeholder-action:focus-visible { outline: 2px solid var(--ph-action-hover-ink); outline-offset: 2px; border-radius: 4px; }
+/* loading — the engine is working: the green ring breathes (the badge's heartbeat lane) */
+.placeholder--loading .placeholder-icon { color: var(--ph-load-ink); animation: ph-breathe 2.4s ease-in-out infinite; }
+@keyframes ph-breathe { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+/* fail — flat grammar: red ink + alert glyph + role=alert carry the state; color is never the only signal */
+.placeholder--fail .placeholder-icon,
+.placeholder--fail .placeholder-title { color: var(--ph-fail-ink); }
+/* mobile diet + the 44px touch contract */
+@media (max-width: 768px) {
+    .placeholder { padding: 40px 16px; }
+    .placeholder-action { min-height: 44px; min-width: 44px; }
+}
+/* reduced motion — the house stamp: the ring rests at full green, nothing moves anywhere */
+@media (prefers-reduced-motion: reduce) {
+    .placeholder--loading .placeholder-icon { animation: none; }
+    .placeholder-action { transition: none; }
+}

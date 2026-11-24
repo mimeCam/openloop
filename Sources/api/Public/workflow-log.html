@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Workflow Run Log</title>
     <link rel="stylesheet" href="panel.css">
+    <link rel="stylesheet" href="field.css">
+    <link rel="stylesheet" href="beacon.css">
+    <link rel="stylesheet" href="placeholder.css">
+    <link rel="stylesheet" href="/runtimer.css">
+    <!-- TODO(path): /runtimer.css above is this page's one absolute-path quirk; button.css follows kit convention -->
+    <link rel="stylesheet" href="button.css">
     <style>
         /* ── Dark canvas tokens ── */
         :root {
@@ -13,8 +19,10 @@
             --bg-card-header:      #22242e;
             --border-card:         rgba(255,255,255,0.07);
             --accent-green:        #34c759;
+            --beacon-ink:          var(--accent-green); /* the arrival ring speaks the room's green (beacon.css) */
             --accent-green-dim:    rgba(52,199,89,0.18);
             --accent-green-border: rgba(52,199,89,0.30);
+            --accent-blue:         #0a84ff; /* base of the -dim/-border twins below; the placeholder's action reads it */
             --accent-blue-dim:     rgba(10,132,255,0.12);
             --accent-blue-border:  rgba(10,132,255,0.28);
             --accent-red:          #ff453a;
@@ -27,8 +35,13 @@
             --text-faint:          #4a4a5a;
             --minimap-bg:          rgba(22,24,32,0.92);
             --minimap-border:      rgba(52,199,89,0.20);
+            /* the room re-inks the placeholder's quiet action — blue twin (placeholder.css ships light defaults) */
+            --ph-action-ink:       var(--accent-blue);
+            --ph-action-hover-ink: var(--accent-blue);
+            --ph-action-border:    rgba(10,132,255,0.40);
             --toolbar-height:      48px;
             --panel-top:           var(--toolbar-height); /* consumed by panel.css */
+            /* no --accent-amber here: no warn seat lives on this page — the kit's --btn-warn-ink keeps its fallback */
             --col-gap:             140px;
             --row-gap:             64px;
         }
@@ -57,15 +70,11 @@
             box-sizing: border-box;
         }
 
+        /* the skin is button.css's (.btn, calm·sm) — the seat keeps its 32px square */
         #wl-close-btn {
             width: 32px; height: 32px;
-            border: none; background: transparent;
-            border-radius: 6px; cursor: pointer;
-            font-size: 16px; color: var(--text-muted);
-            display: flex; align-items: center; justify-content: center;
             flex-shrink: 0;
         }
-        #wl-close-btn:hover { background: rgba(255,255,255,0.06); }
 
         #wl-title {
             flex: 1; display: flex; flex-direction: column;
@@ -123,18 +132,14 @@
             z-index: 300;
         }
 
-        .wl-icon-btn {
-            width: 28px; height: 28px;
-            border: none; background: transparent;
-            border-radius: 8px; cursor: pointer;
-            color: var(--text-muted);
-            display: flex; align-items: center; justify-content: center;
-            transition: background 0.12s ease, color 0.12s ease;
-            padding: 0;
+        /* zoom ± + the minimap caret — skin: button.css (calm·xs); the seat restates xs's 24px as its 28px square */
+        .btn.wl-icon-btn {
+            width: 28px; height: 28px; /* both axes: matched specificity beats the xs ladder per property — width alone left a 28×24 rectangle */
             flex-shrink: 0;
         }
-        .wl-icon-btn:hover { background: rgba(255,255,255,0.08); color: var(--text-primary); }
-        .wl-icon-btn:disabled { color: var(--text-faint); pointer-events: none; }
+        @media (max-width: 768px) {
+            .btn.wl-icon-btn { width: 32px; height: 32px; } /* both axes again — the page sheet loads after button.css, so it owns height here too */
+        }
 
         #wl-zoom-label {
             font-family: "SF Mono", ui-monospace, monospace;
@@ -218,12 +223,8 @@
             flex-shrink: 0;
         }
         .node-card-name { font-size: 13px; font-weight: 600; color: var(--text-primary); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        /* Run timer seat — look + tick live in runtimer.css (.rt); this wrapper keeps only the right-aligned meta placement. */
         .node-card-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex-shrink: 0; }
-        .node-card-dur {
-            font-family: "SF Mono", ui-monospace, monospace;
-            font-size: 10px; color: var(--text-muted);
-        }
-
 
         /* ── Bubbles ──
            Skeleton (layout, truncation, copy button) lives in panel.css;
@@ -376,27 +377,12 @@
                         border-radius 0.18s cubic-bezier(0.4,0,0.2,1),
                         padding 0.18s cubic-bezier(0.4,0,0.2,1);
         }
-        /* The session's follow-up thread: reopen button under the minimap
-           (hidden until JS confirms a successful session). */
+        /* the follow-up reopen door — skin: button.css (accent·sm); the seat keeps the reveal + its width */
         #followup-open-btn {
             display: none; /* JS reveals it once the session ran successfully */
             width: 210px;
-            box-sizing: border-box;
-            align-items: center;
-            justify-content: center;
-            gap: 8px;
-            background: var(--minimap-bg);
-            border: 1px solid var(--minimap-border);
-            border-radius: 12px;
-            color: var(--accent-green);
-            font: inherit; font-size: 12px; font-weight: 600;
-            padding: 8px 12px;
-            cursor: pointer;
-            box-shadow: 0 8px 32px rgba(0,0,0,0.55), 0 0 0 1px rgba(52,199,89,0.08);
         }
-        #followup-open-btn.visible { display: flex; }
-        #followup-open-btn:hover { background: rgba(52,199,89,0.12); }
-        #followup-open-btn:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
+        #followup-open-btn.visible { display: inline-flex; }
         #minimap::-webkit-scrollbar { width: 4px; }
         #minimap::-webkit-scrollbar-track { background: transparent; }
         #minimap::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.10); border-radius: 2px; }
@@ -465,38 +451,18 @@
         .mm-persona-dot[data-speed="blue"]  { background: rgba(10,132,255,0.25); color: #0a84ff; }
         .mm-persona-dot[data-speed="red"]   { background: rgba(255,69,58,0.25); color: #ff453a; }
 
-        /* ── Empty state ── */
+        /* ── Quiet moments — the cards are the kit's (placeholder.css); this page keeps the fixed wrappers ── */
         #empty-state {
             display: none;
             position: fixed;
             top: var(--toolbar-height); left: 0; right: 0; bottom: 0;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 12px; text-align: center;
             background: var(--bg-canvas);
         }
-        #empty-state svg { color: var(--text-faint); }
-        #empty-state h2 { font-size: 18px; font-weight: 600; color: var(--text-primary); }
-        #empty-state p { font-size: 14px; color: var(--text-muted); line-height: 1.6; max-width: 360px; }
-        #empty-reload {
-            display: flex; align-items: center; gap: 6px;
-            background: var(--accent-green); color: #0f1117;
-            border: none; border-radius: 10px;
-            height: 40px; padding: 0 20px;
-            font-size: 14px; font-weight: 600; cursor: pointer;
-            margin-top: 4px;
-        }
-        #empty-reload:hover { opacity: 0.9; }
-
-        /* ── Error state ── */
         #error-state {
             display: none;
             position: fixed;
             top: calc(var(--toolbar-height) + 40px);
             left: 0; right: 0;
-            text-align: center;
-            color: #ff453a; font-size: 14px;
             padding: 0 24px;
         }
 
@@ -529,8 +495,7 @@
             font-size: 10px;
             color: var(--text-muted);
         }
-        /* .run-log bubbles speak the shared fold in panel.css (was a local
-           clamp-3 override — identical pose, one home now) */
+        /* .run-log bubbles speak the shared fold in panel.css (was a local clamp-3 override) */
         .run-log .wl-bubble.summary { background: rgba(52,199,89,0.06); }
         @keyframes wl-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
         .detail-section-label.running { color: #f59e0b; animation: wl-breathe 2.5s ease-in-out infinite; }
@@ -545,70 +510,33 @@
             gap: 10px;
         }
         .summary-head .detail-section-label { margin-bottom: 0; }
-        /* Advisory scope audit: the verdict is the summary head's title word —
-           the old SUMMARY heading's seat, left of the Edit/Add actions; neutral
-           renders nothing — not audited is not audited clean */
+        /* advisory scope audit: the verdict is the summary head's title word; neutral renders nothing */
         .detail-section-label.audit.ok { color: var(--accent-green); }
         .detail-section-label.audit.warn { color: #f59e0b; }
         .detail-section-label.audit.bad { color: var(--accent-red); }
         .detail-section-label.audit.busy { color: #f59e0b; animation: wl-breathe 2.5s ease-in-out infinite; }
         .detail-section-label.squeeze.busy { color: #f59e0b; animation: wl-breathe 2.5s ease-in-out infinite; }
         .detail-section-label.squeeze.stale { color: var(--accent-red); }
-        /* The summary head's left seat belongs to the audit title word when a verdict exists; without one the lone Edit/Add still pins right. */
         .summary-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-        .summary-edit-btn {
-            background: rgba(255,255,255,0.05);
-            border: 1px solid rgba(255,255,255,0.12);
-            border-radius: 8px;
-            color: var(--text-muted);
-            font-size: 11px;
-            font-weight: 600;
-            font-family: inherit;
-            padding: 4px 12px;
-            cursor: pointer;
-        }
-        .summary-edit-btn:hover { color: var(--text-primary); border-color: rgba(255,255,255,0.25); }
+        /* Edit/Add's skin is button.css's (calm·sm) — the seat keeps nothing */
+        /* the editors' skin is field.css's (.field) — the seat keeps the 7-row canvas and the resize policy */
         .run-summary-section textarea {
             width: 100%;
             box-sizing: border-box;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid rgba(255,255,255,0.10);
-            border-radius: 8px;
-            color: var(--text-primary);
-            font-family: inherit;
-            font-size: 12px;
-            line-height: 1.5;
-            padding: 8px 10px;
             resize: vertical;
             min-height: 80px;
         }
-        .run-summary-section textarea:focus { outline: none; border-color: rgba(52,199,89,0.5); }
-        /* .run-composer / .run-followup-hint live in panel.css — the dock's
-           shared furniture (one skin, one home; the page copy was deleted
-           when the pinned footer landed). */
+        /* desktop voice — the phone wears field.css's 16px/44px diet */
+        @media (min-width: 769px) {
+            .run-summary-section textarea { font-size: 12px; }
+        }
+        /* .run-composer / .run-followup-hint live in panel.css; Update/Seed/Retry wear button.css's accent·sm — the seat keeps its margin */
         .regen-submit {
             margin-top: 8px;
-            background: rgba(52,199,89,0.14);
-            border: 1px solid rgba(52,199,89,0.40);
-            border-radius: 8px;
-            color: #34c759;
-            font-size: 11px;
-            font-weight: 600;
-            font-family: inherit;
-            padding: 5px 14px;
-            cursor: pointer;
         }
-        .regen-submit:hover { background: rgba(52,199,89,0.22); }
-        .regen-submit:disabled { opacity: 0.55; cursor: default; }
-        /* deep-link arrival: the tapped follow-up turn wears the arrival ring
-           (same grammar as graph.html's beacons) */
-        .run-log.beacon { border-radius: 8px; animation: beacon 0.9s ease-out 1; }
-        @keyframes beacon {
-            0% { box-shadow: 0 0 0 0 rgba(52,199,89,0.45); }
-            100% { box-shadow: 0 0 0 14px rgba(52,199,89,0); }
-        }
+        /* deep-link arrival seat — the skin lives in beacon.css */
+        .run-log.beacon { border-radius: 8px; }
         @media (prefers-reduced-motion: reduce) {
-            .run-log.beacon { animation: none; }
             .detail-section-label.running { animation: none; }
             .detail-section-label.audit.busy { animation: none; }
             .detail-section-label.squeeze.busy { animation: none; }
@@ -621,17 +549,12 @@
                 --row-gap: 40px;
             }
 
-            /* Toolbar diet: keep title + status dot, drop monospace stats */
+            /* toolbar diet: keep title + status dot, drop mono stats — the 44px hit floor is the kit's now */
             #wl-time-range, .wl-meta-sep, #wl-avg-duration { display: none; }
-            #wl-close-btn { width: 40px; height: 40px; }
-            .wl-icon-btn { width: 40px; height: 40px; }
 
-            /* Mini-map starts as its 88px pill (JS collapses it on load);
-               expanded it must still fit the screen */
+            /* the minimap starts as its 88px pill (JS collapses it on load); expanded it must still fit */
             #minimap:not(.collapsed) { width: min(210px, calc(100vw - 24px)); }
             #followup-open-btn { width: min(210px, calc(100vw - 24px)); }
-            /* 16px inputs: iOS Safari skips its focus auto-zoom at >=16px */
-            .run-summary-section textarea, .run-composer textarea { font-size: 16px; }
 
             /* Canvas breathing room: no sticky level labels → no 240px gutter */
             #graph-grid { padding: 24px 16px 60px; }
@@ -643,7 +566,11 @@
 
     <!-- Toolbar -->
     <div id="wl-toolbar">
-        <button id="wl-close-btn" title="Close tab">&#x2715;</button>
+        <button class="btn" data-size="sm" id="wl-close-btn" title="Close tab" aria-label="Close tab">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+        </button>
         <div id="wl-title">
             <span id="wl-workflow-name">Loading…</span>
             <span id="wl-session-id"></span>
@@ -664,7 +591,7 @@
     <!-- Mini-map overlay + follow-up reopen button under it -->
     <div id="minimap-stack">
         <div id="minimap"></div>
-        <button id="followup-open-btn" title="Follow-up conversation" aria-label="Open follow-up conversation">
+        <button class="btn" data-tone="accent" data-size="sm" id="followup-open-btn" title="Follow-up conversation" aria-label="Open follow-up conversation">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 11.5a8.38 8.38 0 0 1-9 8.4 8.5 8.5 0 0 1-3.4-.7L3 21l1.8-5.6a8.38 8.38 0 0 1-.8-3.9 8.5 8.5 0 0 1 8.5-8.5 8.38 8.38 0 0 1 8.5 8.5z"/>
             </svg>
@@ -674,39 +601,21 @@
 
     <!-- Zoom cluster -->
     <div id="zoom-cluster">
-        <button class="wl-icon-btn" id="wl-zoom-out" title="Zoom out">
+        <button class="btn wl-icon-btn" data-size="xs" id="wl-zoom-out" title="Zoom out">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                 <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/><path d="M8 11h6"/>
             </svg>
         </button>
         <span id="wl-zoom-label" title="Reset zoom">100%</span>
-        <button class="wl-icon-btn" id="wl-zoom-in" title="Zoom in">
+        <button class="btn wl-icon-btn" data-size="xs" id="wl-zoom-in" title="Zoom in">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                 <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/><path d="M11 8v6M8 11h6"/>
             </svg>
         </button>
     </div>
 
-    <!-- Empty / error states -->
-    <div id="empty-state">
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <circle cx="5" cy="12" r="2"/>
-            <circle cx="19" cy="5" r="2"/>
-            <circle cx="19" cy="19" r="2"/>
-            <path d="M7 12h6"/>
-            <path d="M13 7l4-2"/>
-            <path d="M13 17l4 2"/>
-        </svg>
-        <h2>No execution data yet</h2>
-        <p>Logs appear here once the workflow runs. This view doesn't auto-refresh.</p>
-        <button id="empty-reload">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <path d="M1 4v6h6M23 20v-6h-6"/>
-                <path d="M20.49 9A9 9 0 005.64 5.64L1 10M23 14l-4.64 4.36A9 9 0 013.51 15"/>
-            </svg>
-            Reload
-        </button>
-    </div>
+    <!-- Quiet moments — the kit's cards mount into these fixed wrappers (placeholder.js) -->
+    <div id="empty-state"></div>
     <div id="error-state"></div>
 
     <!-- Detail panel -->
@@ -715,11 +624,16 @@
         <div id="detail-panel-inner"></div>
     </div>
 
+    <script src="/beacon.js"></script>
     <script src="/panel.js"></script>
     <script src="/bubble.js"></script>
     <script src="/mention.js"></script>
     <script src="/suggest.js"></script>
     <script src="/squeeze.js"></script>
+    <script src="/esc.js"></script>
+    <script src="/placeholder.js"></script>
+    <script src="/agetime.js"></script>
+    <script src="/runtimer.js"></script>
     <script src="/workflow-log.js"></script>
 </body>
 </html>

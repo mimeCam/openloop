@@ -1,0 +1,76 @@
+/* countdown.css — the liveness chip skin. Clock: OpenLoopCountdown (countdown.js). */
+/* Markup: button.countdown-chip > svg[aria-hidden] + .countdown-chip-digits[aria-hidden] — a per-second value must never sit in a live region. */
+/* Seat tokens (11): --chip-ink -border -track -accent -hover-border -wash -shadow -warn-ink -danger-ink -danger-border -font — the var() fallbacks ARE the desk seat; cockpit rooms override in their own <style>. */
+/* Link this sheet BEFORE the page's own <style> — equal specificity, page wins. AA rule: digits never wear the warn/fail tint; .is-failed is the chip's only red. */
+.countdown-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 10px 4px; /* room under the digits for the hairline */
+    background: none;
+    border: 1px solid var(--chip-border, var(--border-light, rgba(0, 0, 0, 0.06)));
+    border-radius: var(--radius-full, 9999px);
+    color: var(--chip-ink, var(--text-muted, #6e6e8a));
+    font-family: var(--chip-font, var(--font-mono, 'JetBrains Mono', ui-monospace, monospace));
+    font-size: 11px;
+    line-height: 1.4;
+    cursor: pointer;
+    --t: 0; /* hairline fill 0..1 — driven by countdown.js */
+    transition: all var(--transition-fast, 0.15s ease);
+}
+.countdown-chip-digits { min-width: 3ch; text-align: right; } /* "9s" and "30s" fill the same box */
+.countdown-chip svg { display: block; }
+/* the 2px hairline — the ::after fill stacks above the ::before track */
+.countdown-chip::before {
+    content: '';
+    position: absolute;
+    left: 10px; right: 10px; bottom: 2px;
+    height: 2px;
+    border-radius: var(--radius-full, 9999px);
+    background: var(--chip-track, var(--border-medium, rgba(0, 0, 0, 0.1)));
+}
+.countdown-chip::after {
+    content: '';
+    position: absolute;
+    left: 10px; right: 10px; bottom: 2px;
+    height: 2px;
+    border-radius: var(--radius-full, 9999px);
+    background: var(--chip-accent, var(--accent-primary, #7c5cff));
+    transform: scaleX(var(--t));
+    transform-origin: left center;
+    transition: transform 1s linear; /* a continuous drain; reduced-motion steps it */
+}
+.countdown-chip:hover {
+    color: var(--chip-accent, var(--accent-primary, #7c5cff));
+    border-color: var(--chip-hover-border, var(--chip-accent, var(--accent-primary, #7c5cff)));
+    background: var(--chip-wash, var(--accent-glow, rgba(124, 92, 255, 0.12)));
+    transform: translateY(-1px);
+    box-shadow: var(--chip-shadow, var(--shadow-sm, none));
+}
+.countdown-chip:active { transform: scale(0.95); box-shadow: none; }
+.countdown-chip:focus-visible {
+    outline: 2px solid var(--chip-accent, var(--accent-primary, #7c5cff));
+    outline-offset: 2px;
+}
+.countdown-chip:disabled { opacity: 0.5; cursor: default; } /* a poll/lever is in flight */
+.countdown-chip.paused { opacity: 0.5; }
+.countdown-chip.warning { border-color: var(--chip-warn-ink, #b45309); }
+.countdown-chip.warning svg { color: var(--chip-warn-ink, #b45309); }
+.countdown-chip.is-failed {
+    color: var(--chip-danger-ink, var(--danger-text, #b91c1c));
+    border-color: var(--chip-danger-border, var(--danger-border-rest, #fecaca));
+}
+.countdown-chip.is-failed::after { background: none; } /* a dead poll drains no bar */
+/* refreshing pose: fetch tick in flight — the 14px icon spins, the digits hold "0s" */
+.countdown-chip.is-refreshing svg {
+    transform-box: fill-box; /* rotate around the glyph, not the SVG origin */
+    transform-origin: center;
+    animation: chip-refresh-spin 1s linear infinite;
+}
+@keyframes chip-refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .countdown-chip::after { transition: none; }
+    .countdown-chip.is-refreshing svg { animation: none; } /* the held "0s" still speaks the pose */
+}
+@media (max-width: 768px) { .countdown-chip { min-height: 44px; } } /* the 44px hit-area contract */

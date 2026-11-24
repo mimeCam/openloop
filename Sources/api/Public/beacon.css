@@ -1,0 +1,20 @@
+/* beacon.css — the one arrival beacon: a ring hugging the seat's outline, one expansion, then silence. */
+/* .beacon lands and retires as one gesture — OpenLoopBeacon.ping (beacon.js), timed by --beacon-life, so clock and animation never drift. */
+/* Link this sheet BEFORE the page's <style> — equal specificity, the page wins; seat geometry (border-radius) rides with the seat, this sheet learns no page class names. */
+:root {
+    --beacon-life: 900ms;           /* the one lifetime, shared with beacon.js's timers — no var() fallback: an unset token must break visibly */
+    --beacon-ink: #22c55e;          /* the ring's one colour (the desk's current-lane green) — rooms re-ink in their own <style> */
+    --beacon-rest: 0 0 transparent; /* the seat's resting shadow, echoed through the pulse — flat seats keep the invisible default */
+}
+.beacon { animation: beacon var(--beacon-life) ease-out 1; }
+@keyframes beacon {
+    0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--beacon-ink) 45%, transparent), var(--beacon-rest); }
+    100% { box-shadow: 0 0 0 14px transparent, var(--beacon-rest); }
+}
+/* reduced motion: the ping is a stamp — the same ring held without travel, for the same lifetime */
+@keyframes beacon-stamp {
+    0%, 100% { box-shadow: 0 0 0 14px color-mix(in srgb, var(--beacon-ink) 30%, transparent), var(--beacon-rest); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .beacon { animation: beacon-stamp var(--beacon-life) linear 1; }
+}

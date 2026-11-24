@@ -125,7 +125,6 @@ extension IdeaExecutor {
         try await checkOutcomeFailOpen()
     }
 
-    /// The saved note IS the history; the raw run rows are only the fallback for entries without one.
     private static func checkMinimizedHistory() {
         let noted = notedInfo([
             MiniSubtask(id: "s1", task: "one", result: .ok, output: "one done"),
@@ -137,7 +136,6 @@ extension IdeaExecutor {
                "a saved note replaces the raw row for that micro-task")
         assert(p.contains("2. two\n   RUN FAILED:\n   boom"),
                "an entry without a note still falls back to its recorded row — verdict from the flag, not the text")
-        // A window where every entry carries a note must not touch the database at all.
         let allNoted = notedInfo([
             MiniSubtask(id: "s1", task: "one", result: .ok, output: "one done"),
             MiniSubtask(id: "s2", task: "two", result: .ok, output: "two done"),
@@ -158,7 +156,7 @@ extension IdeaExecutor {
                 "manual twin": RecordedRun(taskId: nil, input: "manual twin", success: true, output: "typed by hand"),
             ]
         )
-        let dup = notedInfo([ // window-sized: every entry rides
+        let dup = notedInfo([
             MiniSubtask(id: "d1", task: "same text"),
             MiniSubtask(id: "d2", task: "same text"),
             MiniSubtask(id: "d3", task: "manual twin"),
@@ -172,8 +170,10 @@ extension IdeaExecutor {
         ])
         assert(recentSteps(miss, read: { _ in found }).allSatisfy { $0.outcome == .unknown },
                "no fuzzy match: near-miss and unlogged inputs never pair")
-        let windowed = recentSteps(info(["step a", "step b", "step c", "step d", "step e", "step f"]), read: { _ in found })
-        assert(windowed.map(\.text) == ["step d", "step e", "step f"]
+        let windowed = recentSteps(
+            info(["step a", "step b", "step c", "step d", "step e", "step f", "step g", "step h"]),
+            read: { _ in found })
+        assert(windowed.map(\.text) == ["step d", "step e", "step f", "step g", "step h"]
                && windowed.allSatisfy { $0.outcome == .unknown },
                "only the window rides, oldest → newest — and rows never answer an id they don't own")
         print("OK. ISOLATED_RUN_IDEAS (executor) C13: outcome pairing (id-first, text fallback, windowed, no-row = unknown).")
@@ -182,13 +182,13 @@ extension IdeaExecutor {
     private static func checkOutcomeDbRead() async throws {
         let dir = try await seedExecutorFixture(ideas: ["honest"])
         defer { try? FileManager.default.removeItem(atPath: dir) }
-        try LogManager.createTables(at: dir) // the fixture ships no logs.db — provisioning is the runner's job in production
+        try LogManager.createTables(at: dir)
         try seedOutcomeRows(dir)
         let entries = [
             MiniSubtask(id: "id-one", task: "one"),
             MiniSubtask(id: "id-two", task: "two"),
             MiniSubtask(id: "id-three", task: "three"),
-            MiniSubtask(id: "id-fallback", task: "one"), // no row owns its id — the exact-text fallback must answer
+            MiniSubtask(id: "id-fallback", task: "one"),
         ]
         let found = outcomes(notedInfo(entries, instance: dir))
         assert(found[entries[0]]?.output == "did one v2" && found[entries[0]]?.success == true,
@@ -230,7 +230,7 @@ private func seedExecutorFixture(ideas: [String]) async throws -> String {
     let openloop = FilePath(dir).appending(".openloop")
     try FileManager.default.createDirectory(atPath: openloop.appending("workflows").string, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(atPath: openloop.appending("ideas").string, withIntermediateDirectories: true)
-    try "{name: \"Tend\", desc: \"d\", every_secs: 0, agent: \"a\", ask: \"\", levels: [[]]}"
+    try #"{name: "Tend", desc: "d", every_secs: 0, agent: "a", ask: "", levels: [[]]}"#
         .write(toFile: openloop.appending("workflows/wf.\(json)").string, atomically: true, encoding: .utf8)
     for (i, text) in ideas.enumerated() {
         try await seedIdeaFile(Idea(text: text, workflowId: "wf", createdAt: Double(100 + i)),
@@ -239,7 +239,6 @@ private func seedExecutorFixture(ideas: [String]) async throws -> String {
     return dir
 }
 
-/// The fixture rides `FileLoader.saveIdea` — the exact production write path, not a re-implemented encoder.
 private func seedIdeaFile(_ idea: Idea, id: String, at dir: String) async throws {
     try await FileLoader.saveIdea(idea, at: FilePath(dir).appending(".openloop/ideas/\(id).\(json)"))
 }
@@ -253,7 +252,6 @@ private func seedRunLog(_ dir: String, taskId: String?, input: String, output: S
         at: dir)
 }
 
-/// One appended micro-task with its verdict + note landed — field asserts; the id is a runtime UUID, never fixture-predictable.
 private func oneLandedStep(_ idea: Idea, task: String, result: MiniSubtaskResult, note: String?) -> Bool {
     idea.miniSubtasks.count == 1
         && idea.miniSubtasks[0].task == task
@@ -321,7 +319,7 @@ private extension IdeaExecutor {
         try await assertIdeaFile(dir: dir, id: orphan.id,
                                  { $0.state == .idle && $0.lastExecutedAt != nil && $0.miniSubtasks.isEmpty },
                                  "an ask that never produced a micro-task still releases + rotates — with nothing to stamp")
-        try "{name: \"S\", desc: \"d\", every_secs: 60, agent: \"a\", ask: \"\", levels: [[]]}"
+        try #"{name: "S", desc: "d", every_secs: 60, agent: "a", ask: "", levels: [[]]}"#
             .write(toFile: wf.string, atomically: true, encoding: .utf8)
         try await assertRotatesWithoutWorking(headOf(dir, logger: logger), because: "scheduled workflow", logger: logger)
         print("OK. ISOLATED_RUN_IDEAS (executor) C7: rotation gates (share, gone, scheduled).")
@@ -377,7 +375,7 @@ private extension IdeaExecutor {
         await processOne(head, logger: logger,
                          ask: { _, _ in "the step" },
                          run: { _, _ in
-                             var mid = try await FileLoader.loadIdeaAtPath(fp) // the user pauses mid-run
+                             var mid = try await FileLoader.loadIdeaAtPath(fp)
                              mid.state = .paused
                              try await FileLoader.saveIdea(mid, at: fp)
                              return "did the step"
@@ -407,7 +405,6 @@ private extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C10: claim validity (fresh holds, stale reclaims).")
     }
 
-    /// The engine-level pause: fresh-machine read, write-time provisioning + shield, gate-before-scan, mid-run toggle, fail-open.
     private static func checkEnginePauseGate(logger: Logger) async throws {
         let saved = engineStateFile
         let dir = FilePath(NSTemporaryDirectory() + "openloop-ideas-engine-\(UUID().uuidString)")
@@ -417,11 +414,9 @@ private extension IdeaExecutor {
             try? FileManager.default.removeItem(atPath: dir.string)
         }
 
-        // fresh machine: no folder, no file — the engine reads as running
         aassert(!PathIO.isDirectoryExistent(atPath: dir.string), "the fixture starts with no state folder")
         aassert(await !enginePaused(), "missing state file = not paused (a fresh machine never starts paused)")
 
-        // pause provisions the (missing) folder + shield, and gates BEFORE the scan
         try await setEnginePaused(true)
         aassert(PathIO.isDirectoryExistent(atPath: dir.string), "the write provisions the state folder")
         aassert(try String(contentsOfFile: dir.appending(".gitignore").string, encoding: .utf8) == "*\n",
@@ -430,17 +425,14 @@ private extension IdeaExecutor {
         await tick(logger: logger, scan: { _ in await scans.bumpAndEnd() })
         aassert(await scans.count == 0, "a paused engine never scans — no claim, ever")
 
-        // resume: the next tick scans again — the head is claimable
         try await setEnginePaused(false)
         await tick(logger: logger, scan: { _ in await scans.bumpAndEnd() })
         aassert(await scans.count == 1, "an unpaused engine scans — the head is claimed next tick")
 
-        // pausing the ENGINE mid-run: the turn in flight is untouched — completes and releases
         try await checkEnginePauseMidRun(logger: logger)
         await tick(logger: logger, scan: { _ in await scans.bumpAndEnd() })
         aassert(await scans.count == 1, "the mid-run engine pause stuck — the gate is closed again")
 
-        // garbage must fail open — a wedged flag never wedges the queue
         try "{ not json5".write(toFile: engineStateFile.string, atomically: true, encoding: .utf8)
         aassert(await !enginePaused(), "an unreadable state file fails open")
         print("OK. ISOLATED_RUN_IDEAS (executor) C11: engine pause gate (provision, fail-open, mid-run).")
@@ -452,7 +444,7 @@ private extension IdeaExecutor {
         let head = try await headOf(dir, logger: logger)
         await processOne(head, logger: logger,
                          ask: { _, _ in "the step" },
-                         run: { _, _ in try await setEnginePaused(true); return "did the step" }, // the user pauses the ENGINE mid-run
+                         run: { _, _ in try await setEnginePaused(true); return "did the step" },
                          minimize: { _, _, _ in "the step is done" })
         try await assertIdeaFile(dir: dir, id: head.id,
                                  { $0.state == .idle && oneLandedStep($0, task: "the step", result: .ok, note: "the step is done") },
@@ -460,7 +452,6 @@ private extension IdeaExecutor {
         aassert(await enginePaused(), "the mid-run engine pause stuck — the next tick gates")
     }
 
-    /// The project-level pause (gate 2): a held project's ideas never join the pool while others rotate; the write provisions the folder; garbage fails open; a hold written mid-run lets the turn finish.
     private static func checkProjectPauseGate(logger: Logger) async throws {
         let dirA = try await seedExecutorFixture(ideas: ["alpha idea"])
         let dirB = try await seedExecutorFixture(ideas: ["beta idea"])
@@ -470,17 +461,14 @@ private extension IdeaExecutor {
         }
         let flagA = FilePath(dirA).appending(".openloop/state-ideas.\(json)")
 
-        // fresh projects, no flag anywhere — both ideas join the pool
         let fresh = await collectRotationPool(paths: [dirA, dirB], logger: logger)
         aassert(fresh.count == 2, "fresh projects — both ideas pool, got \(fresh.count)")
 
-        // pause A at file level — its idea never heads while B rotates
         try "{paused: true}".write(toFile: flagA.string, atomically: true, encoding: .utf8)
         let held = await collectRotationPool(paths: [dirA, dirB], logger: logger)
         aassert(held.count == 1 && held[0].instanceId == dirB,
                 "a held project's ideas never join the pool — B rotates alone, got \(held.map(\.instanceId))")
 
-        // the write API provisions <project>/.openloop (a project can be paused before its first idea) and the read reads it back
         let dirC = NSTemporaryDirectory() + "openloop-ideas-project-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: dirC) }
         let flagC = FilePath(dirC).appending(".openloop/state-ideas.\(json)")
@@ -493,12 +481,10 @@ private extension IdeaExecutor {
         try await setProjectIdeasPaused(false, at: dirA)
         aassert(await !projectIdeasPaused(at: dirA), "resume clears the hold")
 
-        // garbage must fail open — a wedged project flag never wedges the queue
         try "{ not json5".write(toFile: flagA.string, atomically: true, encoding: .utf8)
         let failedOpen = await collectRotationPool(paths: [dirA, dirB], logger: logger)
         aassert(failedOpen.count == 2, "an unreadable project flag fails open, got \(failedOpen.count)")
 
-        // a project hold written MID-RUN: the turn in flight completes and releases
         try await checkProjectPauseMidRun(logger: logger)
         print("OK. ISOLATED_RUN_IDEAS (executor) C12: project pause gate (hold, fail-open, mid-run).")
     }
@@ -509,7 +495,7 @@ private extension IdeaExecutor {
         let head = try await headOf(dir, logger: logger)
         await processOne(head, logger: logger,
                          ask: { _, _ in "the step" },
-                         run: { _, _ in try await setProjectIdeasPaused(true, at: dir); return "did the step" }, // the user holds the PROJECT mid-run
+                         run: { _, _ in try await setProjectIdeasPaused(true, at: dir); return "did the step" },
                          minimize: { _, _, _ in "the step is done" })
         try await assertIdeaFile(dir: dir, id: head.id,
                                  { $0.state == .idle && oneLandedStep($0, task: "the step", result: .ok, note: "the step is done") },
@@ -518,7 +504,6 @@ private extension IdeaExecutor {
         aassert(pool.isEmpty, "after the mid-run hold the project's ideas stay out of the pool")
     }
 
-    /// A dead run must leave its trace on the micro-task's own entry — and still release.
     private static func checkFailureRecorded(logger: Logger) async throws {
         let dir = try await seedExecutorFixture(ideas: ["doomed"])
         defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -533,7 +518,6 @@ private extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C16: failed turn recorded on its micro-task.")
     }
 
-    /// The ask phase failing leaves no trace but the warning — and never invents a micro-task.
     private static func checkAskFailureRecorded(logger: Logger) async throws {
         let dir = try await seedExecutorFixture(ideas: ["blank"])
         defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -551,7 +535,6 @@ private extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C17: ask failure leaves no invented micro-task.")
     }
 
-    /// A subtask list rewritten mid-run must never receive a borrowed verdict — a gone seat stamps nothing.
     private static func checkSeatMovedUnderRun(logger: Logger) async throws {
         let dir = try await seedExecutorFixture(ideas: ["moving"])
         defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -560,7 +543,7 @@ private extension IdeaExecutor {
         await processOne(head, logger: logger,
                          ask: { _, _ in "the step" },
                          run: { _, _ in
-                             var mid = try await FileLoader.loadIdeaAtPath(fp) // the list shifts under the run
+                             var mid = try await FileLoader.loadIdeaAtPath(fp)
                              mid.miniSubtasks = []
                              try await FileLoader.saveIdea(mid, at: fp)
                              return "did the step"
@@ -572,14 +555,13 @@ private extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C19: moved seat stays verdict-less.")
     }
 
-    /// A turn that never claimed must stamp nothing — a lost race/pause is not this idea's failure.
     private static func checkNoResultWithoutClaim(logger: Logger) async throws {
         let dir = try await seedExecutorFixture(ideas: ["not-mine"])
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let head = try await headOf(dir, logger: logger)
         let fp = FilePath(dir).appending(".openloop/ideas/\(head.id).\(json)")
         var paused = try await FileLoader.loadIdeaAtPath(fp)
-        paused.state = .paused // the user paused it between the scan and the claim
+        paused.state = .paused
         try await FileLoader.saveIdea(paused, at: fp)
         await processOne(head, logger: logger,
                          ask: { _, _ in "the step" },
@@ -591,14 +573,13 @@ private extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C18: no verdict without a claim.")
     }
 
-    /// A failed minimization leaves the note pending — the idea still rotates and the next turn retries.
     private static func checkMinimizeFailureStaysPending(logger: Logger) async throws {
         let dir = try await seedExecutorFixture(ideas: ["patient"])
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let head = try await headOf(dir, logger: logger)
         let fp = FilePath(dir).appending(".openloop/ideas/\(head.id).\(json)")
         var seeded = try await FileLoader.loadIdeaAtPath(fp)
-        seeded.miniSubtasks = [MiniSubtask(id: "s0", task: "the step", result: .ok)] // a previous crash left the note unwritten
+        seeded.miniSubtasks = [MiniSubtask(id: "s0", task: "the step", result: .ok)]
         try await FileLoader.saveIdea(seeded, at: fp)
         try LogManager.createTables(at: dir)
         try seedRunLog(dir, taskId: "s0", input: "the step", output: "RAW OUTPUT", success: true, personaId: nil, workflowId: "wf", at: 100)
@@ -615,14 +596,13 @@ private extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C21: failed minimization stays pending and never blocks the turn.")
     }
 
-    /// The resume-first contract: a finished-but-noteless entry is minimized BEFORE the ask, which then sees the note in its own window.
     private static func checkPendingMinimizationResumed(logger: Logger) async throws {
         let dir = try await seedExecutorFixture(ideas: ["resumable"])
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let head = try await headOf(dir, logger: logger)
         let fp = FilePath(dir).appending(".openloop/ideas/\(head.id).\(json)")
         var seeded = try await FileLoader.loadIdeaAtPath(fp)
-        seeded.miniSubtasks = [MiniSubtask(id: "s0", task: "the step", result: .ok)] // crash after the verdict, before the note
+        seeded.miniSubtasks = [MiniSubtask(id: "s0", task: "the step", result: .ok)]
         try await FileLoader.saveIdea(seeded, at: fp)
         try LogManager.createTables(at: dir)
         try seedRunLog(dir, taskId: "s0", input: "the step", output: "RAW OUTPUT", success: true, personaId: nil, workflowId: "wf", at: 100)
@@ -646,14 +626,13 @@ private extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C22: pending minimization resumes before the ask.")
     }
 
-    /// The other crash window: run finished, verdict never landed — the row is the evidence; recovery stamps the verdict AND writes the note.
     private static func checkUnstampedRunSettled(logger: Logger) async throws {
         let dir = try await seedExecutorFixture(ideas: ["unstamped"])
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let head = try await headOf(dir, logger: logger)
         let fp = FilePath(dir).appending(".openloop/ideas/\(head.id).\(json)")
         var seeded = try await FileLoader.loadIdeaAtPath(fp)
-        seeded.miniSubtasks = [MiniSubtask(id: "s0", task: "the step")] // appended + run, verdict never landed
+        seeded.miniSubtasks = [MiniSubtask(id: "s0", task: "the step")]
         try await FileLoader.saveIdea(seeded, at: fp)
         try LogManager.createTables(at: dir)
         try seedRunLog(dir, taskId: "s0", input: "the step", output: "RAW OUTPUT", success: true, personaId: nil, workflowId: "wf", at: 100)
@@ -668,14 +647,13 @@ private extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C23: an unstamped finished run is settled from its logs.db row.")
     }
 
-    /// A finished-but-FAILED row settles .failed — the row's flag carries the verdict, never the output text; a failed run never minimizes.
     private static func checkFailedRunSettled(logger: Logger) async throws {
         let dir = try await seedExecutorFixture(ideas: ["crashed"])
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let head = try await headOf(dir, logger: logger)
         let fp = FilePath(dir).appending(".openloop/ideas/\(head.id).\(json)")
         var seeded = try await FileLoader.loadIdeaAtPath(fp)
-        seeded.miniSubtasks = [MiniSubtask(id: "s0", task: "the step")] // appended + run failed, verdict never landed
+        seeded.miniSubtasks = [MiniSubtask(id: "s0", task: "the step")]
         try await FileLoader.saveIdea(seeded, at: fp)
         try LogManager.createTables(at: dir)
         try seedRunLog(dir, taskId: "s0", input: "the step", output: "runner exploded", success: false, personaId: nil, workflowId: "wf", at: 100)
@@ -695,7 +673,6 @@ private extension IdeaExecutor {
     }
 }
 
-/// Read probe for the history-window check — counts raw-row reads; a class (not actor) because the read seam is synchronous.
 private final class ReadCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var n = 0
@@ -711,7 +688,6 @@ private final class ReadCounter: @unchecked Sendable {
     }
 }
 
-/// Tick-scan probe: counts scans, always answers "queue empty" — the sanity tick can never reach a real processOne.
 private actor ScanCounter {
     private var n = 0
     func bumpAndEnd() -> IdeaInfo? {

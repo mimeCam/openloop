@@ -1,0 +1,46 @@
+/* runtimer.css — the one run timer: the elapsed-time strip every header carries. Poses+tick: OpenLoopRunTimer (runtimer.js). */
+/* Markup: .rt > .rt-dot[aria-hidden] + .rt-digits — plain text, never role="timer" (a per-second value must not sit in a live region; countdown.css rule). */
+/* Link this sheet BEFORE the page's own <style> — equal specificity, the page wins. Seats keep placement only; it is text, not a box — the round dot is the only shape. */
+/* Rooms: dark defaults here; the light room re-inks the three ink tokens ONCE (styles.css) — geometry is not a room decision. AA: 11px digits clear 4.5:1 (--rt-ink/--rt-live-ink); the idle dash clears 3:1 (--rt-idle-ink). */
+.rt {
+    --rt-ink:      var(--text-muted, #8e8ea0); /* settled — a memory reads quiet */
+    --rt-live-ink: var(--accent-green, #34c759); /* the room's green; light rooms re-ink to their luminance-correct twin */
+    --rt-idle-ink: #75758c;                    /* faint, but still reads (≈4:1 dark) */
+    --rt-font:     var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+    --rt-dot:      5px;
+    --rt-breathe:  2.5s; /* the engine's one heartbeat — the badge's breathe and the live-node pulse ride the same cadence */
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--rt-font);
+    font-size: 11px;   /* the instrument-cluster digit scale — kills the 10px stragglers */
+    line-height: 1.4;
+    font-weight: 400;
+    color: var(--rt-ink);
+    cursor: default;   /* text, not a control — no pointer, no hit-area contract */
+    white-space: nowrap;
+    transition: color 0.15s ease; /* the settle step: green → muted, a color change — never digit theatrics */
+}
+/* the live dot — the component's only shape; present only in the live pose (display:none keeps one markup shape for all three poses) */
+.rt-dot {
+    display: none;
+    width: var(--rt-dot);
+    height: var(--rt-dot);
+    border-radius: 50%;
+    background: var(--rt-live-ink);
+    flex-shrink: 0;
+}
+.rt.is-live { color: var(--rt-live-ink); }
+.rt.is-live .rt-dot {
+    display: block;
+    /* ignition (once, at live) + breathe (infinite). A 5s re-render replays the 0.15s ignition — it reads as part of the repaint, not a blink. */
+    animation: rt-ignite 0.15s ease, rt-breathe var(--rt-breathe) ease-in-out infinite;
+}
+.rt.is-idle { color: var(--rt-idle-ink); }
+@keyframes rt-ignite { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rt-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+/* reduced motion: the stamp — no ignition, no breathe; ink + wording carry the pose alone */
+@media (prefers-reduced-motion: reduce) {
+    .rt { transition: none; }
+    .rt.is-live .rt-dot { animation: none; }
+}

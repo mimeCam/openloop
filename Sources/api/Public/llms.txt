@@ -51,7 +51,9 @@ Instances — list & lifecycle
   GET    /api/instances               → { instances:[{ path, parentPath?, state?,
                                   manualActive, manualCompleted, configEnabled?,
                                   processRunning?, isGlobalShare,
-                                  graphMcpAuthMissing, dbSizeBytes, needsClean }] }
+                                  graphMcpAuthMissing, dbSizeBytes, needsClean,
+                                  runningGraphRuns, runningSessionRuns,
+                                  runningSinceUnixMs? }] }
                                   state = { lastLoopAtUnixMs, activeRunningWorkflows,
                                             inactiveWorkflows }
                                   (configEnabled/processRunning are absent on the
@@ -68,6 +70,23 @@ Instances — list & lifecycle
                                   needsClean = dbSizeBytes >= the 1 GiB clean
                                   threshold — the server-owned verdict behind the
                                   Clean button
+                                  runningGraphRuns / runningSessionRuns = graph
+                                  run-log rows currently in progress/summarizing,
+                                  split node-run vs session-run (the header
+                                  running badge's counters; same tolerance ladder
+                                  as runningSinceUnixMs)
+                                  runningSinceUnixMs = unix epoch ms of the
+                                  EARLIEST currently-running start across the
+                                  instance's lanes (graph + manual workflow) —
+                                  the header run-timer seat's streak, by design
+                                  the oldest run, NOT the newest (a settle-jump
+                                  when the oldest run ends is honest). Absent =
+                                  nothing running, never 0. The manual lane
+                                  lives in the api process's RAM: an api restart
+                                  mid-run drops its contribution until the lane
+                                  re-registers; a stopped instance keeps its
+                                  last un-swept rows' verdict (same as the
+                                  counters above).
                                   ideasPaused = this project's ideas are held
                                   out of the rotation (the home cell's Ideas
                                   toggle — the /api/instances/:id/ideas/engine
@@ -139,11 +158,15 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   least-recently-touched first, so all ideas rotate.
                                   The order is computed ONLY here (queueOrder in
                                   IdeaHandler.swift) — array order IS the contract;
-                                  clients render [head] + [current ?? idle seat] +
-                                  tail.reversed() and never re-sort. paused = out
-                                  of the rotation, newest-created first. current =
-                                  the idea whose file says state "running" — any
-                                  machine's executor claim (null when idle).
+                                  [0] names the NEXT claim, and the rotation is
+                                  never re-sorted. Clients may PAINT the array for
+                                  humans: running card (or an idle seat line) on
+                                  top, then ran-earlier newest first, then [0] as
+                                  UP NEXT, then the never-ran recruits newest-added
+                                  first. paused = out of the rotation, newest-
+                                  created first. current = the idea whose file says
+                                  state "running" — any machine's executor claim
+                                  (null when idle).
   GET    /api/instances/:id/ideas       → { instance_id, ideas:[Idea] } — that
                                   project's ideas only, newest-created first
   POST   /api/instances/:id/ideas       body { text, workflow_id }
@@ -221,8 +244,9 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
            instance_id, state, last_executed_at? (unix ms, nil = never ran),
            steps, mini_subtasks? }
   steps = count of mini_subtasks on disk (the full sediment); mini_subtasks =
-  the LAST ≤3 micro-tasks as {id, task, result?, output?} (nil when none) — the same
-  window the executor's prompt uses. id = the micro-task's stable identity:
+  ALL of them, oldest first, as {id, task, result?, output?} (nil when none) —
+  the wire never withholds history; the executor's own prompt window (the
+  last ≤5) is executor-internal. id = the micro-task's stable identity:
   a UUID minted when the entry lands, the pairing key with its logs.db run
   row (an entry missing its id fails the file's decode). The micro-task is
   the unit of work and the ONLY verdict seat: result = "ok" | "failed",
@@ -235,7 +259,8 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   "run finished, note not written", so a reboot never loses a finished run.
   An unknown result VALUE fails the file's decode (extend MiniSubtaskResult).
   /ideas.html shows a failed micro-task in red — its own strip and its own
-  trail row — and counts failed steps in its header tag; the idea itself
+  trail row — and counts failed steps across the FULL history in its header
+  tag (the count reads the whole mini_subtasks list); the idea itself
   carries no verdict. (The retired idea-level last_result/last_error keys are
   simply ignored by the decoder, so old files load unchanged.)
   state vocabulary = the IdeaState enum (Model.swift): "idle" | "running" |
@@ -259,7 +284,7 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   by the entry's id; a
   verdict-less note — result "ok", no output — is minimized from that row),
   ask the idea's workflow's own agent for the next minimal subtask (idea text +
-  the last ≤3 mini_subtasks, each beside its history: the saved minimized
+  the last ≤5 mini_subtasks, each beside its history: the saved minimized
   output when there is one, else the raw outcome its workflow recorded in
   logs.db — a step with no row reads "NO RECORDED OUTCOME — this run may be
   incomplete", a row whose success flag reads false renders RUN FAILED with

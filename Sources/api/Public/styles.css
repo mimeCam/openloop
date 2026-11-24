@@ -19,7 +19,21 @@
     --danger-border-hover: #fca5a5;
     --danger-deep: #b91c1c; /* armed fill — white text ≈6.4:1 */
     --danger-glow: rgba(185, 28, 28, 0.3);
-    
+
+    /* button.css light-room re-ink — twin of button-preview.html's .room-light block (change both);
+       live for every light-room page that links button.css (index.html + files.html do; the dark
+       rooms keep the kit's inline defaults) */
+    --btn-surface: #fff;
+    --btn-border: rgba(0, 0, 0, 0.10);
+    --btn-ink: var(--text-secondary, #4a4a68);
+    --btn-hover-ink: var(--text-primary, #1a1a2e);
+    --btn-warn-ink: #b45309;
+    --btn-danger-ink: var(--danger-text, #b91c1c);
+    --btn-danger-deep: var(--danger-deep, #b91c1c);
+    --btn-accent-fill: #6a4de8;
+    --btn-accent-fill-hover: #5a4af0;
+    --btn-accent-ink: #fff;
+
     --text-primary: #1a1a2e;
     --text-secondary: #4a4a68;
     --text-muted: #6e6e8a;
@@ -54,9 +68,7 @@
     box-sizing: border-box;
 }
 
-/* The hidden attribute must always win — any author `display` (.icon-btn's flex,
-.idea-engine-btn's inline-flex, .idea-trail's block) otherwise defeats the UA rule,
-painting controls visible before their first read (both engine chips, open trails). */
+/* [hidden] must always win — author display (.icon-btn, .idea-engine-btn, .idea-trail) otherwise defeats the UA rule, painting controls visible before their first read */
 [hidden] {
     display: none !important;
 }
@@ -147,54 +159,29 @@ body {
     font-family: var(--font-body);
 }
 
-.icon-btn:hover:not(:disabled) {
-    background: var(--accent-glow);
-    border-color: var(--accent-primary);
-    color: var(--accent-primary);
-}
-
-.icon-btn:hover:not(:disabled) svg {
-    transform: rotate(15deg);
+/* :not(.idea-lever) — the lever owns its own hover (idealever.css); the glyph never rotates (state is not identity) */
+/* ascending specificity on purpose (no-descending-specificity): :disabled/:active/svg before the :hover pair — disjoint properties, identical cascade */
+.icon-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .icon-btn:active:not(:disabled) {
     transform: scale(0.95);
 }
 
-.icon-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
 .icon-btn svg {
     transition: transform var(--transition-fast);
 }
 
-.countdown {
-    font-size: 12px;
-    font-family: var(--font-mono);
-    color: var(--text-muted);
-    min-width: 28px;
-}
-
-/* TODO: AA miss — #7c5cff on white = 4.35:1 < 4.5:1 at 12px; fix rides the OpenLoopCountdown migration (icon carries the accent, digits stay muted). */
-.countdown.warning {
+.icon-btn:hover:not(:disabled):not(.idea-lever) {
+    background: var(--accent-glow);
+    border-color: var(--accent-primary);
     color: var(--accent-primary);
 }
 
-.countdown.paused {
-    opacity: 0.5;
-}
-
-/* Ideas engine toggle (toolbar) — amber when paused, the queue page's pause language */
-.ideas-engine-btn[aria-pressed="true"] {
-    border-color: rgba(180, 83, 9, 0.45);
-    background: rgba(180, 83, 9, 0.08);
-    color: #b45309;
-}
-
-@media (max-width: 768px) {
-    .ideas-engine-btn { min-height: 44px; min-width: 44px; } /* the 44px hit-area contract — same as the /ideas.html twin */
+.icon-btn:hover:not(:disabled) svg:not(.idea-lever-glyph) {
+    transform: rotate(15deg);
 }
 
 .app-title {
@@ -280,34 +267,8 @@ body {
     min-height: 200px;
 }
 
-.loading,
-.empty-state,
-.error {
-    text-align: center;
-    padding: 60px 20px;
-    font-size: 16px;
-    color: var(--text-muted);
-}
-
-.loading-hint,
-.empty-hint {
-    margin-top: 16px;
-    font-size: 13px;
-    color: var(--text-secondary);
-}
-
-.loading-hint code,
-.empty-hint code {
-    background: var(--bg-secondary);
-    padding: 2px 8px;
-    border-radius: 4px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-}
-
-.error {
-    color: #ef4444;
-}
+/* the loading/empty/error trio retired into the shared placeholder kit
+   (placeholder.css + placeholder.js) — geometry and skin live there now */
 
 .tree-container {
     background: transparent;
@@ -528,32 +489,8 @@ body {
     flex-shrink: 0;
 }
 
-.instance-action-btn {
-    padding: 5px 14px;
-    font-size: 11px;
-    font-weight: 600;
-    font-family: var(--font-body);
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
-    border-radius: var(--radius-full);
-    border: none;
-    color: #fff;
-    cursor: pointer;
-    transition: all var(--transition-fast);
-    white-space: nowrap;
-    line-height: 1;
-}
-
-.instance-action-btn:active { transform: scale(0.95); }
-
-.instance-action-btn.warn { background: #d97706; }
-.instance-action-btn.warn:hover { background: #b45309; box-shadow: 0 2px 8px rgba(217, 119, 6, 0.3); }
-
-.instance-action-btn.caution { background: #ea580c; }
-.instance-action-btn.caution:hover { background: #c2410c; box-shadow: 0 2px 8px rgba(234, 88, 12, 0.3); }
-
-.instance-action-btn.danger { background: #dc2626; }
-.instance-action-btn.danger:hover { background: #b91c1c; box-shadow: 0 2px 10px rgba(220, 38, 38, 0.3); }
+/* the strip's buttons wear button.css (.btn + data-tone + data-size="sm") — the
+   pre-kit filled-pill skin retired with round 1 of the seat flip */
 
 .status-dot {
     width: 8px;
@@ -734,6 +671,12 @@ body {
     pointer-events: none;
 }
 
+/* TODO: phase 2 of the field kit (field.css) — retire this light-room family
+   and its siblings below onto .field: .idea-text (+ .saved echo, stateful
+   seat chrome), .subview-search / .selector-search (icon pockets), .persona-input
+   (+ [readonly] — a state the v1 kit does not own yet; decide at migration),
+   .workflow-ask-input and the .wf-*-input editor forms. Seats keep accent,
+   size and label furniture per the field.css contract. */
 .idea-text {
     width: 100%;
     height: 36px; /* resting strip; .open releases it to rows=2 */
@@ -942,9 +885,7 @@ body {
     .idea-picker.open .idea-picker-menu { animation: none; }
 }
 
-/* Ideas control — the old ideas-link slot, turned split control: [💡 Ideas] holds/releases
-   this project's ideas, [↗] deep-links them in the queue. The green identity trio on
-   .graph-link's pill geometry; amber when held — the toolbar engine button's pause language. */
+/* Ideas control — the old ideas-link slot, turned split control: [💡 Ideas] holds/releases this project's ideas, [↗] deep-links the queue; green identity, amber held (the toolbar engine button's pause language) */
 .ideas-control {
     flex-shrink: 0;
     display: inline-flex;
@@ -1003,25 +944,30 @@ body {
     cursor: default;
 }
 
-/* held — amber, same as the toolbar engine button and /ideas.html's chip */
+/* the split pill's held skin is wrapper-owned (it must tint the ↗ half too) — the lever half stays transparent */
+.ideas-control .ideas-toggle {
+    background: none;
+}
+
+/* held — re-inked from the lever's one token (idealever.css :root); amber, same language at every seat */
 .ideas-control.paused,
 .ideas-control.paused:hover {
-    background: rgba(180, 83, 9, 0.08);
-    border-color: rgba(180, 83, 9, 0.45);
+    background: color-mix(in srgb, var(--lever-held-ink) 8%, transparent);
+    border-color: color-mix(in srgb, var(--lever-held-ink) 45%, transparent);
 }
 
 .ideas-control.paused .ideas-toggle,
 .ideas-control.paused .ideas-queue-link {
-    color: #b45309; /* amber-800 — AA on the amber wash */
+    color: var(--lever-held-ink); /* amber-800 — AA on the amber wash */
 }
 
 .ideas-control.paused .ideas-queue-link {
-    border-left-color: rgba(180, 83, 9, 0.25);
+    border-left-color: color-mix(in srgb, var(--lever-held-ink) 25%, transparent);
 }
 
 .ideas-control.paused .ideas-toggle:hover,
 .ideas-control.paused .ideas-queue-link:hover {
-    color: #92400e;
+    color: color-mix(in srgb, var(--lever-held-ink) 82%, black);
 }
 
 @media (max-width: 768px) {
@@ -1032,7 +978,7 @@ body {
     .idea-submit-btn { width: 44px; height: 44px; }
     .idea-bulb { top: 23px; }
     .idea-saved-note { top: 21px; }
-    .ideas-toggle, .ideas-queue-link { min-height: 44px; } /* the 44px hit-area contract */
+    .ideas-queue-link { min-height: 44px; } /* the 44px hit-area contract — the lever half rides the kit's own rule */
 }
 
 .manual-count-active {
@@ -1122,31 +1068,8 @@ body {
     border-color: var(--danger-border-rest);
 }
 
-/* delete-family grammar: solid red pill = asks before it acts */
-.instance-action-btn.clean-btn:disabled {
-    cursor: default;
-    animation: clean-busy-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes clean-busy-pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.6; }
-}
-
-.instance-action-btn.clean-btn:focus-visible {
-    outline: 2px solid var(--danger-text); /* red rings for the delete family */
-    outline-offset: 2px;
-}
-
-@media (max-width: 768px) {
-    /* a destructive double-tap target must never be 28px tall */
-    .instance-action-btn.clean-btn { min-height: 44px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .instance-action-btn.clean-btn:disabled { animation: none; opacity: 0.7; }
-}
-
+/* the Clean button's busy pulse, red focus ring and 44px mobile floor were
+   kit clones — button.css's .busy, danger ring and sm hit floor own them now */
 
 .expanded-content {
     display: flex;
@@ -3086,8 +3009,8 @@ mark {
 }
 .log-expand-link:hover { text-decoration: underline; }
 
-.notif-badge,
-.running-badge {
+/* .running-badge's twin geometry lives in runningbadge.css now */
+.notif-badge {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -3096,11 +3019,9 @@ mark {
     border-radius: var(--radius-sm);
     padding: 8px 10px;
     color: var(--text-secondary);
+    text-decoration: none;
     transition: all var(--transition-fast);
 }
-
-.notif-badge { text-decoration: none; }
-.running-badge { cursor: default; }
 
 .notif-badge:hover {
     color: var(--text-primary);
@@ -3113,8 +3034,7 @@ mark {
     color: #ffffff;
 }
 
-.notif-count,
-.running-count {
+.notif-count {
     font-size: 11px;
     font-family: var(--font-mono);
     color: var(--text-faint);
@@ -3159,43 +3079,18 @@ mark {
 
 .notif-badge.badge-pop { animation: badge-pop-anim 0.35s ease; }
 
-.running-badge.is-running {
-    background: rgba(0, 217, 255, 0.10);
-    border-color: rgba(8, 145, 178, 0.35);
-    color: #0e7490;
-    box-shadow: 0 0 10px rgba(8, 145, 178, 0.15);
-    animation: running-pulse 2.5s ease-in-out infinite;
-}
-
-.running-badge.is-running .running-count {
-    color: #0e7490;
-    font-weight: 600;
-}
-
-@keyframes running-pulse {
-    0%, 100% { border-color: rgba(8, 145, 178, 0.25); }
-    50% { border-color: rgba(8, 145, 178, 0.55); }
-}
-
-.running-badge.badge-pop { animation: badge-pop-anim 0.35s ease; }
-.running-badge.is-running.badge-pop {
-    animation: badge-pop-anim 0.35s ease, running-pulse 2.5s ease-in-out infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
-    .notif-badge.badge-pop, .running-badge.badge-pop { animation: none; }
+    .notif-badge.badge-pop { animation: none; }
     .notif-badge:hover { transform: none; }
-    .running-badge.is-running { animation: none; border-color: rgba(8, 145, 178, 0.35); }
 }
 
-.log-duration {
-    font-size: 10px;
-    color: var(--text-faint);
-    font-family: var(--font-mono);
-    margin-top: 4px;
-    text-align: right;
-    opacity: 0.6;
+/* Run timer light room — AA inks on #f8fafc (≈4.7 / ≈6.9 / ≈3.4:1); geometry never changes. */
+.rt {
+    --rt-ink: var(--text-muted);
+    --rt-live-ink: #166534;
+    --rt-idle-ink: var(--text-faint);
 }
+.log-entry > .rt { display: flex; justify-content: flex-end; margin-top: 4px; }
 
 .log-bubble {
     padding: 10px 12px;

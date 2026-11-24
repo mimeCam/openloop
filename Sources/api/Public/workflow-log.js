@@ -15,6 +15,15 @@
     const ISOLATED_RUN  = false;
     // Panel physics (clamp, drag, mobile sheet) live in panel.js,
     // shared with graph.html via window.OpenLoopPanel.
+    /** @typedef {{ ago: (unixMs: number) => string, fmtDur: (seconds: number | null | undefined) => string }} OpenLoopAgeKit */
+    const ageKit = /** @type {Window & { OpenLoopAge: OpenLoopAgeKit }} */ (/** @type {unknown} */ (window)).OpenLoopAge;
+    if (!ageKit) throw new Error('workflow-log: agetime.js failed to load — the age stamp is required wiring, not an optional skin');
+    /** @typedef {{ html: (o: object) => string }} PlaceholderModule */
+    const placeholderModule = /** @type {Window & { OpenLoopPlaceholder: PlaceholderModule }} */ (/** @type {unknown} */ (window)).OpenLoopPlaceholder;
+    if (!placeholderModule) throw new Error('workflow-log: placeholder.js failed to load — the quiet moments are required wiring, not an optional skin');
+    /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number }} RunTimerKit */
+    const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
+    if (!runTimerKit) throw new Error('workflow-log: runtimer.js failed to load — the run timer is required wiring, not an optional skin');
 
     // ── Follow-up thread state (the panel's second, exclusive mode) ─────────
     let instanceParam     = null;   // set in init, threads POST against it
@@ -38,7 +47,6 @@
         const instance = params.get('instance');
         const session  = params.get('session');
         document.getElementById('wl-close-btn').addEventListener('click', () => window.close());
-        document.getElementById('empty-reload').addEventListener('click', () => location.reload());
         document.getElementById('wl-zoom-in') .addEventListener('click', () => stepZoom(1));
         document.getElementById('wl-zoom-out').addEventListener('click', () => stepZoom(-1));
         document.getElementById('wl-zoom-label').addEventListener('click', () => applyZoom(1.0));
@@ -88,7 +96,7 @@
             const url = `/api/instances/${encodeURIComponent(instance)}/logs/sessions/${encodeURIComponent(session)}`;
             render(await fetchJson(url));
         } catch (err) {
-            showError(`Failed to load logs: ${err.message}`);
+            showError(err.message, 'Failed to load logs'); // the kit escapes msg once
         }
     }
 
@@ -102,7 +110,7 @@
         try {
             const data = await fetchJson('/api/instances');
             await Promise.all(personaSources(data.instances, instance).map(fetchPersonasAt));
-        } catch { }
+        } catch { /* persona enrichment is best-effort — a failed source adds nothing */ }
     }
 
     function personaSources(instances, self) {
@@ -115,7 +123,7 @@
         try {
             const data = await fetchJson(`/api/instances/${encodeURIComponent(path)}/personas`);
             (data.personas || []).forEach(p => personaIndex.set(p.id, p));
-        } catch { }
+        } catch { /* best-effort enrichment — the log still renders without this source */ }
     }
 
     function parentChainOf(instances, self) {
@@ -143,7 +151,7 @@
         }
         renderToolbar(data);
         const { tiers, avg } = computeSpeedTiers(logs);
-        document.getElementById('wl-avg-duration').textContent = `avg: ${OpenLoopPanel.fmtDur(avg)}`;
+        document.getElementById('wl-avg-duration').textContent = `avg: ${ageKit.fmtDur(avg)}`;
         placeNodes(data.levels, logs, tiers);
         const nodeMap = buildNodeMap();
         currentLogs = logs;
@@ -212,7 +220,7 @@
     }
 
     function levelColumn(lv, logs, tiers) {
-        const header = `<div class="col-header">${escHtml(lv.label)}</div>`;
+        const header = `<div class="col-header">${esc(lv.label)}</div>`;
         const cards  = logs.map(log => renderNodeCard(log, tiers)).join('');
         return `<div class="level-col" data-level="${lv.levelIndex}">${header}${cards}</div>`;
     }
@@ -222,15 +230,13 @@
         const speedAttr  = tiers ? ` data-speed="${tiers.get(name) || 'blue'}"` : '';
         const body       = nodeCardBody();
         const bodyHtml   = body ? `<div class="node-card-body">${body}</div>` : '';
-        return `<div class="node-card is-persona" data-persona-id="${escHtml(name)}"${speedAttr}>${nodeCardHeader(log, name)}${bodyHtml}</div>`;
+        return `<div class="node-card is-persona" data-persona-id="${esc(name)}"${speedAttr}>${nodeCardHeader(log, name)}${bodyHtml}</div>`;
     }
 
+    // TODO: live leg — seat html({ epochMs: log.started_at }) here + bind(grid) in bindCards once the payload grows in-flight rows.
     function nodeCardHeader(log, name) {
-        return `<div class="node-card-header">` +
-            personaAvatar(name) +
-            `<span class="node-card-name">${escHtml(name)}</span>` +
-            `<div class="node-card-meta"><span class="node-card-dur">${OpenLoopPanel.fmtDur(log.took)}</span></div>` +
-            `</div>`;
+        const seat = runTimerKit.html({ took: log.took });
+        return `<div class="node-card-header">${personaAvatar(name)}<span class="node-card-name">${esc(name)}</span><div class="node-card-meta">${seat}</div></div>`;
     }
 
     function nodeCardBody() {
@@ -302,13 +308,13 @@
     }
 
     function renderDetailHeader(log) {
-        const name = escHtml(log.personaId || 'unknown');
+        const name = esc(log.personaId || 'unknown');
         return `<div class="detail-panel-header">` +
                `<div class="detail-panel-accent"></div>` +
                personaAvatar(log.personaId) +
                `<div class="detail-panel-title">` +
                `<div class="detail-panel-name">${name}</div>` +
-               `<div class="detail-panel-meta">took ${OpenLoopPanel.fmtDur(log.took)}</div>` +
+               `<div class="detail-panel-meta">took ${ageKit.fmtDur(log.took)}</div>` +
                `</div>` +
                `<button class="detail-panel-close" aria-label="Close details">\u2715</button>` +
                `</div>`;
@@ -316,7 +322,7 @@
 
     function renderDetailContexts(parents) {
         return (parents || []).map(p =>
-            `<div class="detail-section context-section"><div class="detail-section-label">CONTEXT · ${escHtml(p.id)}</div>${OpenLoopBubble.bubbleHtml('context', p.text)}</div>`
+            `<div class="detail-section context-section"><div class="detail-section-label">CONTEXT · ${esc(p.id)}</div>${OpenLoopBubble.bubbleHtml('context', p.text)}</div>`
         ).join('');
     }
 
@@ -450,8 +456,8 @@
     }
 
     function minimapHtml(workflowId, groupsHtml) {
-        const toggle = `<button class="wl-icon-btn mm-toggle-btn" title="Collapse" aria-label="Collapse" aria-expanded="true">&#x2303;</button>`;
-        const label  = `<div class="mm-workflow-label">${escHtml(workflowId)}</div>`;
+        const toggle = `<button class="btn wl-icon-btn mm-toggle-btn" data-size="xs" title="Collapse" aria-label="Collapse" aria-expanded="true">&#x2303;</button>`;
+        const label  = `<div class="mm-workflow-label">${esc(workflowId)}</div>`;
         const levels = `<div class="mm-levels">${groupsHtml}</div>`;
         return toggle + label + levels;
     }
@@ -493,9 +499,9 @@
         const dots = entries.map(e => {
             const tier = tiers ? tiers.get(e.id) : null;
             const spdAttr = tier ? ` data-speed="${tier}"` : '';
-            return `<button class="mm-persona-dot" data-persona-id="${escHtml(e.id)}"${spdAttr}>${escHtml(e.id.slice(0, 6))}</button>`;
+            return `<button class="mm-persona-dot" data-persona-id="${esc(e.id)}"${spdAttr}>${esc(e.id.slice(0, 6))}</button>`;
         }).join('');
-        return `<div class="mm-level-group"><div class="mm-level-label">${escHtml(lv.label)}</div>${dots}</div>`;
+        return `<div class="mm-level-group"><div class="mm-level-label">${esc(lv.label)}</div>${dots}</div>`;
     }
 
     function groupPersonasByLevel(levels, logs) {
@@ -655,9 +661,7 @@
                 renderThreadMessages();
                 renderThreadFooter();
             }
-            // An open lands at the tip first — the newest turn is the news —
-            // then a ?run= deep link may retake its own seat (beaconIntoView
-            // centers only what the landing left out of view).
+            // the open lands at the tip first; a ?run= deep link then retakes its own seat
             if (scrollEnd) scrollToThreadEnd();
             focusPendingThreadRun();
         } catch (e) {
@@ -714,8 +718,8 @@
 
     function threadEntryHtml(l, thread) {
         if (OpenLoopSqueeze.isMode()) return OpenLoopSqueeze.entryHtml(l, thread);
-        return `<div class="run-log" data-run-id="${escHtml(l.id)}">` +
-            `<div class="run-log-meta"><span>${escHtml(l.id.slice(0, 8))} · ${escHtml(threadRunMeta(l))}</span>${threadDelBtn(l, thread)}</div>` +
+        return `<div class="run-log" data-run-id="${esc(l.id)}">` +
+            `<div class="run-log-meta"><span>${esc(l.id.slice(0, 8))} · ${esc(threadRunMeta(l))}</span>${threadDelBtn(l, thread)}</div>` +
             `<div class="detail-section prompt-section"><div class="detail-section-label prompt">PROMPT</div>` +
             OpenLoopBubble.bubbleHtml('input', l.prompt) +
             `</div>` +
@@ -726,8 +730,8 @@
     }
 
     function threadRunMeta(l) {
-        const took = l.took != null ? ` · took ${OpenLoopPanel.fmtDur(l.took)}` : '';
-        return `${l.status}${took} · ${ago(l.created_at)}`;
+        const took = l.took != null ? ` · took ${ageKit.fmtDur(l.took)}` : '';
+        return `${l.status}${took} · ${ageKit.ago(l.created_at)}`;
     }
 
     // The thread's direct answer: no RESULT heading, the bubble is the message (state labels stay); fold depth 2 — a reference copy under the summary.
@@ -769,7 +773,7 @@
 
     // wire() runs at IIFE evaluation — every seam is a hoisted declaration
     OpenLoopSqueeze.wire({
-        metaOf: l => `${escHtml(l.id.slice(0, 8))} · ${escHtml(threadRunMeta(l))}`,
+        metaOf: l => `${esc(l.id.slice(0, 8))} · ${esc(threadRunMeta(l))}`,
         draft: footerComposerDraft,
         restore: restoreFooterDraft,
         rerender: rerenderThread,
@@ -780,7 +784,7 @@
 
     function threadSummarySection(l, thread) {
         if (l.status === 'progress' || l.status === 'summarizing') return '';
-        return `<div class="run-summary-section" data-run-id="${escHtml(l.id)}">${threadSummaryInner(l, thread)}</div>`;
+        return `<div class="run-summary-section" data-run-id="${esc(l.id)}">${threadSummaryInner(l, thread)}</div>`;
     }
 
     // The summarized answer is the thread's main message: no SUMMARY heading, the bubble speaks — fold depth 5 vs the result's 2.
@@ -792,7 +796,7 @@
         const editing = OpenLoopSqueeze.held(l, thread); // the merge rewrites this summary — hands off
         const actions = editing ? '' :
             `<span class="summary-actions">` +
-            `<button class="summary-edit-btn" data-run-id="${escHtml(l.id)}">${l.summary ? 'Edit' : 'Add'}</button>` +
+            `<button class="btn summary-edit-btn" data-size="sm" data-run-id="${esc(l.id)}">${l.summary ? 'Edit' : 'Add'}</button>` +
             `</span>`;
         return `<div class="summary-head">` +
             auditTitleHtml(l) + OpenLoopSqueeze.titleHtml(l, thread) + OpenLoopSqueeze.staleHtml(l, thread) +
@@ -831,8 +835,8 @@
     function threadSummaryEditHtml(l) {
         return `<div class="summary-head">` +
             `<div class="detail-section-label summary">SUMMARY</div></div>` +
-            `<textarea id="thread-summary-input" rows="7" aria-label="Edit summary" placeholder="Write a summary to allow follow-ups…" spellcheck="false" autocomplete="off">${escHtml(l.summary || '')}</textarea>` +
-            `<button class="regen-submit" id="thread-summary-update" disabled>Update</button>`;
+            `<textarea id="thread-summary-input" class="field" rows="7" aria-label="Edit summary" placeholder="Write a summary to allow follow-ups…" spellcheck="false" autocomplete="off">${esc(l.summary || '')}</textarea>` +
+            `<button class="btn regen-submit" data-tone="accent" data-size="sm" id="thread-summary-update" disabled>Update</button>`;
     }
 
     function startThreadSummaryEdit(runId) {
@@ -908,12 +912,13 @@
         if (!threadRows.length) {
             if (seedInFlight) return `<div class="run-followup-hint">Summarizing the answer…</div>`;
             return `<div class="run-followup-hint">Seed the original answer to start the follow-up thread.` +
-                `<button class="regen-submit run-seed" id="thread-seed-btn">Seed original answer</button></div>`;
+                `<button class="btn regen-submit run-seed" data-tone="accent" data-size="sm" id="thread-seed-btn">Seed original answer</button></div>`;
         }
-        if (!tip) return '';
+        // rows exist ⇒ tip exists (threadTip) — the seed pose above owns the empty case
+        console.assert(tip, 'threadFooter: a non-empty thread always names its tip');
         // The squeeze is blocking and visible: no follow-up while the merge runs (twin of graph.js's footer).
         if (OpenLoopSqueeze.threadSqueezing(threadRows)) {
-            return `<div class="run-followup-hint">${escHtml(OpenLoopSqueeze.COPY.busy)}</div>`;
+            return `<div class="run-followup-hint">${esc(OpenLoopSqueeze.COPY.busy)}</div>`;
         }
         if (tip.status === 'progress') {
             return `<div class="run-followup-hint">Run in progress — the panel refreshes while it works.</div>`;
@@ -923,17 +928,18 @@
         }
         if (tip.status === 'failed') {
             return `<div class="run-followup-hint">This run failed — restart it to try again.` +
-                `<button class="regen-submit run-retry" id="thread-retry-btn">Retry</button></div>`;
+                `<button class="btn regen-submit run-retry" data-tone="accent" data-size="sm" id="thread-retry-btn">Retry</button></div>`;
         }
         if (!tip.summary) {
             return `<div class="run-followup-hint">Write a summary above to continue this conversation.</div>`;
         }
         // The composer capsule: field + send circle in one row (the skin
-        // lives in panel.css). rows=3, not the editors' 7 — a pinned dock
-        // must not eat the stream; resize + the 40vh cap bound it. The
-        // mention hint rides above the capsule (suggest.js single-sources it).
-        return `<div class="mcp-hint suggest-hint">${escHtml(OpenLoopSuggest.HINT)}</div>` +
-            `<div class="run-composer">` +
+        // lives in field.css's .field-capsule + panel.css's geometry).
+        // rows=3, not the editors' 7 — a pinned dock must not eat the
+        // stream; resize + the 40vh cap bound it. The mention hint rides
+        // above the capsule (suggest.js single-sources it).
+        return `<div class="mcp-hint suggest-hint">${esc(OpenLoopSuggest.HINT)}</div>` +
+            `<div class="run-composer field-capsule">` +
             `<textarea id="thread-followup-text" rows="3" aria-label="Continue conversation" placeholder="Continue this conversation…" autocomplete="off" spellcheck="false"></textarea>` +
             `<button class="composer-send" id="thread-followup-send" aria-label="Send follow-up (⌘↵)" title="Send follow-up (⌘↵)" aria-keyshortcuts="Meta+Enter Control+Enter" disabled>${sendIcon()}</button>` +
             `</div>`;
@@ -1014,12 +1020,7 @@
         }
     }
 
-    // — per-turn delete (the shared RUN contract, session-anchored) —
-    // `next` reparents to `deleted.parent` server-side; an emptied thread
-    // falls to the seed footer for free. Same Danger-zone grammar as the
-    // node page (quiet → armed 3s fuse via panel.js armedButton → splice
-    // beat → refresh). Copy is character-identical to graph.js's
-    // THREAD_DEL_COPY — pinned by both sanity suites.
+    // per-turn delete (the shared RUN contract, session-anchored) — copy pinned character-identical to graph.js's THREAD_DEL_COPY
     const THREAD_DEL_COPY = {
         rest: 'Delete this turn. Follow-ups move up to this run’s parent — nothing else changes.',
         armed: 'Confirm — delete this turn',
@@ -1030,8 +1031,8 @@
         const squeezing = OpenLoopSqueeze.held(l, thread);
         const busy = l.status === 'progress' || l.status === 'summarizing' || squeezing;
         const title = squeezing ? OpenLoopSqueeze.COPY.lock : (busy ? THREAD_DEL_COPY.busy : THREAD_DEL_COPY.rest);
-        return `<button class="run-del-btn" data-run-id="${escHtml(l.id)}"${busy ? ' disabled' : ''}` +
-            ` aria-label="${escHtml(title)}" title="${escHtml(title)}">${trashIcon()}</button>`;
+        return `<button class="btn run-del-btn" data-tone="danger" data-size="xs" data-run-id="${esc(l.id)}"${busy ? ' disabled' : ''}` +
+            ` aria-label="${esc(title)}" title="${esc(title)}">${trashIcon()}</button>`;
     }
 
     function bindThreadDelete(scope) {
@@ -1041,7 +1042,9 @@
 
     function commitThreadDelete(btn) {
         const runId = btn.dataset.runId;
-        btn.classList.add('deleting');
+        console.assert(runId, 'commitThreadDelete: the armed bin always carries its run id');
+        btn.disabled = true;      // the kit contract: .busy always rides disabled
+        btn.classList.add('busy');
         document.querySelectorAll('.run-del-btn').forEach(b => { b.disabled = true; });
         delThreadRun(runId, threadFocusIndex(runId));
     }
@@ -1138,8 +1141,7 @@
     // Open and send are the sanctioned scrolls: arriving at a thread glides
     // the body to the newest turn, and so does sending one (instant under
     // reduced motion). While merely reading + typing, nothing ever scrolls —
-    // that is the dock's contract. Mirrors graph.js's twin (a deep link may
-    // then retake its own seat — see loadThread's ordering note).
+    // that is the dock's contract.
     function scrollToThreadEnd() {
         const body = document.querySelector('#detail-panel-inner .detail-panel-body');
         if (!body) return;
@@ -1150,10 +1152,7 @@
         else body.scrollTop = end;
     }
 
-    // session_run deep links (?run=<id>): ring + center on first sight — the
-    // shared beacon (panel.js) centers the row only when the open's tip
-    // landing left it out of view. Unknown row (drift) → leave the thread
-    // alone, flag stays for the next poll.
+    // ?run= deep link: ring + center on first sight — an unknown row (drift) keeps the flag for the next poll
     function focusPendingThreadRun() {
         if (!pendingThreadFocus) return;
         const id = pendingThreadFocus;
@@ -1163,25 +1162,42 @@
         OpenLoopPanel.beaconIntoView(row, document.querySelector('#detail-panel-inner .detail-panel-body'));
     }
 
-    function ago(unixMs) {
-        const diff = Math.floor((Date.now() - unixMs) / 1000);
-        if (diff < 60) return 'just now';
-        if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-        if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-        return `${Math.floor(diff / 86400)}d ago`;
+    // ── Empty / Error states — the cards are the kit's (placeholder.js); the display toggles stay ──
+    // innerHTML is safe here — the kit escapes msg exactly once (pinned by its sanity suite)
+    /** the share-graph glyph, joining the kit's stroke-1.5 family @returns {string} */
+    function shareGraphIcon() {
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 12h6"/><path d="m13 7 4-2"/><path d="m13 17 4 2"/></svg>';
     }
 
-    // ── Empty / Error states ──────────────────────────────────────────────────
-    function showEmpty() { document.getElementById('empty-state').style.display = 'flex'; }
+    function showEmpty() {
+        const el = document.getElementById('empty-state');
+        el.innerHTML = placeholderModule.html({
+            pose: 'empty',
+            icon: shareGraphIcon(),
+            title: 'No execution data yet',
+            hints: ['Logs appear here once the workflow runs.'],
+            cadence: "This view doesn't auto-refresh.",
+            action: { label: 'Reload' }
+        });
+        el.style.display = 'block'; // the fixed wrapper spans the canvas; the card centers itself
+        el.querySelector('.placeholder-action').addEventListener('click', () => location.reload());
+    }
 
-    function showError(msg) {
+    /** @param {string} msg @param {string} [title] the act that failed — defaults to the generic grammar */
+    function showError(msg, title = 'Something went wrong') {
+        console.assert(msg, 'showError: a fail pose states its verbatim reason — the kit throws on an empty msg');
         const el = document.getElementById('error-state');
+        el.innerHTML = placeholderModule.html({
+            pose: 'fail',
+            title: title,
+            msg: msg,
+            action: { label: 'Reload' }
+        });
         el.style.display = 'block';
-        el.textContent = msg;
+        el.querySelector('.placeholder-action').addEventListener('click', () => location.reload());
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
-    // duration formatting lives in panel.js (OpenLoopPanel.fmtDur) — the two pages' private twins drifted apart once
 
     function computeSpeedTiers(logs) {
         if (!logs.length) return { tiers: new Map(), avg: 0 };
@@ -1206,9 +1222,9 @@
         const p = personaIndex.get(personaId);
         const name = (p && p.name) || personaId || '?';
         if (p && p.avatar) {
-            return `<img class="node-card-avatar is-persona" src="${escHtml(p.avatar)}" alt="${escHtml(name)}">`;
+            return `<img class="node-card-avatar is-persona" src="${esc(p.avatar)}" alt="${esc(name)}">`;
         }
-        return `<div class="node-card-avatar is-persona">${escHtml(initialOf(name))}</div>`;
+        return `<div class="node-card-avatar is-persona">${esc(initialOf(name))}</div>`;
     }
 
     function initialOf(name) {
@@ -1231,19 +1247,12 @@
         return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
     }
 
-    function escHtml(str) {
-        return String(str)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
-    }
-
     // ── Sanity checks (flip ISOLATED_RUN=true to run in DevTools) ────────────
     async function runSanityChecks() {
         checkNodeCardBodyEmpty();
         checkBuildLogMap();
-        checkFormatDuration();
+        checkRunTimerSeat();
+        checkFmtDur();
         checkRenderDetailHeader();
         checkRenderDetailBubbles();
         checkInnerPersonaFilter();
@@ -1252,6 +1261,7 @@
         await checkThreadAutoSeed();
         checkThreadEditFields();
         checkThreadDelete();
+        checkKitSeatMarkup();
         checkSqueezeRenderSupport();
         checkSqueezeStarter();
         checkAuditBand();
@@ -1290,6 +1300,16 @@
         console.log('OK: buildLogMap');
     }
 
+    // the persona card header seats the shared run timer — the 10px straggler is retired
+    function checkRunTimerSeat() {
+        const html = nodeCardHeader({ personaId: 'Alice', took: 150 }, 'Alice');
+        console.assert(html.includes('rt is-settled') && html.includes('>3m<'),
+            'run timer: a 150s persona renders the kit string 3m — the one duration voice');
+        console.assert(nodeCardHeader({ personaId: 'Bea', took: null }, 'Bea').includes('is-idle'),
+            'run timer: a null took reads the honest dash, never a dropped slot');
+        console.log('OK: run timer seat');
+    }
+
     function checkRenderDetailHeader() {
         const log  = { personaId: 'Bob', took: 2.5 };
         const html = renderDetailHeader(log);
@@ -1299,13 +1319,16 @@
         console.log('OK: renderDetailHeader');
     }
 
-    // The RULE lives in panel.js (checkFmtDur pins the full table); this pins the wiring only.
-    function checkFormatDuration() {
-        console.assert(OpenLoopPanel.fmtDur(2.5) === '2.5s',
-            'formatDuration wiring: shared helper reachable, decimals keep one place');
-        console.assert(threadRunMeta({ status: 'success', took: 150, created_at: Date.now() }).includes('took 3m'),
-            'formatDuration wiring: a >2m turn renders "took 3m" in the thread meta');
-        console.log('OK: formatDuration wiring');
+    function checkFmtDur() {
+        const crossPageEpochMs = 40 * 86400000;
+        console.assert(ageKit.fmtDur(2.5) === '2.5s',
+            'fmtDur wiring: shared helper reachable, decimals keep one place');
+        const fresh = threadRunMeta({ status: 'success', took: 150, created_at: Date.now() });
+        console.assert(fresh.includes('took 3m') && fresh.includes('just now'),
+            'fmtDur wiring: a >2m turn renders "took 3m", a fresh one reads just now');
+        console.assert(threadRunMeta({ status: 'success', took: 150, created_at: Date.now() - crossPageEpochMs }).includes('1mo ago'),
+            'fmtDur wiring: the 40-day cross-page epoch reads 1mo ago here — the same token graph and notifications render');
+        console.log('OK: fmtDur wiring');
     }
 
     function checkRenderDetailBubbles() {
@@ -1534,18 +1557,47 @@
     function checkThreadDelete() {
         const ok = { id: 'sr1', root_run_id: 'sr1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o' };
         const html = threadEntryHtml(ok, []);
-        console.assert(html.includes('run-del-btn" data-run-id="sr1"'), 'threadDel: every turn row carries the delete button');
-        console.assert(html.includes(`title="${escHtml(THREAD_DEL_COPY.rest)}"`), 'threadDel: rest title teaches the splice');
+        console.assert(html.includes('btn run-del-btn" data-tone="danger" data-size="xs" data-run-id="sr1"'),
+            'threadDel: every turn row carries the kit delete button (danger·xs)');
+        console.assert(html.includes(`title="${esc(THREAD_DEL_COPY.rest)}"`), 'threadDel: rest title teaches the splice');
         console.assert(html.indexOf('<span>') < html.indexOf('run-del-btn'), 'threadDel: caption leads, button follows it inline');
         for (const status of ['progress', 'summarizing']) {
             const busy = threadEntryHtml({ ...ok, id: 'sr9', status }, []);
-            console.assert(busy.includes('disabled') && busy.includes(`title="${escHtml(THREAD_DEL_COPY.busy)}"`),
+            console.assert(busy.includes('disabled') && busy.includes(`title="${esc(THREAD_DEL_COPY.busy)}"`),
                 `threadDel: ${status} renders disabled with the busy title`);
         }
         console.assert(THREAD_DEL_COPY.armed === 'Confirm — delete this turn', 'threadDel: armed copy pinned');
         console.assert(THREAD_DEL_COPY.rest.includes('Follow-ups move up to this run’s parent — nothing else changes'),
             'threadDel: teaching hint pinned');
         console.log('OK: per-turn delete markup');
+    }
+
+    // ── Sanity: the button-kit seat flip is paint-only — tone/size ride the kit (app.js precedent) ──
+    function checkKitSeatMarkup() {
+        const seats = ['#wl-close-btn', '#wl-zoom-out', '#wl-zoom-in', '#followup-open-btn'].map(s => document.querySelector(s));
+        console.assert(seats.every(el => el && el.classList.contains('btn')),
+            'kit seats: close/zoom±/follow-up all wear .btn');
+        console.assert(seats[0].dataset.size === 'sm' && seats[1].dataset.size === 'xs' && seats[3].dataset.tone === 'accent',
+            'kit seats: close=calm sm, zoom=calm xs, follow-up=accent sm — the reading room\'s one raised door');
+        console.assert(minimapHtml('w', '').includes('class="btn wl-icon-btn mm-toggle-btn" data-size="xs"'),
+            'kit seats: the minimap caret rides the kit (calm xs)');
+        checkKitSeatEmitters();
+        console.log('OK: kit seat markup');
+    }
+
+    function checkKitSeatEmitters() {
+        const ok = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' };
+        console.assert(threadSummaryInner(ok, []).includes('class="btn summary-edit-btn" data-size="sm"') &&
+            threadSummaryEditHtml(ok).includes('class="btn regen-submit" data-tone="accent" data-size="sm"'),
+            'kit seats: Edit/Add is calm sm; summary Update wears the accent');
+        const saved = threadRows;
+        threadRows = [];
+        const seed = threadFooterHtml(threadTip());
+        threadRows = [{ ...ok, status: 'failed' }];
+        const retry = threadFooterHtml(threadRows[0]);
+        threadRows = saved;
+        console.assert(seed.includes('btn regen-submit run-seed" data-tone="accent"') && retry.includes('btn regen-submit run-retry" data-tone="accent"'),
+            'kit seats: Seed/Retry wear the room\'s one raised accent');
     }
 
     // The squeeze renders + blocks through the shared module — pinned here for this page's seats (copy is pinned in squeeze.js's own suite).
@@ -1667,11 +1719,7 @@
         console.log('OK: thread fold depths (result 2 · summary 5 · no headings)');
     }
 
-    // ?run= deep link: consumed on first sight, ringed, and centered only
-    // when the view doesn't already show it — the shared helper owns that
-    // geometry (panel.js pins it); this pins the consumption + handoff. The
-    // fold half needs a layout engine — jsdom's zero rects read everything
-    // as in-view, so skip, don't fake (the checkDockStructure convention).
+    // pins the consumption + handoff — the fold half needs a layout engine (jsdom skips, doesn't fake)
     function checkDeepLinkBeacon() {
         const inner = document.getElementById('detail-panel-inner');
         const savedRows = threadRows;

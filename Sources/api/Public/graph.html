@@ -8,13 +8,20 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="panel.css">
+    <link rel="stylesheet" href="field.css">
+    <link rel="stylesheet" href="countdown.css">
+    <link rel="stylesheet" href="beacon.css">
+    <link rel="stylesheet" href="runtimer.css">
+    <link rel="stylesheet" href="button.css">
     <style>
+        /* TODO(button-kit round C): flip the remaining hand-drawn seats — toolbar/canvas chrome, cards + panel furniture (split/focus/back/new-run/summary family), the danger zone + its countdown keyframes; the thread bins already ride the kit */
         :root {
             --bg-canvas:      #0f1117;
             --bg-card:        #16181f;
             --bg-card-header: #1b1e27;
             --border-card:    rgba(255,255,255,0.08);
             --accent-green:   #34c759;
+            --beacon-ink:     var(--accent-green); /* the arrival ring speaks the room's green (beacon.css) */
             --accent-amber:   #f59e0b;
             --accent-red:     #ff453a;
             --accent-red-deep: #d70015;  /* armed delete fill — white text passes 4.5:1 */
@@ -140,15 +147,19 @@
             gap: 6px;
             flex-shrink: 0;
         }
-        .countdown {
-            font-size: 12px;
-            font-family: "SF Mono", ui-monospace, monospace;
-            color: var(--text-muted);
-            min-width: 28px;
-            text-align: right;
+        .countdown-chip {
+            --chip-ink: var(--text-muted);
+            --chip-border: var(--border-card);
+            --chip-track: rgba(255,255,255,0.10);
+            --chip-accent: var(--accent-green);
+            --chip-wash: rgba(52,199,89,0.18);
+            --chip-shadow: none;
+            --chip-warn-ink: var(--accent-amber);
+            --chip-danger-ink: var(--accent-red);
+            --chip-danger-border: rgba(255,69,58,0.35);
+            --chip-font: 'SF Mono', ui-monospace, monospace;
+            --chip-hover-border: rgba(52,199,89,0.30);
         }
-        .countdown.warning { color: var(--accent-amber); }
-        .countdown.paused { opacity: 0.5; }
 
         /* — MCP key warning, toolbar: the graph's answer to "which cells
            need auth?" before any cell is tapped. Amber + dashed = the
@@ -272,8 +283,7 @@
         }
         #add-root:active { transform: scale(0.94); }
         #add-root:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
-        /* empty-graph attract: the beacon keyframe grammar adapted to the
-           button — 2 beats, once per empty period (syncAddRootAttract, graph.js) */
+        /* empty-graph attract: the beacon keyframe grammar on the button — 2 beats, once per empty period (syncAddRootAttract) */
         #add-root.attract { animation: attract 1.2s ease-out 2; }
         @keyframes attract {
             0%   { box-shadow: 0 4px 16px rgba(0,0,0,0.45), 0 0 0 0 rgba(52,199,89,0.40); }
@@ -600,15 +610,8 @@
             flex-direction: column;
             gap: 8px;
         }
-        .node-dur {
-            font-family: "SF Mono", ui-monospace, monospace;
-            font-size: 11px;
-            color: var(--text-muted);
-            flex: 1;
-            min-width: 0;
-            white-space: nowrap;
-        }
-        .node-dur:empty { display: none; }
+        /* Run timer seat — look + 1s tick live in runtimer.css (.rt); here only the left-flex placement. */
+        .node-card-header .rt { flex: 1; min-width: 0; }
 
         /* cell title: ink on the canvas ABOVE the card, never inside it (a
            card is 240px of machine facts; a name is a human word that wraps).
@@ -670,19 +673,14 @@
             outline-offset: 2px;
         }
 
-        .mcp-row { display: flex; gap: 8px; }
+        .mcp-row { display: flex; gap: 8px; --field-accent: var(--accent-amber); }
+        /* the field skin is field.css's (.field) — the seat keeps the row,
+           the mono voice (machine words) and its amber accent */
         .mcp-row input {
             flex: 1;
             min-width: 0;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid rgba(255,255,255,0.10);
-            border-radius: 8px;
-            color: var(--text-primary);
             font-family: "SF Mono", ui-monospace, monospace;
-            font-size: 12px;
-            padding: 8px 10px;
         }
-        .mcp-row input:focus { outline: none; border-color: rgba(255,159,10,0.55); }
         .mcp-row button {
             background: rgba(255,159,10,0.14);
             border: 1px solid rgba(255,159,10,0.35);
@@ -717,29 +715,28 @@
         .mcp-auth-state.ok { color: var(--accent-green); }
         .mcp-auth-state.warn { color: var(--accent-red); }
 
-        /* NAME row: mcp-row geometry, neutral/green skin — amber is the mcp
-           domain; the name is a human word, so Inter, not mono. A one-row
+        /* NAME row: mcp-row geometry, the room's green accent (amber is the
+           mcp domain; the name is a human word, so Inter, not mono). A one-row
            textarea that grows (autosizeName, graph.js): names are usually
            descriptions, and comfort while authoring is the feature. The Save
-           button stays pinned top as the field grows. */
+           button stays pinned top as the field grows. The skin is field.css's
+           (.field) — the 37px min-height pairs with that Save button. */
         .name-row { display: flex; gap: 8px; align-items: flex-start; }
         .name-row textarea {
             flex: 1;
             min-width: 0;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid rgba(255,255,255,0.10);
-            border-radius: 8px;
-            color: var(--text-primary);
-            font-family: inherit;
-            font-size: 12px;
-            line-height: 1.5;
-            padding: 8px 10px;
-            box-sizing: border-box;
-            min-height: 37px;
             resize: none;
             overflow: hidden;
         }
-        .name-row textarea:focus { outline: none; border-color: rgba(52,199,89,0.5); }
+        /* desktop voices — the phone wears field.css's 16px/44px diet
+           (12px mono/Inter would otherwise out-specify the kit's class rule;
+           scoping here is what lets the diet live once, in the kit) */
+        @media (min-width: 769px) {
+            .mcp-row input, .name-row textarea,
+            #prompt-section textarea, #summary-section textarea, .run-summary-section textarea { font-size: 12px; }
+            #composer-text { font-size: 13px; }
+            .name-row textarea { min-height: 37px; } /* the Save pairing; the phone takes the kit's 44px floor */
+        }
         .name-row button {
             background: rgba(255,255,255,0.05);
             border: 1px solid rgba(255,255,255,0.12);
@@ -862,21 +859,15 @@
             gap: 12px;
         }
         #composer.open { display: flex; }
+        /* the skin is field.css's (.field) — the modal keeps its centered
+           pose, its padding and its size ramp */
         #composer-text {
             width: 100%;
             box-sizing: border-box;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid rgba(255,255,255,0.10);
-            border-radius: 10px;
-            color: var(--text-primary);
-            font-family: inherit;
-            font-size: 13px;
-            line-height: 1.5;
             padding: 10px 12px;
             resize: vertical;
             min-height: 72px;
         }
-        #composer-text:focus { outline: none; border-color: rgba(52,199,89,0.5); }
         #composer-agents {
             display: flex;
             flex-wrap: wrap;
@@ -1092,8 +1083,9 @@
         }
         .run-split-btn:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
         .run-split-btn:disabled { opacity: 0.35; cursor: default; }
-        /* the delete's pulse grammar — one beat for one-tap actions in flight */
-        .run-split-btn.splitting { animation: run-del-pulse 1.2s ease-in-out infinite; }
+        /* this seat's own pulse copy until round C — button.css .busy owns the one-beat grammar then */
+        .run-split-btn.splitting { animation: run-split-pulse 1.2s ease-in-out infinite; }
+        @keyframes run-split-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
         /* auto margin right-pins the split+bin pair as one unit; runs-list rows render no split, so their caption+bin+arrow keep the inline pose above */
         .run-log-meta .run-split-btn { margin-left: auto; }
         .run-log-meta .run-split-btn + .run-del-btn { margin-left: 12px; }
@@ -1175,21 +1167,14 @@
         }
         .summary-regen:hover { background: rgba(52,199,89,0.22); }
         .summary-regen:disabled { opacity: 0.55; cursor: default; }
+        /* the editors' skin is field.css's (.field) — the seats keep the
+           7-row canvas, its 80px floor and the resize policy */
         #prompt-section textarea, #summary-section textarea, .run-summary-section textarea {
             width: 100%;
             box-sizing: border-box;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid rgba(255,255,255,0.10);
-            border-radius: 8px;
-            color: var(--text-primary);
-            font-family: inherit;
-            font-size: 12px;
-            line-height: 1.5;
-            padding: 8px 10px;
             resize: vertical;
             min-height: 80px;
         }
-        #prompt-section textarea:focus, #summary-section textarea:focus, .run-summary-section textarea:focus { outline: none; border-color: rgba(52,199,89,0.5); }
         /* .run-composer / .run-followup-hint live in panel.css — the dock's
            shared furniture (one skin, one home; the page copy was deleted
            when the pinned footer landed). */
@@ -1237,6 +1222,8 @@
             display: none;
         }
         #error-banner.show { display: block; }
+        /* TODO: this is a transient toast, not a page pose — a different family by design; if graph ever
+           grows a full-page loading/empty/fail seat, mount the shared placeholder kit (placeholder.js) */
 
         /* — birds-eye view: one lane per chain, dots on a line, personas after — */
         #birds-eye-toggle {
@@ -1478,15 +1465,11 @@
             transition: opacity 0.3s ease;
         }
 
-        .node-card.beacon { animation: beacon 0.9s ease-out 1; }
-        @keyframes beacon {
-            0% { box-shadow: 0 0 0 0 rgba(52,199,89,0.45), 0 4px 24px rgba(52,199,89,0.25); }
-            100% { box-shadow: 0 0 0 14px rgba(52,199,89,0), 0 4px 24px rgba(52,199,89,0.25); }
-        }
-        /* deep-link arrival: the tapped run's thread entry wears the same ring —
-           row geometry: 8px corners, matching the .run-log:focus-visible ring */
-        .run-log.beacon { border-radius: 8px; animation: beacon 0.9s ease-out 1; }
-        #nodes-section.beacon { border-radius: 8px; animation: beacon 0.9s ease-out 1; }
+        /* beacon seats — the skin lives in beacon.css; seats keep geometry + the rest echo */
+        .node-card.beacon { --beacon-rest: 0 0 0 2px var(--accent-green), 0 4px 24px rgba(52,199,89,0.25); } /* mirrors .node-card.selected's rest — the pulse swaps no shadow layer */
+        /* deep-link arrival rows — 8px corners, matching .run-log:focus-visible */
+        .run-log.beacon { border-radius: 8px; }
+        #nodes-section.beacon { border-radius: 8px; }
 
         @media (max-width: 768px) {
             .be-slot { width: 40px; }
@@ -1497,7 +1480,6 @@
         }
         @media (prefers-reduced-motion: reduce) {
             body.birds-eye #birds-eye { animation: none; }
-            .node-card.beacon { animation: none; }
             #add-root.attract { animation: none; }
             .be-dot, .be-toggle, .be-caption, #add-root { transition: none; }
             .nab-dot, .nab-count { transition: none; }
@@ -1507,9 +1489,6 @@
             .gt-subtitle, .gt-version { display: none; }
             .crumb-path { display: none; } /* a phone bar buys no full paths — the name keeps the line */
             #mcp-auth-warn .gt-warn-label { display: none; } /* the count + tooltip carry it on a phone */
-            /* 16px inputs: iOS Safari skips its focus auto-zoom at >=16px
-               (panel sheet pose itself lives in panel.css) */
-            #prompt-section textarea, #summary-section textarea, .run-summary-section textarea, .run-composer textarea, .squeeze-bar textarea, .mcp-row input, .name-row textarea { font-size: 16px; }
             /* agent pills (composer + panel picker): the page's 44px touch target */
             .agent-btn { min-height: 44px; }
             .new-run-btn { min-height: 44px; } /* both bookends — the page's touch convention */
@@ -1603,8 +1582,6 @@
             .detail-panel-body.run-enter { animation: none; }
             .detail-panel-body.run-back { animation: none; }
             .run-split-btn.splitting { animation: none; }
-            .run-log.beacon { animation: none; }
-            #nodes-section.beacon { animation: none; }
         }
     </style>
 </head>
@@ -1634,7 +1611,10 @@
                     <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
                 </svg>
             </button>
-            <span id="refreshCountdown" class="countdown" title="Auto-refresh every 5s"></span>
+            <button type="button" class="countdown-chip" id="refreshCountdown" aria-label="Refresh now" title="Auto-refresh every 5s">
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+                <span class="countdown-chip-digits" aria-hidden="true">--</span>
+            </button>
         </div>
     </header>
 
@@ -1666,14 +1646,14 @@
         <button id="composer-cancel" title="Cancel (Esc)" aria-label="Cancel (Esc)">✕</button>
         <!-- showComposer owns this line per mode: creation keeps this files-only copy, run mode swaps in the full "#node" line -->
         <div class="mcp-hint suggest-hint" id="composer-mention-hint">Type @file to attach</div>
-        <textarea id="composer-text" placeholder="Type the prompt…" autocomplete="off" spellcheck="false"></textarea>
+        <textarea id="composer-text" class="field" placeholder="Type the prompt…" autocomplete="off" spellcheck="false"></textarea>
         <button id="composer-mcp-toggle" type="button">add mcp</button>
         <div id="composer-mcp">
             <div class="mcp-row">
-                <input id="composer-mcp-url" type="text" placeholder="https://example.com/mcp" spellcheck="false" autocomplete="off">
+                <input id="composer-mcp-url" class="field" type="text" placeholder="https://example.com/mcp" spellcheck="false" autocomplete="off">
             </div>
             <div class="mcp-row">
-                <input id="composer-mcp-auth" type="text" placeholder="Authorization header value (optional), e.g. Bearer sk-…" spellcheck="false" autocomplete="off">
+                <input id="composer-mcp-auth" class="field" type="text" placeholder="Authorization header value (optional), e.g. Bearer sk-…" spellcheck="false" autocomplete="off">
             </div>
             <div class="mcp-hint">Remote MCP for the new cell (optional). Config file is generated automatically; the authorization key is stored per computer in .openloop/secrets.json5 (git-ignored), never in the repo.</div>
         </div>
@@ -1689,6 +1669,11 @@
     <div id="error-banner"></div>
 
     <script src="lang.js"></script>
+    <script src="countdown.js"></script>
+    <script src="esc.js"></script>
+    <script src="beacon.js"></script>
+    <script src="agetime.js"></script>
+    <script src="runtimer.js"></script>
     <script src="panel.js"></script>
     <script src="bubble.js"></script>
     <script src="mention.js"></script>

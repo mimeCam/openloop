@@ -74,6 +74,7 @@ let package = Package(
             swiftSettings: [
 //                .define("ISOLATED_RUN_SWEEPS", .when(configuration: .debug)),
 //                .define("ISOLATED_RUN_IDEAS", .when(configuration: .debug)),
+//                .define("ISOLATED_RUN_RUNNING_SINCE", .when(configuration: .debug)),
 //                .define("ISOLATED_RUN", .when(configuration: .debug)),
             ]
         ),

@@ -4,7 +4,7 @@
 
     const tickIntervalMs = 1000;
 
-    // JSDoc is the type system here — tsc --checkJs consumes exactly these tags.
+    // JSDoc tags are load-bearing: tsc --strict --checkJs (./_check_js.sh) consumes them; this file is the strict-clean reference.
     /**
      * @typedef {object} Opts
      * @property {HTMLElement} [digits] element that shows "30s" (defaults to el itself).
@@ -26,6 +26,8 @@
     function OpenLoopCountdown(el, seconds, opts) {
         if (!el || !Number.isFinite(seconds) || seconds < 1) throw new Error('countdown: needs an element and seconds >= 1');
         const o = opts || {};
+        if (o.digits !== undefined && !(o.digits instanceof HTMLElement)) throw new Error('countdown: digits must be an HTMLElement');
+        if (o.warnAt !== undefined && (!Number.isFinite(o.warnAt) || o.warnAt < 0)) throw new Error('countdown: warnAt must be a finite seconds >= 0');
         let remaining = seconds;
         let fetchInFlight = false; // holds "0s" until reset()/fail() lands
         let started = false;
@@ -84,11 +86,11 @@
         }
     }
 
-    // plain window global — the double cast declares the slot's type once for tsc (lib.dom doesn't know page globals)
+    // plain window global — the double cast types the slot for tsc (lib.dom knows no page globals)
     const w = /** @type {Window & { OpenLoopCountdown: OpenLoopCountdownFn }} */ (/** @type {unknown} */ (window));
     w.OpenLoopCountdown = OpenLoopCountdown;
 
-    // MARK: sanity checks — flip ISOLATED_RUN to true in DevTools, read the OK: lines, flip back; comment out, never delete (repo rule)
+    // MARK: sanity checks — flip ISOLATED_RUN to true in DevTools, read the OK: lines, flip back; comment out, never delete
     const ISOLATED_RUN = false;
 
     /** @param {boolean} cond @param {string} msg */

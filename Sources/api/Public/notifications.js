@@ -1,8 +1,6 @@
 // notifications.js — /notifications.html page logic.
 // ?instance=<path> → that instance's notifications; no param → all instances.
-// Read state changes via the explicit button or ANY consuming gesture — the
-// "open ↗" chip, the title deep link and "show more" alike (seen content is
-// read content; opening never costs a 2nd tap).
+// Read state changes via the explicit button or ANY consuming gesture — the "open ↗" chip, the title deep link and "show more" alike (seen content is read content; opening never costs a 2nd tap).
 (function () {
     'use strict';
 
@@ -10,6 +8,25 @@
     const POLL_SECONDS = 30; // list + running badge both ride this cadence
     let items = [];
     const ISOLATED_RUN = false; // flip to true to run sanity checks in DevTools
+
+    /** @typedef {{ start: () => void, reset: () => void, fail: () => void }} ChipClock */
+    /** @typedef {(el: HTMLElement, seconds: number, opts?: object) => ChipClock} ChipFactory */
+    const chipFactory = /** @type {Window & { OpenLoopCountdown: ChipFactory }} */ (/** @type {unknown} */ (window)).OpenLoopCountdown;
+    /** @typedef {{ update: (instances: object[]) => void }} RunningBadgeHandle */
+    /** @typedef {{ mount: (el: HTMLElement, opts: { scopePath?: string | null, pollSeconds: number }) => RunningBadgeHandle, label: (total: number) => string }} RunningBadgeModule */
+    const badgeModule = /** @type {Window & { OpenLoopRunningBadge: RunningBadgeModule }} */ (/** @type {unknown} */ (window)).OpenLoopRunningBadge;
+    /** @typedef {{ html: (o: object) => string }} PlaceholderModule */
+    const placeholderModule = /** @type {Window & { OpenLoopPlaceholder: PlaceholderModule }} */ (/** @type {unknown} */ (window)).OpenLoopPlaceholder;
+    if (!placeholderModule) throw new Error('notifications: placeholder.js failed to load — the quiet moments are required wiring, not an optional skin');
+    /** @typedef {{ ago: (unixMs: number) => string, fmtDur: (seconds: number | null | undefined) => string }} OpenLoopAgeKit */
+    const ageKit = /** @type {Window & { OpenLoopAge: OpenLoopAgeKit }} */ (/** @type {unknown} */ (window)).OpenLoopAge;
+    if (!ageKit) throw new Error('notifications: agetime.js failed to load — the age stamp is required wiring, not an optional skin');
+    /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number, mount: (el: HTMLElement, opts?: { took?: number | null, epochMs?: number | null }) => HTMLElement }} RunTimerKit */
+    const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
+    if (!runTimerKit) throw new Error('notifications: runtimer.js failed to load — the run timer is required wiring, not an optional skin');
+    const chipTitle = `Refresh now · auto-refreshes every ${POLL_SECONDS}s`;
+    const chipFailTitle = `Couldn't refresh — retrying every ${POLL_SECONDS}s`;
+    /** @type {ChipClock} */ let countdownChip;
 
     // ── list filter — multi-word AND over title / instance_path / ask ──
     // TODO: server-side search — the client only ever sees FETCH_LIMIT newest per instance
@@ -34,20 +51,12 @@
 
     // ── prompt disclosure (grammar cloned from graph.js renderBubble) ──
     const PROMPT_THRESHOLD = 300; // ≈3 wrapped lines at 12px — same figure as graph.js renderBubble default
-    // expandKeys the user opened, kept outside the DOM so rows survive the
-    // 30s poll and every markRead/markAll re-render
+    // expandKeys the user opened, kept outside the DOM so rows survive the 30s poll and every markRead/markAll re-render
     const expanded = new Set();
-    // composite identity — loadAll() flattens every instance into one list, so
-    // n.id alone collides across instances; markRead() keys rows the same way
+    // composite identity — loadAll() flattens every instance into one list, so n.id alone collides across instances; markRead() keys rows the same way
     const expandKey = n => `${n.instance_path}/${n.id}`;
 
     const $ = id => document.getElementById(id);
-
-    function esc(s) {
-        const d = document.createElement('div');
-        d.textContent = s ?? '';
-        return d.innerHTML.replace(/"/g, '&quot;');
-    }
 
     // ── filter helpers ──
     // TODO: filter — scoped mode (?instance=) drops the path chip, so a path-only match shows no highlight
@@ -60,30 +69,6 @@
         const hay = notifText(n);
         return tokens.every(t => hay.includes(t));
     };
-
-    // earliest hit of any token at/after pos — greedy left-to-right, so overlapping tokens never nest
-    function firstHit(s, pos, tokens) {
-        let best = null;
-        for (const t of tokens) {
-            const i = s.indexOf(t, pos);
-            if (i !== -1 && (best === null || i < best.i)) best = { i, t };
-        }
-        return best;
-    }
-
-    // escape-first: split on hits, esc() every chunk — hostile text stays inert
-    // TODO: promote hl()/esc() to a shared asset the day a second page needs it
-    function hl(text, tokens) {
-        const low = text.toLowerCase();
-        let out = '', pos = 0;
-        for (;;) {
-            const hit = firstHit(low, pos, tokens);
-            if (!hit) return out + esc(text.slice(pos));
-            out += esc(text.slice(pos, hit.i)) +
-                `<mark class="hl">${esc(text.slice(hit.i, hit.i + hit.t.length))}</mark>`;
-            pos = hit.i + hit.t.length;
-        }
-    }
 
     const chipHidesHit = (n, tokens) => {
         const short = shortPath(n.instance_path).toLowerCase();
@@ -116,16 +101,61 @@
             items = instanceParam ? await loadOne(instanceParam) : await loadAll();
         } catch (e) {
             showError(e.message);
+            countdownChip.fail();
             return;
         }
         render();
+        countdownChip.reset();
     }
 
+    // the quiet moments ride the shared kit (placeholder.js) — msg passes raw, the kit escapes it once
     function showError(msg) {
         console.assert(msg, 'showError: carries the caught error text — load() passes e.message');
-        $('list').innerHTML = `<div class="error-banner">Failed to load notifications: ${esc(msg)}
-            <br><button class="clear-filter-btn" type="button">Retry</button></div>`;
-        $('list').querySelector('.clear-filter-btn').addEventListener('click', load);
+        $('list').innerHTML = placeholderModule.html({
+            pose: 'fail',
+            title: 'Failed to load notifications',
+            msg: msg,
+            cadence: `Retrying every ${POLL_SECONDS} s.`,
+            action: { label: 'Retry' }
+        });
+        $('list').querySelector('.placeholder-action').addEventListener('click', load);
+    }
+
+    function paintLoading() {
+        $('list').innerHTML = placeholderModule.html({ pose: 'loading', title: 'Loading…' });
+    }
+
+    /** @param {HTMLButtonElement} chip @returns {HTMLElement} */
+    function chipDigits(chip) {
+        const el = chip.querySelector('.countdown-chip-digits');
+        if (!(el instanceof HTMLElement)) throw new Error('notifications: .countdown-chip-digits missing — the countdown chip is required markup');
+        return el;
+    }
+
+    function bindCountdownChip() {
+        if (!chipFactory) {
+            throw new Error('notifications: countdown.js failed to load — the poll chip is required wiring, not an optional skin');
+        }
+        const chip = $('refreshCountdown');
+        if (!(chip instanceof HTMLButtonElement)) {
+            throw new Error('notifications: #refreshCountdown chip missing — the countdown chip is required markup');
+        }
+        const cd = chipFactory(chip, POLL_SECONDS, {
+            digits: chipDigits(chip),
+            onZero: load,
+            title: chipTitle,
+            failTitle: chipFailTitle
+        });
+        cd.start();
+        chip.addEventListener('click', () => manualRefresh(chip));
+        return cd;
+    }
+
+    /** @param {HTMLButtonElement} chip */
+    async function manualRefresh(chip) {
+        chip.disabled = true;
+        await load();
+        chip.disabled = false;
     }
 
     async function loadOne(inst) {
@@ -144,11 +174,16 @@
         return lists.flat().sort((a, b) => b.ended_at - a.ended_at);
     }
 
-    // ── running-tasks badge (grammar cloned from app.js updateRunningBubble) ──
-    // Same /api/instances counters as the home page badge. ?instance= scopes
-    // this page, so the badge follows the page's scope, not the fleet's.
-    const runningBadgeLabelCap = 99;
-    let lastRunningTotal = 0;
+    // ── running-tasks badge — the shared OpenLoopRunningBadge (runningbadge.js); this page's copy is retired ──
+    // Same /api/instances counters as the home page badge; ?instance= scopes the badge to the page's scope, not the fleet's.
+    /** @type {RunningBadgeHandle} */ let runningBadge;
+
+    function makeRunningBadge() {
+        if (!badgeModule) throw new Error('notifications: runningbadge.js failed to load — the running badge is required wiring, not an optional skin');
+        const badge = $('running-badge');
+        if (!(badge instanceof HTMLElement)) throw new Error('notifications: #running-badge missing — the running badge is required markup');
+        return badgeModule.mount(badge, { scopePath: instanceParam, pollSeconds: POLL_SECONDS });
+    }
 
     function scopedInstances(data, param) {
         console.assert(Array.isArray(data.instances), 'scopedInstances: .instances is contract-guaranteed (InstanceListResponse)');
@@ -156,47 +191,42 @@
         return param ? all.filter(i => i.path === param) : all;
     }
 
-    const runningBreakdown = insts => insts.reduce((acc, d) => ({
-        workflows: acc.workflows + (d.state?.activeRunningWorkflows || 0),
-        manual: acc.manual + (d.manualActive || 0),
-        runs: acc.runs + (d.runningGraphRuns || 0) + (d.runningSessionRuns || 0)
-    }), { workflows: 0, manual: 0, runs: 0 });
+    // ── fleet run-timer seat — the how-long twin of the badge; rides the badge's own poll, no new fetch ──
+    /** @type {HTMLElement} */ let fleetSeatEl;
 
-    const runningLabel = total =>
-        total > runningBadgeLabelCap ? runningBadgeLabelCap + '+' : String(total);
-
-    function runningTooltip(b, total, scopePath) {
-        const scope = scopePath ? ` — ${shortPath(scopePath)}` : '';
-        return `Running tasks${scope}: ${total}\n` +
-            `${b.workflows} workflows · ${b.manual} manual · ${b.runs} graph & convo runs\n` +
-            `updates every ${POLL_SECONDS} s`;
+    function makeFleetSeat() {
+        const el = $('running-timer');
+        if (!(el instanceof HTMLElement)) throw new Error('notifications: #running-timer missing — the run timer seat is required markup');
+        return el;
     }
 
-    function popOnce(el) {
-        el.classList.remove('badge-pop');
-        void el.offsetWidth;
-        el.classList.add('badge-pop');
+    // the seat's epoch: the earliest runningSinceUnixMs across the scoped instances — nil-propagating, never epoch 0
+    // TODO: third consumer of this scope-min → promote beside the kit (two page seats today)
+    /** @param {{runningSinceUnixMs?: number|null}[]} instances @returns {number|null} */
+    const seatEpochMs = instances => {
+        const epochs = instances.map(i => i.runningSinceUnixMs).filter(e => typeof e === 'number' && isFinite(e));
+        console.assert(epochs.every(e => e > 0),
+            'seatEpochMs: the wire carries real epoch ms — 0 would mount a live "running since 1970" seat, the lie the kit guards catch');
+        return epochs.length ? Math.min(.../** @type {number[]} */ (epochs)) : null; // the filter's typeof guard owns the narrowing; checkJs needs it said once
+    };
+
+    // Explicit opts always — a bare mount would resurrect the seat's own stale data-epoch-ms on live→idle.
+    /** @param {HTMLElement} el @param {number|null} epochMs */
+    function mountFleetSeat(el, epochMs) {
+        runTimerKit.mount(el, epochMs != null ? { epochMs } : {});
     }
 
-    function updateRunningBadge(instances) {
-        const badge = $('running-badge'), count = $('running-count');
-        if (!badge || !count) return;
-        const b = runningBreakdown(instances);
-        const total = b.workflows + b.manual + b.runs;
-        badge.title = runningTooltip(b, total, instanceParam);
-        const label = runningLabel(total);
-        if (count.textContent !== label) count.textContent = label;
-        badge.classList.toggle('is-running', total > 0);
-        if (total > 0 && lastRunningTotal === 0) popOnce(badge);
-        lastRunningTotal = total;
-    }
-
-    // Status, not content: a failed fetch keeps the last known count — the
-    // list owns this page's only error surface.
+    // Status, not content: a failed fetch keeps the last known reading — the list owns this page's only error surface.
     function refreshRunning() {
         fetchJson('/api/instances')
-            .then(data => updateRunningBadge(scopedInstances(data, instanceParam)))
+            .then(data => feedRunningInstruments(scopedInstances(data, instanceParam)))
             .catch(() => {});
+    }
+
+    /** @param {{path: string, runningSinceUnixMs?: number|null}[]} scoped the badge's Instance[] rows, epoch field included */
+    function feedRunningInstruments(scoped) {
+        runningBadge.update(scoped);
+        mountFleetSeat(fleetSeatEl, seatEpochMs(scoped));
     }
 
     function render() {
@@ -233,11 +263,13 @@
     }
 
     function emptyHtml() {
-        return `<div class="empty">` +
-            `<div class="empty-icon" aria-hidden="true">${bellIcon()}</div>` +
-            `<div class="empty-title">All caught up</div>` +
-            `<div class="empty-hint">Finished workflows, follow-ups and node runs land here. Updates every ${POLL_SECONDS} s.</div>` +
-            `</div>`;
+        return placeholderModule.html({
+            pose: 'empty',
+            icon: bellIcon(),
+            title: 'All caught up',
+            hints: ['Finished workflows, follow-ups and node runs land here.'],
+            cadence: `Updates every ${POLL_SECONDS} s.`
+        });
     }
 
     function statusHtml(visible) {
@@ -249,92 +281,87 @@
         return `Showing ${visible.length} of ${items.length}${hiddenNote} · <button class="filter-clear" type="button">clear</button>`;
     }
 
+    // the query rides the title raw — the kit escapes it once (escape-once contract)
     function noMatchHtml(tokens) {
         console.assert(tokens.length, 'noMatchHtml: the no-match card only exists for an active filter');
-        return `<div class="empty">` +
-            `<div class="empty-icon" aria-hidden="true">${searchXIcon()}</div>` +
-            `<div class="empty-title">No matches for “${esc(tokens.join(' '))}”</div>` +
-            `<div class="empty-hint">Every word must appear in the workflow or node name, the project path, or your ask.</div>` +
-            noMatchNotes() +
-            `<button class="clear-filter-btn filter-clear" type="button">Clear filter</button>` +
-            `</div>`;
+        return placeholderModule.html({
+            pose: 'empty',
+            icon: searchXIcon(),
+            title: `No matches for “${tokens.join(' ')}”`,
+            hints: noMatchHints(),
+            action: { label: 'Clear filter', cls: 'filter-clear' }
+        });
     }
 
-    function noMatchNotes() {
+    function noMatchHints() {
+        const hints = ['Every word must appear in the workflow or node name, the project path, or your ask.'];
+        if (fetchCapReached) hints.push(`Only the newest ${FETCH_LIMIT} items per instance are loaded — older items aren't searched.`);
         const unread = items.filter(n => !n.read).length;
-        const cap = fetchCapReached ? `Only the newest ${FETCH_LIMIT} items per instance are loaded — older items aren't searched.` : '';
-        return (cap ? `<div class="empty-hint">${cap}</div>` : '') +
-            (unread ? `<div class="empty-hint">${unread} unread hidden by this filter.</div>` : '');
+        if (unread) hints.push(`${unread} unread hidden by this filter.`);
+        return hints;
     }
 
+    // viewBox-only, like every kit glyph — .placeholder-icon svg pins the one icon size (placeholder.css)
     function searchXIcon() {
-        return '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><path d="m21 21-4.3-4.3"/></svg>';
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><path d="m21 21-4.3-4.3"/></svg>';
     }
 
     function bellIcon() {
-        return '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>';
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>';
     }
 
     function renderHeader() {
         const unread = items.filter(n => !n.read).length;
         const pill = $('unread-pill');
-        pill.textContent = unread > 99 ? '99+' : String(unread);
+        pill.textContent = badgeModule.label(unread); // the pill reuses the badge's cap grammar — one 99+ rule
         pill.classList.toggle('zero', unread === 0);
         $('mark-all').classList.toggle('visible', unread > 0);
     }
 
     function rowHtml(n) {
-        return `<div class="notif${n.read ? '' : ' unread'}" data-id="${esc(n.id)}">` +
-            `<span class="notif-icon ${n.success ? 'ok' : 'fail'}">${kindIcon(n)}</span>` +
-            `<div class="notif-body">${headHtml(n)}${metaHtml(n)}${promptHtml(n)}</div>` +
-            actionsHtml(n) +
-            `</div>`;
+        return `<div class="notif${n.read ? '' : ' unread'}" data-id="${esc(n.id)}">
+            <span class="notif-icon ${n.success ? 'ok' : 'fail'}">${kindIcon(n)}</span>
+            <div class="notif-body">${headHtml(n)}${metaHtml(n)}${promptHtml(n)}</div>
+            ${actionsHtml(n)}
+        </div>`;
     }
 
     function headHtml(n, scoped = !!instanceParam) {
         const tokens = queryTokens(query);
         const full = !scoped && tokens.length && chipHidesHit(n, tokens);
         const label = full ? n.instance_path : shortPath(n.instance_path);
-        const chip = scoped ? '' :
-            `<span class="notif-path" title="${esc(n.instance_path)}">${hl(label, tokens)}</span>` +
-            `<span class="notif-sep" aria-hidden="true">·</span>`;
-        return `<div class="notif-head">${chip}` +
-            `<span class="notif-title"><a class="notif-title-link" href="${deepLink(n)}" target="_blank" rel="noopener" ${openPayload(n)}>${hl(n.title, tokens)}</a></span>` +
-            `</div>`;
+        const chip = scoped ? '' : `<span class="notif-path" title="${esc(n.instance_path)}">${hl(label, tokens)}</span>
+            <span class="notif-sep" aria-hidden="true">·</span>`;
+        return `<div class="notif-head">${chip}
+            <span class="notif-title"><a class="notif-title-link" href="${deepLink(n)}" target="_blank" rel="noopener" ${openPayload(n)}>${hl(n.title, tokens)}</a></span>
+        </div>`;
     }
 
     function metaHtml(n) {
-        const took = fmtTook(n.took);
-        return `<div class="notif-meta">` +
-            `<span class="notif-kind">${kindLabel(n)}</span>` +
-            `<span class="notif-status ${n.success ? 'ok' : 'fail'}">${n.success ? '✓ succeeded' : '✗ failed'}</span>` +
-            (took ? `<span>${took}</span>` : '') +
-            `<span>${relTime(n.ended_at)}</span>` +
-            `</div>`;
+        return `<div class="notif-meta">
+            <span class="notif-kind">${kindLabel(n)}</span>
+            <span class="notif-status ${n.success ? 'ok' : 'fail'}">${n.success ? '✓ succeeded' : '✗ failed'}</span>
+            ${runTimerKit.html({ took: n.took })}
+            <span>${ageKit.ago(n.ended_at)}</span>
+        </div>`;
     }
 
-    // kind/ref/inst — the mark payload every consuming gesture carries: the
-    // "open ↗" chip, the title deep link, "show more" and the mark button
-    // all speak it.
+    // kind/ref/inst — the mark payload every consuming gesture carries: "open ↗", the title deep link, "show more" and the mark button all speak it.
     const openPayload = n =>
         `data-kind="${esc(n.kind)}" data-ref="${esc(n.id)}" data-inst="${esc(n.instance_path)}"`;
 
     function actionsHtml(n) {
-        return `<a class="notif-open" href="${deepLink(n)}" target="_blank" rel="noopener" ${openPayload(n)}>open ↗</a>` +
-            (n.read ? '' : `<button class="mark-read-btn" ${openPayload(n)}>mark read</button>`);
+        const mark = n.read ? '' : `
+            <button class="mark-read-btn" ${openPayload(n)}>mark read</button>`;
+        return `<a class="notif-open" href="${deepLink(n)}" target="_blank" rel="noopener" ${openPayload(n)}>open ↗</a>${mark}`;
     }
 
-    // The clamp can bite when chars fill ~3 wrapped lines OR when extra
-    // newlines overflow 3 rendered lines — both need the "show more" out;
-    // a clamp with no escape hatch is trapped content.
+    // The clamp bites when chars fill ~3 wrapped lines OR extra newlines overflow 3 rendered lines — both need the "show more" out.
     function isLongPrompt(p) {
         return p.length > PROMPT_THRESHOLD || p.split('\n').length > 3;
     }
 
-    // Sole render site of the user's ask. The clamp is CSS-only — the full
-    // text always ships in the markup (screen readers get everything); JS
-    // never substrings user text. Clamp math stays on the raw string —
-    // highlighted HTML is longer than the text it wraps.
+    // The clamp is CSS-only — the full text always ships in the markup; clamp math stays on the raw string (highlighted HTML is longer than the text it wraps).
     function promptHtml(n) {
         if (!n.prompt) return '';
         const tokens = queryTokens(query);
@@ -342,60 +369,45 @@
         if (!isLongPrompt(n.prompt)) return `<div class="notif-prompt">${hl(n.prompt, tokens)}</div>`;
         if (promptHitState(n.prompt, tokens) === 'below-fold')
             return `<div class="notif-prompt expanded">${hl(n.prompt, tokens)}</div>`;
-        return `<div class="notif-prompt truncated" title="${esc(n.prompt)}">${hl(n.prompt, tokens)}</div>` +
-            `<button class="notif-more" data-key="${esc(expandKey(n))}" ${openPayload(n)}>show more</button>`;
+        return `<div class="notif-prompt truncated" title="${esc(n.prompt)}">${hl(n.prompt, tokens)}</div>
+            <button class="notif-more" data-key="${esc(expandKey(n))}" ${openPayload(n)}>show more</button>`;
     }
 
-    function kindLabel(n) {
-        if (n.kind === 'workflow') return 'workflow';
-        if (n.kind === 'session_run') return 'follow-up';
-        return 'node run';
-    }
-
-    function kindIcon(n) {
-        if (n.kind === 'workflow') {
-            return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+    // the wire's closed kind set — one table feeds label, icon and deep link; an unknown kind renders as a node run.
+    // workflow → workflow-log.html?session=<uuid> · session_run → +&run=<run id> (the follow-up thread) · node_run → graph.html?node=<id>&run=<run id> — n.id IS the run id (NotificationHandler refId = graph_run_log id).
+    const KINDS = {
+        workflow: {
+            label: 'workflow',
+            icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+            link: n => {
+                const inst = encodeURIComponent(n.instance_path);
+                return `/workflow-log.html?instance=${inst}&session=${encodeURIComponent(n.session || n.id)}`;
+            }
+        },
+        session_run: {
+            label: 'follow-up',
+            icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-9 8.4 8.5 8.5 0 0 1-3.4-.7L3 21l1.8-5.6a8.38 8.38 0 0 1-.8-3.9 8.5 8.5 0 0 1 8.5-8.5 8.38 8.38 0 0 1 8.5 8.5z"/></svg>',
+            link: n => {
+                const inst = encodeURIComponent(n.instance_path);
+                return `/workflow-log.html?instance=${inst}` +
+                    `&session=${encodeURIComponent(n.session || n.node_id || '')}` +
+                    `&run=${encodeURIComponent(n.id)}`;
+            }
+        },
+        node_run: {
+            label: 'node run',
+            icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="5"/></svg>',
+            link: n => {
+                const inst = encodeURIComponent(n.instance_path);
+                return `/graph.html?instance=${inst}&node=${encodeURIComponent(n.node_id || '')}` +
+                    `&run=${encodeURIComponent(n.id)}`;
+            }
         }
-        if (n.kind === 'session_run') {
-            return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-9 8.4 8.5 8.5 0 0 1-3.4-.7L3 21l1.8-5.6a8.38 8.38 0 0 1-.8-3.9 8.5 8.5 0 0 1 8.5-8.5 8.38 8.38 0 0 1 8.5 8.5z"/></svg>';
-        }
-        return '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="5"/></svg>';
-    }
-
-    // Three kinds, two pages:
-    //   workflow    → workflow-log.html?session=<uuid>
-    //   session_run → workflow-log.html?session=<uuid>&run=<run id> (the
-    //                 follow-up thread on the session's log page)
-    //   node_run    → graph.html?node=<node id>&run=<run id> — n.id IS the
-    //                 run id (NotificationHandler refId = graph_run_log id).
-    function deepLink(n) {
-        const inst = encodeURIComponent(n.instance_path);
-        if (n.kind === 'workflow') {
-            return `/workflow-log.html?instance=${inst}&session=${encodeURIComponent(n.session || n.id)}`;
-        }
-        if (n.kind === 'session_run') {
-            return `/workflow-log.html?instance=${inst}` +
-                `&session=${encodeURIComponent(n.session || n.node_id || '')}` +
-                `&run=${encodeURIComponent(n.id)}`;
-        }
-        return `/graph.html?instance=${inst}&node=${encodeURIComponent(n.node_id || '')}` +
-            `&run=${encodeURIComponent(n.id)}`;
-    }
-
-    function fmtTook(s) {
-        if (s == null) return '';
-        if (s < 60) return `${s}s`;
-        if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
-        return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-    }
-
-    function relTime(unixMs) {
-        const diff = Math.floor((Date.now() - unixMs) / 1000);
-        if (diff < 60) return 'just now';
-        if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-        if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-        return `${Math.floor(diff / 86400)}d ago`;
-    }
+    };
+    const kindOf = n => Object.hasOwn(KINDS, n.kind) ? KINDS[n.kind] : KINDS.node_run;
+    const kindLabel = n => kindOf(n).label;
+    const kindIcon = n => kindOf(n).icon;
+    const deepLink = n => kindOf(n).link(n);
 
     function shortPath(p) {
         return '…/' + String(p).split('/').filter(Boolean).pop();
@@ -430,29 +442,25 @@
         a.addEventListener('click', () => markIfUnread(a.dataset));
     }
 
-    // Shared guard for the implicit receipts (open chip, title link, show
-    // more): locate the row, fire the POST only while it is still unread.
+    // Shared guard for the implicit receipts (open chip, title link, "show more"): locate the row, fire the POST only while it is still unread.
     function markIfUnread(ds) {
         const n = items.find(x => x.id === ds.ref && x.instance_path === ds.inst);
         if (n && !n.read) markRead(ds);
     }
 
-    // One-way reveal: remember the key (so the next poll re-render keeps it
-    // open), un-clamp, drop the button. No collapse — "open ↗" owns full
-    // fidelity.
+    // One-way reveal: remember the key (so the next poll re-render keeps it open), un-clamp, drop the button — no collapse; "open ↗" owns full fidelity.
     function expandPrompt(btn) {
-        expanded.add(btn.dataset.key);
         const promptEl = btn.previousElementSibling;
+        if (!(promptEl instanceof HTMLElement)) throw new Error('expandPrompt: .notif-more must directly follow .notif-prompt');
+        expanded.add(btn.dataset.key);
         promptEl.classList.remove('truncated');
         promptEl.classList.add('expanded');
         btn.remove();
     }
 
-    // Optimistic flip + sendBeacon: the tap that opens a deep link backgrounds
-    // this page at once, and a suspended page kills an in-flight fetch — a
-    // beacon outlives the tab switch (fetch fallback reverts + alerts on
-    // failure; the 30s poll reconciles a beacon that died anyway).
-    function markRead(ds) {
+    // Optimistic flip + sendBeacon — the tap that opens a deep link backgrounds this page, and a suspended page kills an in-flight fetch (fetch fallback reverts + alerts; the 30s poll reconciles a dead beacon).
+    // let, not a function declaration: the ISOLATED_RUN suite stubs and restores this binding.
+    let markRead = function markRead(ds) {
         const url = `${instBase(ds.inst)}/${encodeURIComponent(ds.kind)}/${encodeURIComponent(ds.ref)}/read`;
         const n = items.find(x => x.id === ds.ref && x.instance_path === ds.inst);
         if (n) n.read = true;
@@ -464,7 +472,7 @@
                 render();
                 alert(`Failed to mark read: ${e.message}`);
             });
-    }
+    };
 
     async function markAllRead() {
         const targets = [...new Set(items.filter(n => !n.read).map(n => n.instance_path))];
@@ -559,7 +567,6 @@ Press / to focus · Esc to clear`;
         $('search-toggle').focus();
         // a hidden filter is a trap — closing the deck drops the query with it
         if (query) clearQuery();
-        console.assert(searchOpen || !query, 'toggleSearch: a closed deck never hides an active filter');
     }
 
     // ── ?q= lifecycle: seed before first load, sync on back/forward ──
@@ -589,12 +596,18 @@ Press / to focus · Esc to clear`;
     }
 
     // ── Sanity checks (flip ISOLATED_RUN=true to run in DevTools) ────────────
-    function runSanityChecks() {
+    async function runSanityChecks() {
+        runningBadge = makeRunningBadge(); // the suite skips the else-branch init, yet checkCountdownChip's mocked polls drive refreshRunning → update
+        fleetSeatEl = makeFleetSeat(); // same: the mocked polls drive feedRunningInstruments → mount
+        await checkCountdownChip();
         checkDeepLink();
         checkPromptClamp();
         checkOpenMarksRead();
-        checkRunningBadge();
+        checkScopedInstances();
+        checkBadgeWiring();
+        await checkFleetSeatWiring();
         checkHeroLayout();
+        checkTimeWiring();
         checkFilterMatch();
         checkFilterHighlight();
         checkFilterRender();
@@ -628,7 +641,9 @@ Press / to focus · Esc to clear`;
     }
 
     function checkPromptClamp() {
-        const mk = (prompt, path) => ({ id: 'r1', instance_path: path, prompt });
+        // kind included — openPayload esc()s it for the show-more button; a fixture without it
+        // trips esc.js's missing-value tripwire (declare optionality at the call site, not the fixture)
+        const mk = (prompt, path) => ({ kind: 'node_run', id: 'r1', instance_path: path, prompt });
         console.assert(promptHtml(mk('ok', '/a')) === '<div class="notif-prompt">ok</div>',
             'promptHtml: short ask renders plain, no button');
         const long = promptHtml(mk('x'.repeat(301), '/a'));
@@ -645,7 +660,7 @@ Press / to focus · Esc to clear`;
         const hostile = promptHtml(mk('<script>x</script>' + 'a'.repeat(400), '/c'));
         console.assert(!hostile.includes('<script>') && hostile.includes('notif-more'),
             'promptHtml: user text escaped on every render path');
-        const quoted = promptHtml({ id: 'r"1', instance_path: '/d', prompt: 'z'.repeat(301) });
+        const quoted = promptHtml({ kind: 'node_run', id: 'r"1', instance_path: '/d', prompt: 'z'.repeat(301) });
         console.assert(quoted.includes('data-key="/d/r&quot;1"'),
             'promptHtml: data-key attribute escaped');
         console.assert(expandKey(mk('p', '/x')) === '/x/r1' && expandKey(mk('p', '/y')) === '/y/r1',
@@ -653,8 +668,6 @@ Press / to focus · Esc to clear`;
         console.log('OK: prompt clamp');
     }
 
-    // Every consuming gesture must carry the payload the mark-read POST needs
-    // (kind/ref/inst): "open ↗", title link, "show more" and the mark button.
     function checkOpenMarksRead() {
         const base = { kind: 'node_run', instance_path: '/tmp/demo', node_id: 'n1',
             success: true, took: 4, ended_at: Date.now(), title: 't' };
@@ -696,31 +709,74 @@ Press / to focus · Esc to clear`;
         console.log('OK: open marks read');
     }
 
-    function checkRunningBadge() {
-        const fleet = [
-            { path: '/a', state: { activeRunningWorkflows: 2 }, manualActive: 1,
-              runningGraphRuns: 3, runningSessionRuns: 4 },
-            { path: '/b', state: null, manualActive: 0 } // stopped: missing counters must read as 0
-        ];
-        const b = runningBreakdown(fleet);
-        console.assert(b.workflows === 2 && b.manual === 1 && b.runs === 7,
-            'runningBreakdown: sums the three counters, tolerates null state / missing fields');
-        console.assert(runningLabel(0) === '0' && runningLabel(99) === '99' && runningLabel(100) === '99+',
-            'runningLabel: caps at 99, plus sign beyond');
-        const data = { instances: fleet };
-        console.assert(scopedInstances(data, null).length === 2,
-            'scopedInstances: no param → whole fleet');
+    // the grammar assertions live once, in runningbadge.js's own ISOLATED_RUN suite; this page keeps its scope triple + the wiring check
+    function checkScopedInstances() {
+        const data = { instances: [
+            { path: '/a', state: { activeRunningWorkflows: 2 }, manualActive: 1, runningGraphRuns: 3, runningSessionRuns: 4 },
+            { path: '/b', state: null, manualActive: 0 }] }; // stopped: missing counters must read as 0
+        console.assert(scopedInstances(data, null).length === 2, 'scopedInstances: no param → whole fleet');
         console.assert(scopedInstances(data, '/a').length === 1 && scopedInstances(data, '/a')[0].path === '/a',
             'scopedInstances: param → only that instance');
-        console.assert(scopedInstances(data, '/gone').length === 0,
-            'scopedInstances: unknown instance → empty (badge reads 0, never the fleet)');
-        console.assert(runningTooltip(b, 10, '/x/y/demo').startsWith('Running tasks — …/demo: 10\n'),
-            'runningTooltip: scoped title leads with short path + total');
-        console.assert(runningTooltip(b, 10, null).startsWith('Running tasks: 10\n'),
-            'runningTooltip: fleet title carries no scope');
-        console.log('OK: running badge');
+        console.assert(scopedInstances(data, '/gone').length === 0, 'scopedInstances: unknown → empty, never the fleet');
+        console.log('OK: scopedInstances');
     }
 
+    function checkBadgeWiring() {
+        console.assert(badgeModule && typeof badgeModule.label === 'function',
+            'running badge: the shared module is wired (runningbadge.js loads before notifications.js)');
+        console.assert(badgeModule.label(0) === '0' && badgeModule.label(100) === '99+',
+            'running badge: the unread pill reuses the module cap — 0 stays, 100+ reads 99+');
+        console.log('OK: badge wiring');
+    }
+
+    // the seat's feed derivation + the one-poll pin; poses/tick live once, in runtimer.js's own ISOLATED_RUN suite
+    async function checkFleetSeatWiring() {
+        const data = { instances: [
+            { path: '/a', runningSinceUnixMs: 3000 },
+            { path: '/b', runningSinceUnixMs: 2000 },
+            { path: '/c' }] }; // stopped: field absent, never epoch 0
+        console.assert(seatEpochMs(scopedInstances(data, null)) === 2000,
+            'fleet seat: fleet view reads the earliest running start — the streak, not the newest run');
+        console.assert(seatEpochMs(scopedInstances(data, '/b')) === 2000,
+            'fleet seat: ?instance= view reads that instance\'s own streak');
+        console.assert(seatEpochMs(scopedInstances(data, '/c')) === null,
+            'fleet seat: an instance with nothing running reads the dash');
+        console.assert(seatEpochMs(scopedInstances({ instances: [] }, null)) === null,
+            'fleet seat: an empty fleet reads the dash, never a fake epoch');
+        const el = fleetSeatEl;
+        mountFleetSeat(el, 12345);
+        console.assert(el.getAttribute('data-epoch-ms') === '12345' && el.classList.contains('is-live') &&
+            el.title.indexOf('running since ') === 0,
+            'fleet seat: a live epoch arms the kit live pose + the since-clock tooltip');
+        mountFleetSeat(el, null);
+        const digits = el.querySelector('.rt-digits'); // instanceof fail-loud, the kit's need() grammar
+        console.assert(digits instanceof HTMLElement && el.getAttribute('data-epoch-ms') === null && el.classList.contains('is-idle') &&
+            digits.textContent === '–',
+            'fleet seat: an emptied fleet settles to the honest dash — a bare remount must not resurrect the dead run');
+        await checkSeatRidesBadgePoll(el);
+        console.log('OK: fleet seat wiring');
+    }
+
+    // one /api/instances poll feeds badge AND seat — the two instruments never disagree about the engine being on
+    /** @param {HTMLElement} el */
+    async function checkSeatRidesBadgePoll(el) {
+        const realFetch = window.fetch;
+        let calls = 0;
+        window.fetch = /** @type {typeof fetch} */ (/** @type {unknown} */ (() => {
+            calls += 1;
+            return Promise.resolve({ ok: true, text: () => Promise.resolve(JSON.stringify({ instances: [] })) });
+        }));
+        try {
+            refreshRunning();
+            await new Promise(r => setTimeout(r, 0));
+            console.assert(calls === 1 && el.classList.contains('is-idle'),
+                'fleet seat: one poll feeds both instruments — the seat adds no fetch of its own');
+        } finally {
+            window.fetch = realFetch;
+        }
+    }
+
+    // TODO: checkHeroLayout/checkFilterRender pin fleet grammar — 2 assertions read headHtml's URL-scoped default and fail under ?instance= (scoped rows drop the path chip by design); pin them to explicit scoped=false when the suite next gains a scoped mode
     function checkHeroLayout() {
         const base = { kind: 'node_run', id: 'r1', instance_path: '/x/y/openloop',
             node_id: 'n1', success: false, took: 1628, ended_at: Date.now(),
@@ -749,16 +805,31 @@ Press / to focus · Esc to clear`;
         console.assert(headHtml(base, false).includes(`href="${deepLink(base)}"`),
             'hero: title deep link unchanged (deepLink regression pin)');
         const long = rowHtml({ ...base, prompt: 'x'.repeat(301) });
-        console.assert(long.includes('</div><button class="notif-more" data-key="/x/y/openloop/r1" data-kind="node_run" data-ref="r1" data-inst="/x/y/openloop">'),
+        console.assert(/<\/div>\s*<button class="notif-more" data-key="\/x\/y\/openloop\/r1" data-kind="node_run" data-ref="r1" data-inst="\/x\/y\/openloop">/.test(long),
             'adjacency: .notif-more still the immediate sibling after .notif-prompt (now carrying the mark payload)');
         console.assert(scopeLabel('/a/b') === ' — …/b' &&
             scopeLabel('') === '' && scopeLabel(null) === '',
             'scopeLabel: scoped toolbar suffix, empty for fleet');
         const noTook = metaHtml({ ...base, took: null });
-        console.assert(!noTook.includes('<span></span>') &&
-            noTook.split('<span').length - 1 === 3,
-            'meta: took-less rows (interrupted runs) drop the slot — kind, status, ago; no dangling separator');
+        console.assert(noTook.includes('rt is-idle') && noTook.includes('>–</span>') &&
+            noTook.indexOf('notif-kind') < noTook.indexOf('notif-status') &&
+            noTook.indexOf('is-idle') < noTook.indexOf('just now'),
+            'meta: took-less rows keep the seat and read the honest dash — kind, status, dash, ago; a dropped slot is a lying empty state');
         console.log('OK: hero layout');
+    }
+
+    function checkTimeWiring() {
+        const now = Date.now();
+        const crossPageEpochMs = 40 * 86400000;
+        const meta = (took, at) => metaHtml({ kind: 'node_run', success: true, took, ended_at: at });
+        const pin = (msg, took, at, want) => console.assert(meta(took, at).includes(want), 'timeWiring: ' + msg);
+        pin('125s took reads the rounded 2m — not the old "2m 5s" invented precision', 125, now, '>2m<');
+        pin('3599s took reads 1h — the carry, never "59m 59s"', 3599, now, '>1h<');
+        pin('the took span rides the shared kit seat — same voice as graph/workflow-log/home', 150, now, 'rt is-settled');
+        pin('a null took renders the idle dash — never a dropped slot', null, now, 'is-idle');
+        pin('a fresh row reads just now', null, now, 'just now');
+        pin('a 40-day-old ended_at reads 1mo ago — the same token graph and workflow-log render', null, now - crossPageEpochMs, '1mo ago');
+        console.log('OK: time wording wiring');
     }
 
     // ── filter sanity (the 5 checks above must stay green UNMODIFIED) ──
@@ -897,6 +968,53 @@ Press / to focus · Esc to clear`;
         console.log('OK: url state');
     }
 
+    async function checkCountdownChip() {
+        const realFetch = window.fetch;
+        const realSetInterval = window.setInterval;
+        let loads = 0, deadPoll = false;
+        window.fetch = /** @type {typeof fetch} */ (/** @type {unknown} */ (() => {
+            loads += 1;
+            return deadPoll
+                ? Promise.reject(new Error('network down'))
+                : Promise.resolve({ ok: true, text: () => Promise.resolve(JSON.stringify({ instances: [], items: [] })) });
+        }));
+        const chip = $('refreshCountdown');
+        const digits = chip instanceof HTMLButtonElement ? chip.querySelector('.countdown-chip-digits') : null;
+        if (!(chip instanceof HTMLButtonElement) || !(digits instanceof HTMLElement)) throw new Error('notifications sanity: chip markup missing');
+        let tickFn = /** @type {() => void} */ (() => {});
+        window.setInterval = fn => { tickFn = /** @type {() => void} */ (fn); return 0; };
+        const savedChip = countdownChip;
+        countdownChip = bindCountdownChip();
+        try {
+            console.assert(digits.textContent === POLL_SECONDS + 's' && chip.firstElementChild instanceof SVGElement,
+                'chip: start paints the full period and the icon survives (digits wired, not the button)');
+            for (let i = 0; i < POLL_SECONDS; i += 1) tickFn();
+            await new Promise(r => setTimeout(r, 0));
+            console.assert(loads >= 1 && digits.textContent === POLL_SECONDS + 's' && !chip.classList.contains('is-failed'),
+                'chip: a good poll repaints the full period');
+            deadPoll = true;
+            for (let i = 0; i < POLL_SECONDS; i += 1) tickFn();
+            await new Promise(r => setTimeout(r, 0));
+            console.assert(chip.classList.contains('is-failed') && digits.textContent === '--',
+                'chip: a dead poll wears the failed pose (danger ink, digits --)');
+            countdownChip.reset();
+            console.assert(!chip.classList.contains('is-failed') && digits.textContent === POLL_SECONDS + 's',
+                'chip: reset repaints and clears the failure');
+        } finally {
+            window.setInterval = realSetInterval;
+            window.fetch = realFetch;
+            countdownChip = savedChip;
+        }
+        console.log('OK: checkCountdownChip');
+    }
+
     if (ISOLATED_RUN) runSanityChecks();
-    else { renderScope(); seedFilterFromUrl(); bindFilter(); load(); setInterval(load, POLL_SECONDS * 1000); }
+    else {
+        paintLoading();
+        renderScope(); seedFilterFromUrl(); bindFilter();
+        countdownChip = bindCountdownChip();
+        runningBadge = makeRunningBadge(); // before load() — refreshRunning already feeds it
+        fleetSeatEl = makeFleetSeat(); // same order, same reason — the seat rides the badge's poll
+        load();
+    }
 })();

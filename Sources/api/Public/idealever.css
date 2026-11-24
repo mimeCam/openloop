@@ -1,0 +1,51 @@
+/* idealever.css — the one ideas pause/play lever: hold/release the rotation, any scope, any seat. Grammar + glyphs: OpenLoopIdeaLever (idealever.js). */
+/* Markup: button.idea-lever[aria-pressed] > svg.idea-lever-glyph(--pause|--play)[aria-hidden][hidden?] + span.idea-lever-label — frozen names; seats add their own geometry class. */
+/* Link this sheet BEFORE the page's own styles/style block — equal specificity, the page wins geometry ties; the held look is kit-owned, never re-declared seat-side. */
+/* The token sits on :root, not .idea-lever, on purpose: the home page's split-pill wrapper reads it too (custom properties inherit downward only). */
+/* AA rule: held ink is amber-800 #b45309 (~5.7:1 on the 8% wash) — never amber-700 at 11px. Dark rooms re-ink --lever-held-ink once and every seat follows. */
+:root {
+    --lever-held-ink: #b45309; /* amber-800 — the one held ink */
+    --lever-glyph: 12px;       /* state is never larger than identity (the header's bulb is 16px) */
+}
+.idea-lever {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted, #6e6e8a);
+    background: transparent;
+    border: 1px solid var(--border-light, var(--border-medium, rgba(0, 0, 0, 0.1)));
+    border-radius: var(--radius-full, 999px); /* a lever is a pill, always */
+    padding: 2px 10px;
+    cursor: pointer;
+    white-space: nowrap;
+    /* never `all` — the flip is one 150ms settle of ink/wash/border; no scale, no pop */
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+/* ascending specificity on purpose (no-descending-specificity): :focus-visible/:disabled before :hover — disjoint properties, identical cascade */
+.idea-lever:focus-visible { outline: 2px solid var(--accent-primary, #7c5cff); outline-offset: 2px; }
+.idea-lever:disabled { opacity: 0.5; cursor: default; } /* the sending dim — the quiet beat between click and truth */
+.idea-lever:hover:not(:disabled) {
+    color: var(--accent-primary, #7c5cff);
+    border-color: var(--accent-primary, #7c5cff);
+}
+/* held — one token, wash/border as derivatives; flat by law: no glow, no shadow — a held control is set-aside, not spotlighted */
+.idea-lever[aria-pressed="true"],
+.idea-lever[aria-pressed="true"]:hover:not(:disabled) {
+    color: var(--lever-held-ink);
+    background: color-mix(in srgb, var(--lever-held-ink) 8%, transparent);
+    border-color: color-mix(in srgb, var(--lever-held-ink) 45%, transparent);
+}
+.idea-lever[aria-pressed="true"]:hover:not(:disabled) {
+    color: color-mix(in srgb, var(--lever-held-ink) 82%, black); /* the amber-900 hover step */
+}
+/* the glyph pair — hidden is re-stated because author `display` would out-rank the UA rule on SVG */
+.idea-lever-glyph { display: block; width: var(--lever-glyph); height: var(--lever-glyph); }
+.idea-lever-glyph[hidden] { display: none; }
+/* the 44px hit-area contract, mobile-only, both axes — a 44x~24px target is half a promise */
+@media (max-width: 768px) {
+    .idea-lever { min-height: 44px; min-width: 44px; }
+}
+/* reduced motion: the stamp — a held lever never animates; colour and wash carry the state alone */
+@media (prefers-reduced-motion: reduce) {
+    .idea-lever { transition: none; }
+}

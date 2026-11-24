@@ -11,8 +11,11 @@
             rel="stylesheet"
         >
         <link rel="stylesheet" href="styles.css">
+        <link rel="stylesheet" href="countdown.css">
+        <link rel="stylesheet" href="beacon.css">
+        <link rel="stylesheet" href="idealever.css">
+        <link rel="stylesheet" href="placeholder.css">
         <style>
-            /* idea queue — slots: [0] up next · [1] running · [2..n] ran earlier, newest first (server order) */
             .ideas-header {
                 background: var(--bg-secondary);
                 border-bottom: 1px solid var(--border-light);
@@ -20,7 +23,7 @@
                 display: flex;
                 align-items: center;
                 gap: 12px;
-                flex-wrap: wrap; /* the engine chip's nowrap label must wrap the row, not overflow it */
+                flex-wrap: wrap;
             }
             .ideas-back-link {
                 color: var(--text-muted);
@@ -47,32 +50,12 @@
                 font-family: var(--font-mono);
                 font-weight: 500;
             }
-            /* the machine-level engine lever — amber when paused, the page's pause language */
+            /* the machine-level engine lever — geometry only; look, glyphs and wording live in idealever.css/.js */
             .idea-engine-btn {
                 font-family: var(--font-mono);
                 font-size: 11px;
-                color: var(--text-muted);
-                background: var(--bg-secondary);
-                border: 1px solid var(--border-light);
-                border-radius: var(--radius-full);
-                padding: 2px 10px;
-                cursor: pointer;
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
                 line-height: 1.4;
-                white-space: nowrap;
-            }
-            .idea-engine-btn:hover { color: var(--accent-primary); border-color: var(--accent-primary); }
-            .idea-engine-btn:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
-            .idea-engine-btn:disabled { opacity: 0.5; cursor: default; }
-            .idea-engine-btn[aria-pressed="true"] {
-                color: #b45309; /* amber-800 — AA on the amber wash */
-                background: rgba(180, 83, 9, 0.08);
-                border-color: rgba(180, 83, 9, 0.45);
-            }
-            @media (max-width: 768px) {
-                .idea-engine-btn { min-height: 44px; } /* the 44px hit-area contract */
+                background: var(--bg-secondary);
             }
             .ideas-column {
                 max-width: 720px;
@@ -133,7 +116,6 @@
                 border-radius: var(--radius-full);
                 padding: 3px 10px;
             }
-            /* ?instance= deep links highlight the project chip — never filter */
             .idea-card[data-highlight] .idea-card-project {
                 color: var(--accent-primary);
                 background: var(--accent-glow);
@@ -144,21 +126,13 @@
                 font-size: 11px;
                 color: var(--text-faint);
             }
+            /* the per-idea lever — geometry only; the look lives in idealever.css */
             .idea-state-btn {
                 font-family: var(--font-mono);
                 font-size: 11px;
-                color: var(--text-muted);
-                background: none;
-                border: 1px solid var(--border-light);
-                border-radius: var(--radius-full);
-                padding: 2px 10px;
-                cursor: pointer;
                 line-height: 1.4;
             }
-            .idea-state-btn:hover { color: var(--accent-primary); border-color: var(--accent-primary); }
-            .idea-state-btn:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
-            .idea-state-btn:disabled { opacity: 0.5; cursor: default; }
-            /* subtask strip — every lane; green = executing, dashed amber = deciding, red = that micro-task failed */
+            /* subtask strip */
             .idea-step-strip {
                 background: var(--bg-secondary);
                 border: 1px solid var(--border-medium); /* --border-light vanishes on white paper */
@@ -191,18 +165,15 @@
             }
             .idea-step-strip--executing .idea-step-strip-body { color: var(--text-primary); }
             .idea-step-strip--deciding .idea-step-strip-body { color: var(--text-secondary); font-style: italic; }
-            /* the run's minimized note — what the workflow left done or undone */
             .idea-step-outcome, .idea-trail-outcome {
                 font-size: 11px;
                 color: var(--text-muted);
                 white-space: pre-wrap;
                 overflow-wrap: break-word;
+                display: block;
+                margin-top: 2px;
             }
-            .idea-step-outcome { display: block; margin-top: 2px; }
-            .idea-trail-outcome { display: block; margin-top: 2px; }
             @keyframes strip-in { from { opacity: 0; transform: translateY(2px); } }
-            /* a failed MICRO-TASK — its own strip and its own trail row wear the red; the idea
-               itself never does (the micro-task is the unit of work, and the only verdict seat) */
             .idea-step-strip--failed { border-color: var(--danger-border-rest); background: var(--danger-fill-rest); }
             .idea-step-strip--failed .idea-step-strip-label { color: var(--danger-text); }
             .idea-step-strip--failed .idea-step-strip-body { color: var(--danger-text); }
@@ -242,12 +213,8 @@
                 display: flex;
                 flex-direction: column;
                 gap: 6px;
-                max-height: 320px;
-                overflow-y: auto;
-                transition: max-height var(--transition-base), opacity var(--transition-base);
+                transition: opacity var(--transition-base);
             }
-            .idea-trail::-webkit-scrollbar { width: 4px; }
-            .idea-trail::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.12); border-radius: 2px; }
             .idea-trail-row {
                 background: var(--bg-tertiary);
                 border: 1px solid var(--border-light);
@@ -271,12 +238,6 @@
                 white-space: pre-wrap;
                 overflow-wrap: break-word;
             }
-            .idea-trail-caption {
-                font-family: var(--font-mono);
-                font-size: 10px;
-                color: var(--text-faint);
-                text-align: center;
-            }
             @media (prefers-reduced-motion: reduce) {
                 .idea-step-strip { animation: none; }
                 .idea-trail, .idea-steps-toggle .chev { transition: none; }
@@ -287,7 +248,7 @@
                 border-left: 2px solid var(--accent-primary);
             }
             .idea-card--current {
-                background: rgba(34, 197, 94, 0.15); /* the saved-pulse green — styles.css:904 */
+                background: rgba(34, 197, 94, 0.15); /* the saved-pulse green — styles.css */
                 border-color: rgba(34, 197, 94, 0.5);
                 border-left: 2px solid #22c55e;
                 box-shadow: 0 4px 20px rgba(34, 197, 94, 0.1);
@@ -318,7 +279,7 @@
                 border: 1px solid rgba(124, 92, 255, 0.25);
             }
             .idea-slot-badge--running {
-                color: #15803d; /* green-700 — AA on the green wash, styles.css:948 */
+                color: #15803d; /* green-700 — AA on the green wash, styles.css */
                 background: rgba(34, 197, 94, 0.08);
                 border: 1px solid rgba(34, 197, 94, 0.35);
             }
@@ -328,11 +289,11 @@
                 background: var(--bg-secondary);
                 border: 1px solid var(--border-light);
             }
-            /* the project hold — same amber language as the engine chip; the card dims but stays in lane order */
+            /* the project hold — an adjacent state mark, re-inked from idealever.css's --lever-held-ink token */
             .idea-slot-badge--held {
-                color: #b45309; /* amber-800 — AA on the amber wash */
-                background: rgba(180, 83, 9, 0.08);
-                border: 1px solid rgba(180, 83, 9, 0.45);
+                color: var(--lever-held-ink);
+                background: color-mix(in srgb, var(--lever-held-ink) 8%, transparent);
+                border: 1px solid color-mix(in srgb, var(--lever-held-ink) 45%, transparent);
             }
             .idea-card--held .idea-card-text { color: var(--text-muted); }
             .idea-seat-idle {
@@ -367,120 +328,15 @@
                 flex-direction: column;
                 gap: 10px;
             }
-            /* arrival beacon — twin of workflow-log.html's .run-log.beacon; page-local until a third consumer */
-            .idea-card.beacon { animation: beacon 0.9s ease-out 1; }
-            @keyframes beacon {
-                0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.45); }
-                100% { box-shadow: 0 0 0 14px rgba(34, 197, 94, 0); }
-            }
+            /* arrival beacon seat — the skin lives in beacon.css; this room rides the desk ink */
+            .idea-card--current.beacon { --beacon-rest: 0 4px 20px rgba(34, 197, 94, 0.1); } /* mirrors .idea-card--current's rest — the pulse swaps no shadow layer */
             @media (prefers-reduced-motion: reduce) {
                 .idea-slot-badge--running .status-dot.online { animation: none; }
-                .idea-card.beacon { animation: none; }
             }
-            /* the liveness chip — a quiet instrument: digits never amber (= paused here) nor purple (the hairline says "when"); only failure speaks, in danger red */
-            .countdown-chip {
-                margin-left: auto; /* identity + controls left, liveness right — the .toolbar anatomy */
-                position: relative;
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                padding: 2px 10px 4px; /* room under the digits for the hairline */
-                background: none;
-                border: 1px solid var(--border-light);
-                border-radius: var(--radius-full);
-                color: var(--text-muted);
-                font-family: var(--font-mono);
-                font-size: 11px;
-                line-height: 1.4;
-                cursor: pointer;
-                --t: 0; /* hairline fill 0..1 — driven by countdown.js */
-                transition: all var(--transition-fast);
+            .ideas-header .countdown-chip {
+                margin-left: auto;
             }
-            .countdown-chip-digits { min-width: 3ch; text-align: right; } /* "9s" and "30s" fill the same box */
-            .countdown-chip svg { display: block; }
-            /* the 2px hairline — the ::after fill stacks above the ::before track */
-            .countdown-chip::before {
-                content: '';
-                position: absolute;
-                left: 10px; right: 10px; bottom: 2px;
-                height: 2px;
-                border-radius: var(--radius-full);
-                background: var(--border-medium);
-            }
-            .countdown-chip::after {
-                content: '';
-                position: absolute;
-                left: 10px; right: 10px; bottom: 2px;
-                height: 2px;
-                border-radius: var(--radius-full);
-                background: var(--accent-primary);
-                transform: scaleX(var(--t));
-                transform-origin: left center;
-                transition: transform 1s linear; /* a continuous drain; reduced-motion steps it */
-            }
-            .countdown-chip:hover {
-                color: var(--accent-primary);
-                border-color: var(--accent-primary);
-                background: var(--accent-glow);
-                transform: translateY(-1px);
-                box-shadow: var(--shadow-sm);
-            }
-            .countdown-chip:active { transform: scale(0.95); box-shadow: none; }
-            .countdown-chip:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
-            .countdown-chip:disabled { opacity: 0.5; cursor: default; } /* a lever POST is in flight */
-            .countdown-chip.is-failed { color: var(--danger-text); border-color: var(--danger-border-rest); }
-            .countdown-chip.is-failed::after { background: none; } /* a dead poll drains no bar */
-            @media (prefers-reduced-motion: reduce) { .countdown-chip::after { transition: none; } }
-            @media (max-width: 768px) { .countdown-chip { min-height: 44px; } } /* the 44px hit-area contract */
-            /* the cadence promise — said in the two places the user is already worried */
-            .ideas-empty-cadence, .ideas-error-retry {
-                font-family: var(--font-mono);
-                font-size: 11px;
-                color: var(--text-muted);
-            }
-            .ideas-empty {
-                text-align: center;
-                color: var(--text-muted);
-                padding: 60px 20px;
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                gap: 6px;
-            }
-            .ideas-empty-icon { font-size: 28px; opacity: 0.45; }
-            .ideas-empty-title { font-size: 14px; font-weight: 600; color: var(--text-secondary); }
-            .ideas-empty-body { font-size: 13px; max-width: 380px; }
-            .ideas-empty code {
-                background: var(--bg-secondary);
-                padding: 2px 8px;
-                border-radius: 4px;
-                font-family: var(--font-mono);
-                font-size: 12px;
-            }
-            .ideas-empty-btn {
-                margin-top: 10px;
-                padding: 8px 20px;
-                background: none;
-                border: 1px solid var(--border-medium);
-                border-radius: var(--radius-md);
-                color: var(--text-muted);
-                font: inherit;
-                font-size: 13px;
-                text-decoration: none;
-                cursor: pointer;
-                transition: all var(--transition-fast);
-            }
-            .ideas-empty-btn:hover { color: var(--accent-primary); border-color: var(--accent-primary); }
-            .ideas-error {
-                text-align: center;
-                color: var(--danger-text);
-                background: var(--danger-fill-rest);
-                border: 1px solid var(--danger-border-rest);
-                border-radius: var(--radius-md);
-                padding: 16px 20px;
-                font-size: 13px;
-                margin-top: 24px;
-            }
+            /* the .ideas-empty* / .ideas-error* families live in the shared placeholder kit (placeholder.css) */
             .ideas-stage2 {
                 font-size: 12px;
                 font-style: italic;
@@ -491,8 +347,7 @@
             @media (max-width: 768px) {
                 .ideas-column { padding: 16px; }
                 .idea-card-meta { flex-direction: column; align-items: flex-start; }
-                .idea-steps-toggle { min-height: 44px; min-width: 44px; justify-content: center; } /* the 44px hit-area contract */
-                .idea-state-btn { min-height: 44px; min-width: 44px; } /* both axes — a 44x~24px target is half a promise */
+                .idea-steps-toggle { min-height: 44px; min-width: 44px; justify-content: center; } /* the 44px hit-area contract — not a lever, kit rule does not apply */
             }
         </style>
     </head>
@@ -511,10 +366,13 @@
                 <span class="countdown-chip-digits" aria-hidden="true">--</span>
             </button>
         </div>
-        <main class="ideas-column" id="ideasList">
-            <div class="ideas-empty"><div class="ideas-empty-title">Loading…</div></div>
-        </main>
+        <!-- the loading pose mounts here at boot (placeholder.js) -->
+        <main class="ideas-column" id="ideasList"></main>
         <script src="countdown.js"></script>
+        <script src="esc.js"></script>
+        <script src="placeholder.js"></script>
+        <script src="beacon.js"></script>
+        <script src="idealever.js"></script>
         <script src="ideas.js"></script>
     </body>
 </html>

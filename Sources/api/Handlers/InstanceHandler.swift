@@ -24,8 +24,7 @@ struct InstanceHandler: Sendable {
             var stateInfo: InstanceStateInfo? = nil
 
             if let s = state {
-                let date = Date(timeIntervalSinceReferenceDate: s.lastLoopAt)
-                let unixMs = Int64(date.timeIntervalSince1970 * 1000)
+                let unixMs = s.lastLoopAt.refToUnixMs
                 stateInfo = InstanceStateInfo(
                     lastLoopAtUnixMs: unixMs,
                     activeRunningWorkflows: s.activeRunningWorkflows,
@@ -41,6 +40,10 @@ struct InstanceHandler: Sendable {
                 workingDirectory: path, state: state
             )
             let runningRuns = GraphStore.countRunningRunLogs(at: path)
+            let runningSince = runningSinceUnixMs(
+                graphOldestRefDate: GraphStore.oldestRunningRunLogCreatedAt(at: path),
+                manual: instanceManual
+            )
             let dbSize = LogManager.dbFilesSize(at: path)
 
             // A worker registered AT the share IS the global instance — it
@@ -62,6 +65,7 @@ struct InstanceHandler: Sendable {
                 graphMcpAuthMissing: GraphStore.mcpAuthMissingCount(at: path),
                 runningGraphRuns: runningRuns.node,
                 runningSessionRuns: runningRuns.session,
+                runningSinceUnixMs: runningSince,
                 dbSizeBytes: dbSize,
                 needsClean: dbSize >= LogManager.cleanThresholdBytes,
                 ideasPaused: await IdeaExecutor.projectIdeasPaused(at: path)
@@ -182,6 +186,30 @@ struct InstanceHandler: Sendable {
 
 // MARK: - instance-list derivations (file-local)
 
+// TODO: loop lane — the worker's oldest-running stamp is RAM-only in the openloop process (State.ts) and InstanceState carries counts alone; when it grows one (decodeIfPresent migration, Model.swift's Idea precedent), fold it into this min
+private func runningSinceUnixMs(graphOldestRefDate: Double?, manual: [ManualWorkflowInfo]) -> Int64? {
+    minUnixMs(graphOldestRefDate?.refToUnixMs, manualOldestUnixMs(manual))
+}
+
+private func manualOldestUnixMs(_ manual: [ManualWorkflowInfo]) -> Int64? {
+    manual
+        .filter { $0.status == "running" }
+        .map { Int64($0.startedAt.timeIntervalSince1970 * 1000) }
+        .min()
+}
+
+/// No `default` on purpose — a future lane must earn its seat in this table, at compile time (IdeaHandler.inRotation precedent).
+private func minUnixMs(_ a: Int64?, _ b: Int64?) -> Int64? {
+    assert([a, b].compactMap { $0 }.allSatisfy { $0 > 0 },
+           "a lane's epoch ms is a real unix timestamp — an idle fleet reads nil, never epoch 0 ('running since 1970' is the lie the kit's guards catch)")
+    switch (a, b) {
+    case let (x?, y?): return Swift.min(x, y)
+    case let (x?, nil): return x
+    case let (nil, y?): return y
+    case (nil, nil): return nil
+    }
+}
+
 private struct ServiceStatus: Sendable {
     var configEnabled: Bool
     var processRunning: Bool
@@ -239,6 +267,7 @@ extension InstanceHandler {
         var graphMcpAuthMissing: Int = 0
         var runningGraphRuns: Int = 0
         var runningSessionRuns: Int = 0
+        var runningSinceUnixMs: Int64? = nil
         var dbSizeBytes: Int64 = 0
         var needsClean: Bool = false
         /// This project's ideas are held out of the rotation (the home cell's
@@ -263,3 +292,99 @@ extension InstanceHandler {
         var inactiveWorkflows: Int
     }
 }
+
+#if ISOLATED_RUN_RUNNING_SINCE
+// Isolated sanity run — enable via the ISOLATED_RUN_RUNNING_SINCE + ISOLATED_RUN defines in Package.swift.
+extension InstanceHandler {
+
+    static func runIsolatedRunningSinceSanity() async throws {
+        print("OK. ISOLATED_RUN_RUNNING_SINCE started.")
+        try checkGraphOnlyMin()
+        try await checkManualOnlyMin()
+        try await checkCrossLaneMin()
+        checkIdleNil()
+        print("OK. ISOLATED_RUN_RUNNING_SINCE completed.")
+    }
+}
+
+private func checkGraphOnlyMin() throws {
+    let dir = try seededRunningFixture()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    assert(GraphStore.oldestRunningRunLogCreatedAt(at: dir) == 1,
+           "graph lane: the oldest in-flight row (a session at ref 1) wins over the node at 50 and the terminal at 10")
+    assert(runningSinceUnixMs(graphOldestRefDate: 1, manual: []) == Double(1).refToUnixMs,
+           "graph lane: derivation converts once, at the edge, via the house helper")
+    print("OK. ISOLATED_RUN_RUNNING_SINCE checkpoint 1 (graph-only min).")
+}
+
+private func checkManualOnlyMin() async throws {
+    let dir = try freshDir()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let started = Date().addingTimeInterval(-90)
+    let running = manualInfo(id: "m1", at: dir, startedAt: started, status: "running")
+    let done = manualInfo(id: "m2", at: dir, startedAt: started.addingTimeInterval(-60), status: "completed")
+    await ManualWorkflowRegistry.shared.add(running)
+    await ManualWorkflowRegistry.shared.add(done)
+    let got = runningSinceUnixMs(graphOldestRefDate: GraphStore.oldestRunningRunLogCreatedAt(at: dir), manual: [running, done])
+    await ManualWorkflowRegistry.shared.remove(id: "m1")
+    await ManualWorkflowRegistry.shared.remove(id: "m2")
+    assert(got == Int64(started.timeIntervalSince1970 * 1000),
+           "manual lane: only status running counts — the older completed run must not extend the streak")
+    print("OK. ISOLATED_RUN_RUNNING_SINCE checkpoint 2 (manual-only min).")
+}
+
+private func checkCrossLaneMin() async throws {
+    let dir = try freshDir()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let now = Date()
+    let manualOlder = manualInfo(id: "m3", at: dir, startedAt: now.addingTimeInterval(-30), status: "running")
+    await ManualWorkflowRegistry.shared.add(manualOlder)
+    let manualWins = runningSinceUnixMs(
+        graphOldestRefDate: now.addingTimeInterval(-10).timeIntervalSinceReferenceDate, manual: [manualOlder]
+    )
+    let graphWins = runningSinceUnixMs(
+        graphOldestRefDate: now.addingTimeInterval(-60).timeIntervalSinceReferenceDate, manual: [manualOlder]
+    )
+    await ManualWorkflowRegistry.shared.remove(id: "m3")
+    assert(manualWins == Int64(manualOlder.startedAt.timeIntervalSince1970 * 1000), "cross-lane: the older manual start wins")
+    assert(graphWins == (now.addingTimeInterval(-60).timeIntervalSinceReferenceDate).refToUnixMs, "cross-lane: the older graph start wins")
+    print("OK. ISOLATED_RUN_RUNNING_SINCE checkpoint 3 (cross-lane min).")
+}
+
+private func checkIdleNil() {
+    assert(runningSinceUnixMs(graphOldestRefDate: nil, manual: []) == nil, "idle: nil-propagating min — absent, never 0")
+    print("OK. ISOLATED_RUN_RUNNING_SINCE checkpoint 4 (idle → nil).")
+}
+
+private func freshDir() throws -> String {
+    let dir = NSTemporaryDirectory() + "openloop-running-since-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    return dir
+}
+
+private func seededRunningFixture() throws -> String {
+    let dir = try freshDir()
+    try GraphStore.createTables(at: dir)
+    try GraphStore.insertNode(GraphNode(
+        id: "a", parentId: nil, prompt: "p", agent: "a", status: "progress",
+        output: nil, took: nil, mcp: nil, createdAt: 1, completedAt: nil
+    ), at: dir)
+    try GraphStore.insertRunLog(GraphRunLog(
+        id: "n1", nodeId: "a", prompt: "p", status: "progress",
+        output: nil, took: nil, createdAt: 50, completedAt: nil
+    ), at: dir)
+    try GraphStore.insertRunLog(GraphRunLog(
+        id: "n2", nodeId: "a", prompt: "p", status: "success",
+        output: nil, took: nil, createdAt: 10, completedAt: nil
+    ), at: dir)
+    try GraphStore.insertSessionRunLog(GraphRunLog(
+        id: "s1", nodeId: "sess-1", prompt: "p", status: "progress",
+        output: nil, took: nil, createdAt: 1, completedAt: nil
+    ), session: "sess-1", workflowId: "wf", at: dir)
+    return dir
+}
+
+private func manualInfo(id: String, at dir: String, startedAt: Date, status: String) -> ManualWorkflowInfo {
+    ManualWorkflowInfo(id: id, instancePath: dir, workflowId: "wf", ask: "a", startedAt: startedAt, status: status, output: nil)
+}
+#endif

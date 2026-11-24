@@ -1,0 +1,135 @@
+/* button.css — the one push button. Markup: <button class="btn" data-tone="calm|accent|warn|danger" data-size="xs|sm|md|lg">Label</button>; omitted tone = calm, omitted size = md; circles add .round (seat owns the diameter). */
+/* Link BEFORE the page's own <style> — equal specificity: the page wins geometry only (width, placement, hit insets); a page-local .btn skin restatement is a review reject. Rooms re-ink --btn-* tokens, never skin. */
+:root {
+    --btn-fuse: 3000ms;                                 /* every --btn-* token: no fallback — an unset token must break visibly; this one is read by panel.js's arm timer */
+    --btn-radius: 8px;
+    --btn-surface: rgba(255, 255, 255, 0.04);
+    --btn-border: rgba(255, 255, 255, 0.10);
+    --btn-ink: var(--text-muted, #8e8ea0);
+    --btn-hover-ink: var(--text-primary, #f0f0f5);
+    --btn-warn-ink: var(--accent-amber, #f59e0b);
+    --btn-danger-ink: var(--accent-red, #ff453a);
+    --btn-danger-deep: var(--accent-red-deep, #d70015);
+    --btn-accent-fill: var(--accent-green, #34c759);
+    --btn-accent-fill-hover: color-mix(in srgb, var(--btn-accent-fill) 88%, #000);
+    --btn-accent-ink: #0f1117;
+}
+/* ── base — an omitted data-size IS md ── */
+.btn {
+    position: relative;                                 /* anchors ::before (fuse) and ::after (hit inset) */
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-sizing: border-box;
+    height: 36px;
+    min-width: 64px;
+    padding: 8px 14px;
+    border: 1px solid var(--btn-border);
+    border-radius: var(--btn-radius);
+    background: var(--btn-surface);
+    color: var(--btn-ink);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    vertical-align: middle;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+.btn > svg { width: 15px; height: 15px; flex-shrink: 0; }
+/* ── size ladder ── */
+.btn[data-size="xs"] { width: 24px; height: 24px; min-width: 0; padding: 0; font-size: 12px; } /* the only fixed width — seats widen via width */
+.btn[data-size="xs"] > svg { width: 13px; height: 13px; }
+.btn[data-size="sm"] { height: 28px; min-width: 0; padding: 4px 10px; font-size: 11px; }
+.btn[data-size="sm"] > svg { width: 14px; height: 14px; }
+.btn[data-size="lg"] { height: 44px; padding: 12px 20px; font-size: 14px; }
+.btn[data-size="lg"] > svg { width: 16px; height: 16px; }
+/* a shape, not a corner — the seat owns the diameter */
+.btn.round { border-radius: 50%; min-width: 0; padding: 0; }
+/* ── tone at rest — ink-first; accent is the one raised fill ── */
+.btn[data-tone="warn"] {
+    border-color: color-mix(in srgb, var(--btn-warn-ink) 28%, transparent);
+    background: color-mix(in srgb, var(--btn-warn-ink) 8%, transparent);
+    color: var(--btn-warn-ink);
+}
+.btn[data-tone="accent"] {
+    border-color: transparent;
+    background: var(--btn-accent-fill);
+    color: var(--btn-accent-ink);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 0 12px color-mix(in srgb, var(--btn-accent-fill) 15%, transparent);
+}
+/* ── states — focus/disabled/active precede hover (cascade law) ── */
+.btn:focus-visible { outline: 2px solid var(--btn-hover-ink); outline-offset: 2px; }
+.btn[data-tone="warn"]:focus-visible { outline-color: var(--btn-warn-ink); }
+.btn[data-tone="danger"]:focus-visible { outline-color: var(--btn-danger-ink); }
+.btn[data-tone="accent"]:focus-visible { outline-color: var(--btn-accent-fill); }
+.btn:disabled,
+.btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.btn:active:not(:disabled, [aria-disabled="true"]) { transform: scale(0.96); }
+.btn[data-tone="warn"]:active:not(:disabled, .armed) { background: color-mix(in srgb, var(--btn-warn-ink) 14%, transparent); }
+.btn[data-tone="accent"]:active:not(:disabled) { background: var(--btn-accent-fill-hover); box-shadow: none; }
+.btn:hover:not(:disabled, [aria-disabled="true"], .armed, .busy) {
+    border-color: color-mix(in srgb, var(--btn-hover-ink) 20%, transparent);
+    background: color-mix(in srgb, var(--btn-hover-ink) 8%, transparent);
+    color: var(--btn-hover-ink);
+}
+.btn[data-tone="warn"]:hover:not(:disabled, .armed, .busy) {
+    border-color: color-mix(in srgb, var(--btn-warn-ink) 45%, transparent);
+    background: color-mix(in srgb, var(--btn-warn-ink) 14%, transparent);
+}
+.btn[data-tone="danger"]:hover:not(:disabled, .armed, .busy) {
+    border-color: color-mix(in srgb, var(--btn-danger-ink) 35%, transparent);
+    background: color-mix(in srgb, var(--btn-danger-ink) 10%, transparent);
+    color: var(--btn-danger-ink);
+}
+.btn[data-tone="accent"]:hover:not(:disabled, .busy) { background: var(--btn-accent-fill-hover); }
+/* ── armed (danger only): deep fill, white ink, the fuse ── */
+.btn.armed {
+    overflow: hidden;
+    background: var(--btn-danger-deep);
+    border-color: var(--btn-danger-ink);
+    color: #fff;
+    box-shadow: 0 4px 20px color-mix(in srgb, var(--btn-danger-ink) 35%, transparent), 0 0 0 1px color-mix(in srgb, var(--btn-danger-ink) 55%, transparent);
+}
+.btn[data-size="xs"].armed { animation: btn-arm-shake 0.5s ease; }
+.btn.armed::before {                                    /* ::before = the fuse; ::after = the hit reservation */
+    content: '';
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: 2px;
+    background: rgba(255, 255, 255, 0.40);
+    transform-origin: left;
+    animation: btn-fuse var(--btn-fuse) linear forwards;
+}
+@keyframes btn-fuse { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes btn-arm-shake {
+    0%, 100% { transform: translateX(0) rotate(0); }
+    15% { transform: translateX(-2px) rotate(-10deg); }
+    30% { transform: translateX(2px) rotate(10deg); }
+    45% { transform: translateX(-1.5px) rotate(-7deg); }
+    60% { transform: translateX(1.5px) rotate(7deg); }
+    75% { transform: translateX(-1px) rotate(-4deg); }
+    90% { transform: translateX(1px) rotate(4deg); }
+}
+/* busy = disabled mechanics + pulse — JS sets disabled AND .busy */
+.btn.busy { cursor: default; animation: btn-busy 1.2s ease-in-out infinite; }
+@keyframes btn-busy { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+/* ── the 44px touch floor ── */
+@media (max-width: 768px) {
+    .btn { height: 44px; }
+    .btn[data-size="xs"] { width: 32px; height: 32px; }
+    .btn[data-size="sm"] { height: 32px; }
+    .btn[data-size="xs"]::after,
+    .btn[data-size="sm"]::after { content: ''; position: absolute; inset: -6px; } /* 32 + 12 = the 44px hit */
+    .btn.round::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; } /* 36 + 8 = the 44px hit — other diameters re-inset seat-side */
+}
+/* reduced motion — the house stamp: states snap, color alone carries them */
+@media (prefers-reduced-motion: reduce) {
+    .btn { transition: none; }
+    .btn.armed { animation: none; }
+    .btn.armed::before { animation: none; background: rgba(255, 255, 255, 0.25); } /* state, not countdown */
+    .btn.busy { animation: none; opacity: 0.45; }
+}
+

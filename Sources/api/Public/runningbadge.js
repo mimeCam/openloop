@@ -1,0 +1,192 @@
+// runningbadge.js — the one running-tasks badge: one counting rule, one tooltip, one ignition pop (countdown.js/esc.js/beacon.js precedent).
+(function() {
+    'use strict';
+
+    const ISOLATED_RUN = false; // flip to true to run sanity checks in DevTools
+
+    // JSDoc tags are load-bearing: tsc --strict --checkJs (./_check_js.sh) consumes them; countdown.js is the reference.
+    /**
+     * @typedef {object} Instance
+     * @property {string} path
+     * @property {{ activeRunningWorkflows?: number } | null} [state] a stopped instance carries null state
+     * @property {number} [manualActive]
+     * @property {number} [runningGraphRuns]
+     * @property {number} [runningSessionRuns]
+     */
+    /** @typedef {{ workflows: number, manual: number, runs: number }} Breakdown */
+    /** @typedef {{ scopePath?: string | null, pollSeconds: number }} MountOpts */
+    /** @typedef {{ update: (instances: Instance[]) => void }} RunningBadge */
+    /**
+     * @typedef {object} OpenLoopRunningBadgeGlobal
+     * @property {(total: number) => string} label
+     * @property {(el: HTMLElement, opts: MountOpts) => RunningBadge} mount
+     */
+
+    const labelCap = 99;
+
+    /** @param {Instance[]} instances the fleet, or the ?instance=-scoped slice the page feeds it @returns {Breakdown} */
+    function breakdown(instances) {
+        if (!Array.isArray(instances)) throw new Error('runningbadge: breakdown needs the instances array — a missing fleet is a wiring bug, never zero tasks');
+        return instances.reduce((acc, d) => ({
+            workflows: acc.workflows + (d.state?.activeRunningWorkflows || 0),
+            manual: acc.manual + (d.manualActive || 0),
+            runs: acc.runs + (d.runningGraphRuns || 0) + (d.runningSessionRuns || 0)
+        }), { workflows: 0, manual: 0, runs: 0 });
+    }
+
+    /** @param {number} total @returns {string} the digit, capped at 99+ */
+    function label(total) {
+        console.assert(Number.isFinite(total), 'runningbadge: label needs a finite total — a missing count is a wiring bug, never 0');
+        return total > labelCap ? labelCap + '+' : String(total);
+    }
+
+    /** @param {string} p @returns {string} …/last-segment — the tooltip's scope suffix */
+    function shortPath(p) {
+        return '…/' + String(p).split('/').filter(Boolean).pop();
+    }
+
+    /** @param {Breakdown} b @param {number} total @param {string | null | undefined} scopePath @param {number} pollSeconds @returns {string} */
+    function tooltip(b, total, scopePath, pollSeconds) {
+        const scope = scopePath ? ` — ${shortPath(scopePath)}` : '';
+        return `Running tasks${scope}: ${total}
+${b.workflows} workflows · ${b.manual} manual · ${b.runs} graph & convo runs
+updates every ${pollSeconds} s`;
+    }
+
+    /** @param {HTMLElement} el */
+    function popOnce(el) {
+        el.classList.remove('badge-pop');
+        void el.offsetWidth; // reflow-restart, so a later ignition replays the gesture
+        el.classList.add('badge-pop');
+    }
+
+    /** @param {HTMLElement} el @returns {HTMLElement} the .running-count child — required markup, not an optional skin */
+    function countOf(el) {
+        const count = el.querySelector('.running-count');
+        if (!(count instanceof HTMLElement)) throw new Error('runningbadge: .running-count missing — required markup, not an optional skin');
+        return count;
+    }
+
+    /** @param {HTMLElement} el */
+    function sheetCheck(el) {
+        const ink = getComputedStyle(el).getPropertyValue('--rb-live-ink').trim();
+        if (!ink) throw new Error('runningbadge: --rb-live-ink unreadable — link runningbadge.css, then this script');
+    }
+
+    /** @param {HTMLElement} el @param {MountOpts} opts @returns {RunningBadge} */
+    function mount(el, opts) {
+        if (!(el instanceof HTMLElement)) throw new Error('runningbadge: mount needs the .running-badge element');
+        const count = countOf(el);
+        sheetCheck(el);
+        if (!opts || typeof opts.pollSeconds !== 'number') throw new Error('runningbadge: pollSeconds required — the tooltip states the real cadence, never a guessed default');
+        let lastTotal = 0;
+        return { update: update };
+
+        /** @param {Instance[]} instances */
+        function update(instances) {
+            const b = breakdown(instances);
+            const total = b.workflows + b.manual + b.runs;
+            el.title = tooltip(b, total, opts.scopePath, opts.pollSeconds);
+            const lab = label(total);
+            if (count.textContent !== lab) count.textContent = lab;
+            el.classList.toggle('is-running', total > 0);
+            if (total > 0 && lastTotal === 0) popOnce(el);
+            lastTotal = total;
+        }
+    }
+
+    // plain window global — the double cast types the slot for tsc (lib.dom knows no page globals)
+    const w = /** @type {Window & { OpenLoopRunningBadge: OpenLoopRunningBadgeGlobal }} */ (/** @type {unknown} */ (window));
+    w.OpenLoopRunningBadge = { label: label, mount: mount };
+
+    // MARK: sanity checks — flip ISOLATED_RUN to true in DevTools, read the OK: lines, flip back; comment out, never delete
+    /** @param {boolean} cond @param {string} msg */
+    function ok(cond, msg) { console.assert(cond, 'runningbadge: ' + msg); }
+
+    /** @param {Element | null} el @param {string} what @returns {HTMLElement} */
+    function need(el, what) { if (!(el instanceof HTMLElement)) throw new Error('runningbadge sanity: missing ' + what); return el; }
+
+    /** @param {() => void} fn @returns {string} the thrown message — '' when nothing threw */
+    function caught(fn) { try { fn(); return ''; } catch (e) { return String(e); } }
+
+    // a scratch badge on the live page — runningbadge.css must be linked for mount's fail-loud sheet check
+    /** @returns {{ host: HTMLElement, badge: HTMLElement, count: HTMLElement }} */
+    function scratch() {
+        const host = document.createElement('div');
+        host.innerHTML = '<span class="running-badge" role="status"><svg aria-hidden="true"></svg><span class="running-count">0</span></span>';
+        document.body.append(host);
+        const badge = need(host.firstElementChild, 'badge');
+        return { host: host, badge: badge, count: need(badge.querySelector('.running-count'), 'count') };
+    }
+
+    function checkBreakdownAndLabel() {
+        const fleet = [
+            { path: '/a', state: { activeRunningWorkflows: 2 }, manualActive: 1, runningGraphRuns: 3, runningSessionRuns: 4 },
+            { path: '/b', state: null, manualActive: 0 } // stopped: missing counters must read as 0
+        ];
+        const b = breakdown(fleet);
+        ok(b.workflows === 2 && b.manual === 1 && b.runs === 7, 'breakdown sums the three counters, tolerates null state');
+        ok(label(0) === '0' && label(99) === '99' && label(100) === '99+', 'label caps at 99, plus sign beyond');
+        console.log('OK: checkBreakdownAndLabel');
+    }
+
+    function checkTooltip() {
+        const b = { workflows: 3, manual: 2, runs: 7 };
+        ok(tooltip(b, 12, null, 30).startsWith('Running tasks: 12\n'), 'fleet title carries no scope');
+        ok(tooltip(b, 4, '/x/y/demo', 30).startsWith('Running tasks — …/demo: 4\n'), 'scoped title leads with the short path + total');
+        ok(tooltip(b, 12, null, 15).endsWith('updates every 15 s'), 'the last line says the passed pollSeconds — the sentence can never lie');
+        console.log('OK: checkTooltip');
+    }
+
+    function checkPaint() {
+        const s = scratch();
+        const rb = mount(s.badge, { pollSeconds: 30 });
+        rb.update([{ path: '/a', state: { activeRunningWorkflows: 2 } }]);
+        ok(s.count.textContent === '2' && s.badge.classList.contains('is-running'), 'update paints the digits + the live pose');
+        rb.update([]);
+        ok(s.count.textContent === '0' && !s.badge.classList.contains('is-running'), 'busy→idle repaints the dormant pose');
+        s.host.remove();
+        console.log('OK: checkPaint');
+    }
+
+    function checkPopGesture() {
+        const s = scratch();
+        const rb = mount(s.badge, { pollSeconds: 30 });
+        rb.update([{ path: '/a', state: { activeRunningWorkflows: 3 } }]);
+        ok(s.badge.classList.contains('badge-pop'), 'idle→busy pops');
+        s.badge.classList.remove('badge-pop'); // arm the observer — only popOnce re-adds the class
+        rb.update([{ path: '/a', state: { activeRunningWorkflows: 5 } }]);
+        ok(!s.badge.classList.contains('badge-pop'), 'a rising count never pops');
+        s.host.remove(); console.log('OK: checkPopGesture');
+    }
+
+    function checkMountThrows() {
+        const noEl = /** @type {HTMLElement} */ (/** @type {unknown} */ (null));
+        ok(caught(() => mount(document.createElement('div'), { pollSeconds: 30 })).includes('.running-count'),
+            'mount throws on missing markup — required, not optional');
+        ok(caught(() => mount(noEl, { pollSeconds: 30 })).includes('.running-badge element'),
+            'mount throws on a missing element');
+        console.log('OK: checkMountThrows');
+    }
+
+    function checkMountNeedsCadence() {
+        const s = scratch();
+        const noCadence = /** @type {MountOpts} */ (/** @type {unknown} */ (undefined));
+        ok(caught(() => mount(s.badge, noCadence)).includes('pollSeconds'),
+            'mount throws without pollSeconds — the tooltip never guesses a cadence');
+        s.host.remove();
+        console.log('OK: checkMountNeedsCadence');
+    }
+
+    function runSanityChecks() {
+        checkBreakdownAndLabel();
+        checkTooltip();
+        checkPaint();
+        checkPopGesture();
+        checkMountThrows();
+        checkMountNeedsCadence();
+        console.log('All runningbadge sanity checks passed.');
+    }
+
+    if (ISOLATED_RUN) runSanityChecks();
+})();

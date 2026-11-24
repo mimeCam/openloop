@@ -1,8 +1,8 @@
 import XCTest
 import shared
 
-/// The prompt-window cut, shared by the wire's `mini_subtasks` and the executor's ask history —
-/// last `n`, oldest first, exactly the order both documents promise (llms.txt).
+/// The executor's prompt-window cut — the wire carries the full history and never shrinks (llms.txt) —
+/// last `n`, oldest first, exactly the order the prompt promises.
 final class MiniSubtaskWindowTests: XCTestCase {
 
     func testWindowKeepsTheNewestTailOldestFirst() {

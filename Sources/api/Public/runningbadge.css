@@ -1,0 +1,63 @@
+/* runningbadge.css — the one running-tasks badge: the header pulse that says the engine is busy. Grammar+pop: OpenLoopRunningBadge (runningbadge.js). */
+/* Markup: .running-badge[role=status] > svg[aria-hidden] + .running-count[aria-live=polite] — frozen names; #running-badge/#running-count are the page ids. */
+/* Link this sheet BEFORE the page's own <style> — equal specificity, the page wins. One token drives the live pose: a room re-inks --rb-live-ink and wash/border/halo/breathe follow (color-mix). */
+/* AA rule: the 11px digits always clear 4.5:1 — idle via --rb-count-ink, live via --rb-live-ink (desk #166534 green-900, the lane's luminance-correct desk twin). */
+.running-badge {
+    --rb-ink:       var(--text-secondary, var(--text-muted, #6e6e8a)); /* icon at rest */
+    --rb-count-ink: var(--text-muted, #6e6e8a);   /* the digit is the value — it gets AA even idle */
+    --rb-border:    var(--border-medium, var(--border-card, rgba(0, 0, 0, 0.1)));
+    --rb-live-ink:  #166534;                      /* green-900 — ≈6.2:1 on the 9% wash; dark rooms re-ink to their --accent-green */
+    --rb-font:      var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+    --rb-radius:    var(--radius-sm, 6px);
+    --rb-icon:      16px;    /* both rooms' svg (16/14 attr) render one size — geometry attrs yield to CSS */
+    --rb-breathe:   2.5s;    /* the engine's one heartbeat — graph.html's live-node cadence */
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px; /* twins .notif-badge (styles.css) — one instrument cluster */
+    background: transparent;
+    border: 1px solid var(--rb-border);
+    border-radius: var(--rb-radius);
+    color: var(--rb-ink);
+    cursor: default;  /* chrome, not a control — no pointer, no lift */
+    /* never `all` — transform belongs to the pop alone */
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.running-badge svg { display: block; width: var(--rb-icon); height: var(--rb-icon); }
+.running-count {
+    min-width: 12px; /* "0" and "99+" fill nearly the same box; the cap widens once, symmetrically */
+    text-align: center;
+    font-family: var(--rb-font);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--rb-count-ink);
+}
+/* the live pose — one token, four derivatives; the halo is energy, not elevation */
+.running-badge.is-running {
+    color: var(--rb-live-ink);
+    background: color-mix(in srgb, var(--rb-live-ink) 9%, transparent);
+    border-color: color-mix(in srgb, var(--rb-live-ink) 35%, transparent);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--rb-live-ink) 15%, transparent);
+    animation: rb-breathe var(--rb-breathe) ease-in-out infinite;
+}
+.running-badge.is-running .running-count { color: var(--rb-live-ink); font-weight: 600; }
+@keyframes rb-breathe {
+    0%, 100% { border-color: color-mix(in srgb, var(--rb-live-ink) 25%, transparent); }
+    50%      { border-color: color-mix(in srgb, var(--rb-live-ink) 55%, transparent); }
+}
+/* the pop — ignition only (idle→busy), never per increment; rb-* names never collide with styles.css's badge-pop-anim (notif/idea-saved owner) */
+@keyframes rb-pop {
+    0%   { transform: scale(1); }
+    40%  { transform: scale(1.18); }
+    100% { transform: scale(1); }
+}
+.running-badge.badge-pop { animation: rb-pop 0.35s ease; }
+.running-badge.is-running.badge-pop {
+    animation: rb-pop 0.35s ease, rb-breathe var(--rb-breathe) ease-in-out infinite;
+}
+/* reduced motion: the stamp — static 35% border, no pop, no breathe; colour/wash carry the state alone */
+@media (prefers-reduced-motion: reduce) {
+    .running-badge { transition: none; }
+    .running-badge.is-running, .running-badge.badge-pop { animation: none; }
+    .running-badge.is-running { border-color: color-mix(in srgb, var(--rb-live-ink) 35%, transparent); }
+}

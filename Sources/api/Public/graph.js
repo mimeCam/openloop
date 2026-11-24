@@ -1,7 +1,6 @@
 (function () {
     const instanceParam = new URLSearchParams(location.search).get('instance');
-    const COUNTDOWN_SECONDS = 5;
-    const COUNTDOWN_TICK_MS = 1000;
+    const POLL_SECONDS = 5;
     let nodes = [];
     let agents = [];
     let selectedId = null;
@@ -21,19 +20,27 @@
     let pendingRunFocus = null; // run to open once logs land — a ?run= deep link OR a freshly scheduled run; consumed in loadLogs
     let staleDeepRun = false;   // a pending run id that no longer exists → one-line notice
     let runSummaryEditing = false;
-    let countdownValue = COUNTDOWN_SECONDS;
     let viewMode = 'normal';
     let attractPlayed = false; // one attract pulse per empty-graph period
     const ISOLATED_RUN = false; // flip to true to run sanity checks in DevTools
 
     const $ = id => document.getElementById(id);
 
-    function esc(s) {
-        console.assert(s !== undefined && s !== null, 'esc: a missing value is a rendering bug — declare optionality at the call site');
-        const d = document.createElement('div');
-        d.textContent = s;
-        return d.innerHTML.replace(/"/g, '&quot;');
-    }
+    /** @typedef {{ start: () => void, reset: () => void, fail: () => void }} ChipClock */
+    /** @typedef {(el: HTMLElement, seconds: number, opts?: object) => ChipClock} ChipFactory */
+    const chipFactory = /** @type {Window & { OpenLoopCountdown: ChipFactory }} */ (/** @type {unknown} */ (window)).OpenLoopCountdown;
+    /** @typedef {{ life: () => number, ping: (el: Element) => void }} OpenLoopBeaconGlobal */
+    const beacon = /** @type {Window & { OpenLoopBeacon: OpenLoopBeaconGlobal }} */ (/** @type {unknown} */ (window)).OpenLoopBeacon;
+    /** @typedef {{ ago: (unixMs: number) => string, fmtDur: (seconds: number | null | undefined) => string }} OpenLoopAgeKit */
+    const ageKit = /** @type {Window & { OpenLoopAge: OpenLoopAgeKit }} */ (/** @type {unknown} */ (window)).OpenLoopAge;
+    if (!ageKit) throw new Error('graph: agetime.js failed to load — the age stamp is required wiring, not an optional skin');
+    /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number }} RunTimerKit */
+    const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
+    if (!runTimerKit) throw new Error('graph: runtimer.js failed to load — the run timer is required wiring, not an optional skin');
+    const chipTitle = `Auto-refresh every ${POLL_SECONDS}s`;
+    const chipFailTitle = `Couldn't refresh — retrying every ${POLL_SECONDS}s`;
+    const CHIP_WARN_AT_SECONDS = 2;
+    /** @type {ChipClock} */ let countdownChip;
 
     function showError(msg) {
         const el = $('error-banner');
@@ -203,8 +210,10 @@
             refreshPanel();
         } catch (e) {
             showError(`Failed to load graph: ${e.message}`);
+            countdownChip.fail();
+            return;
         }
-        resetCountdown();
+        countdownChip.reset();
     }
 
     function refreshPanel() {
@@ -235,32 +244,43 @@
         drawEdges(); // a fold↔free flip changes card heights
     }
 
-    // TODO: migrate this trio onto OpenLoopCountdown (Public/countdown.js) — same wipe of duplication/off-by-one/drift as flagged in app.js.
-    function updateCountdown() {
-        const el = $('refreshCountdown');
-        if (!el) return;
-        if ($('composer').classList.contains('open')) {
-            el.textContent = '--';
-            el.classList.add('paused');
-            el.classList.remove('warning');
-            return;
+    /** @param {HTMLButtonElement} chip @returns {HTMLElement} */
+    function chipDigits(chip) {
+        const el = chip.querySelector('.countdown-chip-digits');
+        if (!(el instanceof HTMLElement)) throw new Error('graph: .countdown-chip-digits missing — the countdown chip is required markup');
+        return el;
+    }
+
+    function bindCountdownChip() {
+        if (!chipFactory) {
+            throw new Error('graph: countdown.js failed to load — the poll chip is required wiring, not an optional skin');
         }
-        el.classList.remove('paused');
-        el.textContent = countdownValue + 's';
-        el.classList.toggle('warning', countdownValue <= 2);
-        countdownValue--;
-        if (countdownValue < 0) countdownValue = COUNTDOWN_SECONDS;
+        const chip = $('refreshCountdown');
+        if (!(chip instanceof HTMLButtonElement)) {
+            throw new Error('graph: #refreshCountdown chip missing — the countdown chip is required markup');
+        }
+        const composer = $('composer');
+        if (!(composer instanceof HTMLElement)) {
+            throw new Error('graph: #composer missing — the countdown held pose is required wiring');
+        }
+        const cd = chipFactory(chip, POLL_SECONDS, {
+            digits: chipDigits(chip),
+            warnAt: CHIP_WARN_AT_SECONDS,
+            isPaused: () => composer.classList.contains('open'),
+            onZero: load,
+            title: chipTitle,
+            failTitle: chipFailTitle
+        });
+        cd.start();
+        chip.addEventListener('click', () => manualRefresh(chip));
+        return cd;
     }
 
-    function startCountdown() {
-        countdownValue = COUNTDOWN_SECONDS;
-        updateCountdown();
-        setInterval(updateCountdown, COUNTDOWN_TICK_MS);
-    }
-
-    function resetCountdown() {
-        countdownValue = COUNTDOWN_SECONDS;
-        updateCountdown();
+    /** @param {HTMLButtonElement} chip */
+    async function manualRefresh(chip) {
+        chip.disabled = true;
+        await load();
+        chip.disabled = false;
     }
 
     function childrenMap() {
@@ -430,7 +450,7 @@
     // chain-head-only gate is gone (head == i === 0 died with it).
     function dotLabel(n) {
         const k = (n.personas || []).length;
-        const took = n.took != null ? ` · ${OpenLoopPanel.fmtDur(n.took)}` : '';
+        const took = n.took != null ? ` · ${ageKit.fmtDur(n.took)}` : '';
         const name = n.name ? `${n.name} · ` : '';
         return `${name}${n.agent} · ${n.status}${took}${k ? ` · ${k} persona${k > 1 ? 's' : ''}` : ''}`;
     }
@@ -509,8 +529,8 @@
         card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
         card.setAttribute('tabindex', '-1');
         card.focus({ preventScroll: true });
-        card.classList.add('beacon');
-        setTimeout(() => card.classList.remove('beacon'), 900);
+        // TODO: route through OpenLoopPanel.beaconIntoView (centering deltas to settle)
+        beacon.ping(card);
     }
 
     function showWhisper() {
@@ -648,11 +668,18 @@
 
     function cardHeader(n) {
         const badge = n.mcp ? mcpBadge(n) : '';
-        return `<div class="node-card-header">` +
-            `<span class="node-dur">${esc(headerDur(n))}</span>` +
-            badge +
-            `<span class="node-status-dot ${esc(n.status)}"></span>` +
-            `</div>`;
+        return `<div class="node-card-header">${headerSeat(n)}${badge}<span class="node-status-dot ${esc(n.status)}"></span></div>`;
+    }
+
+    function headerSeat(n) {
+        if (n.took != null) return runTimerKit.html({ took: n.took });
+        if (n.status === 'progress') return liveSeat(n);
+        return runTimerKit.html();
+    }
+
+    function liveSeat(n) {
+        console.assert(n.created_at != null, 'cardHeader: a progress node without created_at cannot arm a live duration');
+        return runTimerKit.html({ epochMs: n.created_at });
     }
 
     // The fresh-clone state, defined once: the repo says this endpoint
@@ -672,14 +699,6 @@
         const cls = missing ? 'mcp-badge missing' : 'mcp-badge';
         const title = missing ? 'MCP authorization key not set on this computer' : 'Remote MCP configured';
         return `<span class="${cls}" title="${esc(title)}">mcp</span>`;
-    }
-
-    function headerDur(n) {
-        if (n.took != null) return OpenLoopPanel.fmtDur(n.took);
-        if (n.status === 'progress') {
-            return OpenLoopPanel.fmtDur(Math.max(0, Math.round((Date.now() - n.created_at) / 1000)));
-        }
-        return '–';
     }
 
     // Cells speak the shared bubble grammar (bubble.js): free to 10 painted
@@ -703,6 +722,7 @@
     }
 
     function bindGraph(grid) {
+        runTimerKit.bind(grid); // arm before card binding — the tick never waits for the 5s poll
         bindCards(grid);
         bindRunButtons(grid);
         bindInsertButtons(grid);
@@ -741,13 +761,11 @@
     }
 
     function openAssignBadge(id) {
-        const beaconPulseMs = 900;
         selectNode(id);
         const sec = $('nodes-section');
         console.assert(sec, 'assignBadge: a qualifying pin always lands on NODES — its picks render the section');
         sec.scrollIntoView({ block: 'center' });
-        sec.classList.add('beacon');
-        setTimeout(() => sec.classList.remove('beacon'), beaconPulseMs);
+        beacon.ping(sec);
     }
 
     function bindRunButtons(grid) {
@@ -1093,12 +1111,16 @@
     }
 
     function autosizeName() {
+        // TODO: promote to a shared window-global (field.css kit's JS twin)
+        // when a 2nd autosizing seat appears — today the node name is the
+        // only consumer, so it stays page-local (3rd-consumer rule).
         const ta = $('name-input');
         ta.style.height = 'auto';
         ta.style.height = ta.scrollHeight + 'px';
     }
 
     function bindFieldPair(id, save, sync) {
+        console.assert($(id + '-input') && $(id + '-save'), 'bindFieldPair: the ' + id + ' section renders -input and -save together');
         $(id + '-input').addEventListener('input', sync);
         $(id + '-input').addEventListener('keydown', e => {
             // Enter always saves; in the name textarea it must not also
@@ -1247,7 +1269,7 @@
     }
 
     function panelHeader(n) {
-        const took = n.took != null ? ` · took ${OpenLoopPanel.fmtDur(n.took)}` : '';
+        const took = n.took != null ? ` · took ${ageKit.fmtDur(n.took)}` : '';
         return `<div class="detail-panel-header">` +
             `<div class="detail-panel-accent"></div>` +
             panelTitleHtml(n, took) +
@@ -1300,7 +1322,7 @@
     function nameSection(n) {
         return `<div><div class="detail-section-label">NAME</div>` +
             `<div class="name-row">` +
-            `<textarea id="name-input" rows="1" spellcheck="false" autocomplete="off" aria-label="Node name" placeholder="Name or describe this node…">${esc(n.name || '')}</textarea>` +
+            `<textarea id="name-input" class="field" rows="1" spellcheck="false" autocomplete="off" aria-label="Node name" placeholder="Name or describe this node…">${esc(n.name || '')}</textarea>` +
             `<button id="name-save">Save</button>` +
             `</div>` +
             `<div class="mcp-hint">Shows above this card and beneath its dot in bird's-eye view.</div>` +
@@ -1329,7 +1351,7 @@
 
     function editPromptHtml(n) {
         return `<div class="detail-section-label prompt">PROMPT</div>` +
-            `<textarea id="regen-prompt" rows="7" aria-label="Edit prompt" spellcheck="false">${esc(n.prompt)}</textarea>` +
+            `<textarea id="regen-prompt" class="field" rows="7" aria-label="Edit prompt" spellcheck="false">${esc(n.prompt)}</textarea>` +
             `<button class="regen-submit" id="regen-submit">Regenerate</button>`;
     }
 
@@ -1668,12 +1690,12 @@
 
     function threadMetaHtml(tip, n) {
         console.assert(n >= 1, 'threadMetaHtml: a thread caption implies at least one follow-up');
-        return `<span${liveToken(tip.status)}>${esc(tip.status)}</span> · <span class="convo-count">+${n}</span> · ${ago(activityOf(tip))}`;
+        return `<span${liveToken(tip.status)}>${esc(tip.status)}</span> · <span class="convo-count">+${n}</span> · ${ageKit.ago(activityOf(tip))}`;
     }
 
     function runMeta(l) {
-        const took = l.took != null ? ` · took ${OpenLoopPanel.fmtDur(l.took)}` : '';
-        return `<span${liveToken(l.status)}>${esc(l.status)}</span>${took} · ${ago(l.created_at)}`;
+        const took = l.took != null ? ` · took ${ageKit.fmtDur(l.took)}` : '';
+        return `<span${liveToken(l.status)}>${esc(l.status)}</span>${took} · ${ageKit.ago(l.created_at)}`;
     }
 
     function runFocusBtn() {
@@ -1690,15 +1712,7 @@
         });
     }
 
-    // — full-RUN delete (runs list) —
-    // A list item IS the whole conversation, so its bin cascades: root +
-    // every follow-up, server-side (?thread=true — the twin of the node
-    // delete's ?chain=true). Skin and armed-confirm machine are the
-    // thread rows' (.run-del-btn + panel.js armedButton); the copy is the
-    // list's own — "run", not "turn" (one word per concept, per surface).
-    // Any in-flight turn in the thread holds the delete: disabled + the
-    // unlock sentence, the meta-row grammar.
-
+    // full-RUN delete (runs list) — the bin cascades (?thread=true); copy is the list's own ("run", never "turn")
     const RUN_DEL_COPY = {
         armed: 'Confirm — delete this run',
         busy: 'A run in this conversation is in progress — deletion unlocks when it finishes.',
@@ -1714,7 +1728,7 @@
     function runThreadDelBtn(l, logs) {
         const busy = threadOf(l.id, logs).some(r => RUNNING_STATUSES.includes(r.status));
         const title = busy ? RUN_DEL_COPY.busy : runThreadDelTitle(l, logs);
-        return `<button class="run-del-btn" data-run-id="${esc(l.id)}"${busy ? ' disabled' : ''}` +
+        return `<button class="btn run-del-btn" data-tone="danger" data-size="xs" data-run-id="${esc(l.id)}"${busy ? ' disabled' : ''}` +
             ` aria-label="${esc(title)}" title="${esc(title)}">${trashIcon()}</button>`;
     }
 
@@ -1798,11 +1812,7 @@
         panel.addEventListener('transitionend', onEnd);
     }
 
-    // "This one, specifically": ring the tapped run's entry and center it —
-    // the card beacon grammar, root and follow-up alike. The centering is
-    // conditional now: an open that landed at the thread's end has already
-    // seated the tip, and a second scroll would fight that glide (the
-    // geometry lives in panel.js, shared with workflow-log.js's deep link).
+    // the thread-row beacon, root and follow-up alike — geometry lives in panel.js (beaconIntoView)
     function beaconThreadRun(runId) {
         const row = document.querySelector(`.run-log[data-run-id="${CSS.escape(runId)}"]`);
         if (!row) return;
@@ -2044,7 +2054,7 @@
     function runSummaryEditHtml(l) {
         return `<div class="summary-head">` +
             `<div class="detail-section-label summary">SUMMARY</div></div>` +
-            `<textarea id="run-summary-input" rows="7" aria-label="Edit summary" placeholder="Write a summary to allow follow-ups…" spellcheck="false">${esc(l.summary || '')}</textarea>` +
+            `<textarea id="run-summary-input" class="field" rows="7" aria-label="Edit summary" placeholder="Write a summary to allow follow-ups…" spellcheck="false">${esc(l.summary || '')}</textarea>` +
             `<button class="regen-submit" id="run-summary-update" disabled>Update</button>`;
     }
 
@@ -2134,12 +2144,13 @@
     }
 
     // The composer capsule: field + send circle in one row (the skin lives
-    // in panel.css). rows=3, not the editors' 7 — a pinned dock must not
-    // eat the stream; resize + the 40vh cap bound it. Send is an icon
-    // button — quiet until there is something to send.
+    // in field.css's .field-capsule + panel.css's geometry). rows=3, not the
+    // editors' 7 — a pinned dock must not eat the stream; resize + the 40vh
+    // cap bound it. Send is an icon button — quiet until there is something
+    // to send.
     function followupComposerHtml() {
         return `<div class="mcp-hint suggest-hint">${esc(OpenLoopSuggest.HINT)}</div>` +
-            `<div class="run-composer">` +
+            `<div class="run-composer field-capsule">` +
             `<textarea id="run-followup-text" rows="3" aria-label="Continue conversation" placeholder="Continue this conversation…" autocomplete="off" spellcheck="false"></textarea>` +
             `<button class="composer-send" id="run-followup-send" aria-label="Send follow-up (⌘↵)" title="Send follow-up (⌘↵)" aria-keyshortcuts="Meta+Enter Control+Enter" disabled>${sendIcon()}</button>` +
             `</div>`;
@@ -2191,6 +2202,7 @@
         if (text && draft.text) {
             text.value = draft.text;
             text.dispatchEvent(new Event('input'));
+            console.assert(!$('run-followup-send').disabled, 'restoreFooterDraft: a held draft re-arms the send button — restore runs after bindRunComposer');
         }
         const note = $('squeeze-note');
         if (note && draft.note) note.value = draft.note;
@@ -2272,8 +2284,7 @@
     // Open and send are the sanctioned scrolls: arriving at a thread glides
     // the body to the newest turn, and so does sending one (instant under
     // reduced motion). While merely reading + typing, nothing ever scrolls —
-    // that is the dock's contract. A deep link may then retake its own seat:
-    // beaconThreadRun centers its row only when this landing left it hidden.
+    // that is the dock's contract.
     function scrollToThreadEnd() {
         const body = $('detail-panel-inner').querySelector('.detail-panel-body');
         if (!body) return;
@@ -2295,19 +2306,6 @@
             ? OpenLoopBubble.bubbleHtml('output', 'in progress…', null, THREAD_RESULT_LINES)
             : OpenLoopBubble.bubbleHtml(failed ? 'output error' : 'output', l.output || '(empty)', null, THREAD_RESULT_LINES);
         return `<div>${label}${bubble}</div>`;
-    }
-
-    function ago(ms) {
-        const mins = Math.floor((Date.now() - ms) / 60000);
-        if (mins < 1) return 'just now';
-        if (mins < 60) return mins + 'm ago';
-        const hrs = Math.floor(mins / 60);
-        if (hrs < 24) return hrs + 'h ago';
-        const days = Math.floor(hrs / 24);
-        if (days < 7) return days + 'd ago';
-        if (days < 30) return Math.floor(days / 7) + 'w ago';
-        if (days < 365) return Math.floor(days / 30) + 'mo ago';
-        return Math.floor(days / 365) + 'y ago';
     }
 
     // — delete actions —
@@ -2399,7 +2397,7 @@
         deleteArmed = btn;
         btn.classList.add('armed');
         armLabel(btn, true);
-        deleteTimer = setTimeout(disarmDelete, 3000);
+        deleteTimer = setTimeout(disarmDelete, OpenLoopPanel.btnFuseMs()); // the kit's --btn-fuse — one constant with panel.js's armedButton
     }
 
     function disarmDelete() {
@@ -2436,15 +2434,7 @@
         });
     }
 
-    // — per-turn delete (thread rows) —
-    // The node grammar scaled to a 24px row icon: quiet at rest, armed
-    // confirm (3s fuse, panel.js armedButton — fresh DOM disarms for free),
-    // one splice beat, then the same reload as a submitted follow-up. The
-    // server splices (`next` reparents to `deleted.parent`); deleting the
-    // focused root needs no special case — refreshRunView finds the root
-    // gone and lands in backToNode. Copy is character-identical to
-    // workflow-log.js's THREAD_DEL_COPY (pinned by both sanity suites).
-
+    // per-turn delete (thread rows) — copy pinned character-identical to workflow-log.js's THREAD_DEL_COPY
     const THREAD_DEL_COPY = {
         rest: 'Delete this turn. Follow-ups move up to this run’s parent — nothing else changes.',
         armed: 'Confirm — delete this turn',
@@ -2455,7 +2445,7 @@
         const squeezing = OpenLoopSqueeze.held(l, thread);
         const busy = RUNNING_STATUSES.includes(l.status) || squeezing;
         const title = squeezing ? OpenLoopSqueeze.COPY.lock : (busy ? THREAD_DEL_COPY.busy : THREAD_DEL_COPY.rest);
-        return `<button class="run-del-btn" data-run-id="${esc(l.id)}"${busy ? ' disabled' : ''}` +
+        return `<button class="btn run-del-btn" data-tone="danger" data-size="xs" data-run-id="${esc(l.id)}"${busy ? ' disabled' : ''}` +
             ` aria-label="${esc(title)}" title="${esc(title)}">${trashIcon()}</button>`;
     }
 
@@ -2466,7 +2456,9 @@
 
     function commitRunDelete(btn) {
         const runId = btn.dataset.runId;
-        btn.classList.add('deleting');
+        console.assert(runId, 'commitRunDelete: the armed bin always carries its run id');
+        btn.disabled = true;          // the kit contract: .busy always rides disabled
+        btn.classList.add('busy');
         markRunDeleting();
         delRunLog(runId, threadFocusIndex(runId));
     }
@@ -2607,12 +2599,11 @@
         row.focus();
     }
 
-    // Full-RUN delete commit — the splice beat, then the same reload ladder
-    // as a submitted follow-up: load() recounts the node's run badge (it
-    // tracks thread roots), loadLogs() re-renders the list. 404 is silent
-    // success (already gone), mirroring delNode/delRunLog.
+    // Full-RUN delete commit — the splice beat, then the same reload ladder as a submitted follow-up.
     function commitRunThreadDelete(btn) {
-        btn.classList.add('deleting');
+        console.assert(btn.dataset.runId, 'commitRunThreadDelete: the armed bin always carries its run id');
+        btn.disabled = true;          // the kit contract: .busy always rides disabled
+        btn.classList.add('busy');
         markRunDeleting();
         delRunThread(btn.dataset.runId, listFocusIndex());
     }
@@ -2712,7 +2703,7 @@
     function summaryEditHtml(n) {
         return `<div class="summary-head">` +
             `<div class="detail-section-label summary">SUMMARY</div></div>` +
-            `<textarea id="summary-input" rows="7" aria-label="Edit summary" placeholder="Write a summary to allow follow-ups…" spellcheck="false">${esc(n.summary)}</textarea>` +
+            `<textarea id="summary-input" class="field" rows="7" aria-label="Edit summary" placeholder="Write a summary to allow follow-ups…" spellcheck="false">${esc(n.summary)}</textarea>` +
             `<button class="regen-submit" id="summary-update" disabled>Update</button>`;
     }
 
@@ -2820,7 +2811,7 @@
     function mcpSection(n) {
         return `<div><div class="detail-section-label">MCP · REMOTE/HTTP</div>` +
             `<div class="mcp-row">` +
-            `<input id="mcp-input" type="text" value="${esc(n.mcp || '')}" placeholder="https://example.com/mcp" spellcheck="false" autocomplete="off">` +
+            `<input id="mcp-input" class="field" type="text" value="${esc(n.mcp || '')}" placeholder="https://example.com/mcp" spellcheck="false" autocomplete="off">` +
             `<button id="mcp-save">Save</button>` +
             `</div>` +
             mcpAuthSection(n) +
@@ -2849,7 +2840,7 @@
                 : '';
         return state +
             `<div class="mcp-row">` +
-            `<input id="mcp-auth-input" type="text" value="" placeholder="${esc(placeholder)}" spellcheck="false" autocomplete="off">` +
+            `<input id="mcp-auth-input" class="field" type="text" value="" placeholder="${esc(placeholder)}" spellcheck="false" autocomplete="off">` +
             `<button id="mcp-auth-save">Save</button>` +
             (set ? `<button id="mcp-auth-clear">Clear</button>` : '') +
             `</div>`;
@@ -2879,7 +2870,8 @@
     }
 
     // ── Sanity checks (flip ISOLATED_RUN=true to run in DevTools) ────────────
-    function runSanityChecks() {
+    async function runSanityChecks() {
+        await checkCountdownChip();
         checkFmtDur();
         checkChainPath();
         checkClampPanelWidth();
@@ -2943,6 +2935,52 @@
         console.log('All sanity checks passed.');
     }
 
+    async function checkCountdownChip() {
+        const realFetch = window.fetch;
+        const realSetInterval = window.setInterval;
+        let loads = 0, deadPoll = false;
+        window.fetch = /** @type {typeof fetch} */ (/** @type {unknown} */ ((/** @type {RequestInfo | URL} */ url) => {
+            loads += 1;
+            return deadPoll
+                ? Promise.reject(new Error('network down'))
+                : Promise.resolve({ ok: true, json: () => Promise.resolve({ nodes: [] }) });
+        }));
+        const chip = $('refreshCountdown');
+        const digits = chip instanceof HTMLButtonElement ? chip.querySelector('.countdown-chip-digits') : null;
+        const composer = $('composer');
+        if (!(chip instanceof HTMLButtonElement) || !(digits instanceof HTMLElement) || !(composer instanceof HTMLElement)) throw new Error('graph sanity: chip markup missing');
+        let tickFn = /** @type {() => void} */ (() => {});
+        window.setInterval = fn => { tickFn = /** @type {() => void} */ (fn); return 0; };
+        const savedChip = countdownChip;
+        countdownChip = bindCountdownChip();
+        try {
+            console.assert(digits.textContent === POLL_SECONDS + 's' && chip.firstElementChild instanceof SVGElement,
+                'chip: start paints the full period and the icon survives (digits wired, not the button)');
+            composer.classList.add('open');
+            tickFn();
+            console.assert(digits.textContent === '--' && chip.classList.contains('paused'),
+                'chip: an open composer holds the clock at -- (rest pose, not an alarm)');
+            composer.classList.remove('open');
+            for (let i = 0; i < POLL_SECONDS; i += 1) tickFn();
+            await new Promise(r => setTimeout(r, 0));
+            console.assert(loads >= 1 && digits.textContent === POLL_SECONDS + 's' && !chip.classList.contains('is-failed'),
+                'chip: a good poll repaints the full period');
+            deadPoll = true;
+            for (let i = 0; i < POLL_SECONDS; i += 1) tickFn();
+            await new Promise(r => setTimeout(r, 0));
+            console.assert(chip.classList.contains('is-failed') && digits.textContent === '--',
+                'chip: a dead poll wears the failed pose (danger ink, digits --)');
+            countdownChip.reset();
+            console.assert(!chip.classList.contains('is-failed') && digits.textContent === POLL_SECONDS + 's',
+                'chip: reset repaints and clears the failure');
+        } finally {
+            window.setInterval = realSetInterval;
+            window.fetch = realFetch;
+            countdownChip = savedChip;
+        }
+        console.log('OK: checkCountdownChip');
+    }
+
     // hint lines above every composer, mode-dependent for the modal — the dropdown itself is pinned by suggest.js's suite
     function checkSuggestWiring() {
         const dock = followupComposerHtml();
@@ -2962,14 +3000,19 @@
         console.log('OK: suggest wiring (hint lines)');
     }
 
-    // The RULE lives in panel.js (checkFmtDur pins the full table — this page once carried a drifted twin); here we pin the wiring only.
     function checkFmtDur() {
-        console.assert(OpenLoopPanel.fmtDur(90) === '1m 30s' && OpenLoopPanel.fmtDur(150) === '3m',
-            'fmtDur wiring: durations render via the shared OpenLoopPanel.fmtDur');
-        console.assert(headerDur({ took: null, status: 'progress', created_at: Date.now() - 190000 }).endsWith('3m'),
-            'fmtDur wiring: a running node older than 2m shows live rounded minutes');
-        console.assert(runMeta({ status: 'success', took: 150, created_at: Date.now() }).includes('took 3m'),
-            'fmtDur wiring: a >2m turn renders "took 3m" in the thread meta');
+        const crossPageEpochMs = 40 * 86400000;
+        console.assert(ageKit.fmtDur(90) === '1m 30s' && ageKit.fmtDur(150) === '3m',
+            'fmtDur wiring: durations render via the shared OpenLoopAge.fmtDur');
+        const live = headerSeat({ took: null, status: 'progress', created_at: Date.now() - 190000 });
+        console.assert(live.includes('rt is-live') && live.includes('data-epoch-ms') && live.includes('>3m<'),
+            'run timer wiring: a running node arms the kit live leg (rounded minutes past 2m)');
+        console.assert(headerSeat({ took: 150, status: 'success', created_at: 0 }).includes('>3m<')
+            && headerSeat({ took: null, status: 'failed' }).includes('is-idle'),
+            'run timer wiring: a settled took freezes; a no-took cell reads the idle dash');
+        const meta = (took, at) => runMeta({ status: 'success', took, created_at: at });
+        console.assert(meta(150, Date.now()).includes('took 3m') && meta(9, Date.now() - crossPageEpochMs).includes('1mo ago'),
+            'fmtDur/ago wiring: a >2m turn renders "took 3m"; the 40-day cross-page epoch reads 1mo ago — the token workflow-log and notifications render');
         console.log('OK: fmtDur wiring');
     }
 
@@ -3019,16 +3062,14 @@
         console.log('OK: runLogHtml empty output');
     }
 
-    // Full-RUN delete: a bin in the header AND the footer of every list
-    // item, caption before both, arrow last; an in-flight turn anywhere in
-    // the thread disables both bins with the unlock sentence. Copy is the
-    // list's own ("run", never "turn") — pinned here.
+    // full-RUN delete pins: a kit bin in the header AND footer, caption first, arrow last; the busy gate holds both
     function checkListDelete() {
         const now = Date.now();
         const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 2, created_at: now, completed_at: now + 3, prompt: 'p', output: 'o' };
         const done = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', created_at: now + 1, completed_at: now + 4, prompt: 'p2' };
         const ok = runLogHtml(root, [root, done]);
-        console.assert((ok.match(/class="run-del-btn/g) || []).length === 2, 'listDel: a bin in the header AND the footer');
+        console.assert((ok.match(/class="btn run-del-btn" data-tone="danger" data-size="xs"/g) || []).length === 2,
+            'listDel: a kit bin (danger·xs) in the header AND the footer');
         console.assert(ok.includes('Delete this run and its 1 follow-up'), 'listDel: title teaches the cascade');
         console.assert(ok.indexOf('<span>') < ok.indexOf('run-del-btn'), 'listDel: caption before the buttons');
         const busy = runLogHtml(root, [root, { ...done, status: 'progress' }]);
@@ -3098,14 +3139,12 @@
         console.log('OK: thread fold depths (result 2 · summary 5 · no headings)');
     }
 
-    // Per-turn delete: a quiet icon in EVERY thread row's meta, disabled
-    // while the turn is in flight, copy character-identical to
-    // workflow-log.js's THREAD_DEL_COPY — the cross-page single source this
-    // check is here to enforce.
+    // per-turn delete pins: a quiet kit bin in every row's meta, disabled in flight, copy cross-pinned with workflow-log.js
     function checkThreadDelete() {
         const ok = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o' };
         const html = threadEntryHtml(ok, []);
-        console.assert(html.includes('run-del-btn" data-run-id="r1"'), 'threadDel: every turn row carries the delete button');
+        console.assert(html.includes('btn run-del-btn" data-tone="danger" data-size="xs" data-run-id="r1"'),
+            'threadDel: every turn row carries the kit delete button (danger·xs)');
         console.assert(html.includes(`title="${THREAD_DEL_COPY.rest}"`), 'threadDel: rest title teaches the splice');
         console.assert(html.indexOf('<span>') < html.indexOf('run-del-btn'), 'threadDel: caption leads, button follows it inline');
         for (const status of ['progress', 'summarizing']) {
@@ -3422,10 +3461,7 @@
         console.log('OK: syncUrl wiring (gestures write, the poll never does)');
     }
 
-    // Pending-run arrival, hermetic: seeds runsCache + the panel stub (no
-    // fetch — loadLogs' network path is exactly what ISOLATED_RUN must not
-    // need). Follow-up → thread at its ROOT + beacon on the tapped entry;
-    // ghost id → node view + the one-line stale notice; closePanel clears it.
+    // hermetic pending-run arrival: seeds runsCache + a panel stub, no fetch — follow-up → root + beacon, ghost id → stale notice
     function checkConsumePendingRunFocus() {
         const root = { id: 'r1', root_run_id: 'r1', status: 'failed', created_at: 1, completed_at: 2, prompt: 'p', output: 'boom' };
         const tip = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', created_at: 2, completed_at: 3, prompt: 'p2', output: 'o', summary: 's' };
@@ -4341,8 +4377,7 @@
         openComposer(null);
     });
 
-    // toolbar warning → the first cell still waiting on its key: same
-    // arrival as a bird's-eye tap (mode reset, panel open, scroll, beacon)
+    // toolbar warning → the first cell still waiting on its key: same arrival as a bird's-eye tap
     $('mcp-auth-warn').addEventListener('click', () => {
         const first = nodes.find(mcpAuthMissing);
         if (first) focusFromBirds(first.id);
@@ -4387,11 +4422,10 @@
             if (localStorage.getItem('openloop-birds-eye') === 'birds') setMode('birds');
             await loadAgents();
             await loadInstances();
+            countdownChip = bindCountdownChip();
             await load();
             const params = new URLSearchParams(location.search);
             focusFromDeepLink(params.get('node'), params.get('run'));
-            setInterval(load, 5000);
-            startCountdown();
         })();
     }
 

@@ -118,33 +118,40 @@
     }
 
     // ── Beacon-into-view (shared by graph.js + workflow-log.js deep links) ──
-    // "This one, specifically": ring the arriving row, then center it — but
-    // only when the view doesn't already show it. Every thread entry now
-    // lands at its tip (the newest turn), and a second scroll would fight
-    // that glide; a row the landing already seated keeps its seat, the ring
-    // alone does the pointing. Reduced motion → jump, never glide.
+    // the ring always; the centering only for a row the view doesn't already show — reduced motion → jump, never glide
+    /** @param {HTMLElement} row @param {HTMLElement} scroller @returns {boolean} */
     function rowInView(row, scroller) {
         const r = row.getBoundingClientRect();
         const s = scroller.getBoundingClientRect();
         return r.top >= s.top && r.bottom <= s.bottom;
     }
 
+    /** @typedef {{ life: () => number, ping: (el: Element) => void }} OpenLoopBeaconGlobal */
+    const beacon = /** @type {Window & { OpenLoopBeacon: OpenLoopBeaconGlobal }} */ (/** @type {unknown} */ (window)).OpenLoopBeacon;
+
+    /** @param {HTMLElement} row — callers guarantee it rendered (guards live at the call sites)
+        @param {HTMLElement} scroller — the one view that must show it */
     function beaconIntoView(row, scroller) {
-        if (!row) return;
-        row.classList.add('beacon');
-        setTimeout(() => row.classList.remove('beacon'), 900);
-        if (!scroller || rowInView(row, scroller)) return;
+        console.assert(row instanceof HTMLElement && scroller instanceof HTMLElement,
+            'beaconIntoView: callers guarantee a rendered row + its scroller');
+        beacon.ping(row);
+        if (rowInView(row, scroller)) return;
         row.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
     }
 
-    // ── Armed-confirm micro state machine (shared by both pages' per-turn
-    // delete). The thread rows' quiet icon buttons need the Danger-zone
-    // grammar at 24px: first click arms (fill + fuse + label swap), second
-    // click inside 3s commits, and timeout, blur, or re-render (fresh DOM,
-    // fresh listeners) silently disarms — every ambiguity resolves to the
-    // SAFE direction. Each button owns its own timer; no page state needed,
-    // so an armed button can never outlive its row.
+    // ── armed-confirm: click arms, click again inside the fuse commits; timeout/blur/re-render disarm (always the safe direction)
+    // The fuse is the kit's token (button.css --btn-fuse), read at arm time — one
+    // constant, two call sites (this + graph.js's armDelete), zero drift. A missing
+    // button.css link breaks visibly, never drifts (the beacon.life() precedent).
+    /** @returns {number} milliseconds — the token value, verbatim */
+    function btnFuseMs() {
+        const ms = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--btn-fuse'));
+        if (!Number.isFinite(ms) || ms <= 0) throw new Error('panel: --btn-fuse unreadable — link button.css, then this script');
+        return ms;
+    }
+
     function armedButton(btn, restLabel, armedLabel, onCommit) {
+        console.assert(btn instanceof HTMLButtonElement, 'armedButton: needs a real <button> — the grammar swaps aria-label/title and reads .disabled');
         let timer = null;
         const disarm = () => {
             clearTimeout(timer);
@@ -156,7 +163,7 @@
             btn.classList.add('armed');
             btn.setAttribute('aria-label', armedLabel);
             btn.title = armedLabel;
-            timer = setTimeout(disarm, 3000);
+            timer = setTimeout(disarm, btnFuseMs());
         };
         btn.addEventListener('blur', disarm);
         btn.addEventListener('click', () => {
@@ -185,47 +192,15 @@
         });
     }
 
-    // ── Duration grammar (shared by graph.js + workflow-log.js) ──────────────
-    // s is SECONDS — never ms, never a timestamp diff (that span includes the post-answer summarization pass).
-    const SECONDS_PER_MINUTE = 60;
-    const MINUTES_PER_HOUR = 60;
-    const MINUTES_ONLY_AFTER = 2 * SECONDS_PER_MINUTE;
-
-    function fmtDur(s) {
-        if (s == null || isNaN(s) || s < 0) return '';
-        if (s < SECONDS_PER_MINUTE) return s % 1 ? s.toFixed(1) + 's' : Math.round(s) + 's';
-        if (s < MINUTES_ONLY_AFTER) {
-            const r = Math.round(s % SECONDS_PER_MINUTE);
-            return r === SECONDS_PER_MINUTE ? '2m' : (r ? '1m ' + r + 's' : '1m'); // carry — never "1m 60s"
-        }
-        const m = Math.round(s / SECONDS_PER_MINUTE);
-        if (m < MINUTES_PER_HOUR) return m + 'm';
-        return m % MINUTES_PER_HOUR ? Math.floor(m / MINUTES_PER_HOUR) + 'h ' + (m % MINUTES_PER_HOUR) + 'm'
-            : Math.floor(m / MINUTES_PER_HOUR) + 'h';
-    }
-
     // ── Sanity checks (flip ISOLATED_RUN=true to run in DevTools) ────────────
     function runPanelSanityChecks() {
         checkClampPanelWidth();
         checkRestoreGuard();
         checkRevealOpts();
-        checkFmtDur();
         checkArmedButton();
         checkBindCmdEnterSubmit();
         checkBeaconIntoView();
         console.log('All panel sanity checks passed.');
-    }
-
-    // The duration grammar is pinned once here — the pages only pin their wiring.
-    function checkFmtDur() {
-        const f = fmtDur;
-        console.assert(f(null) === '' && f(undefined) === '' && f(-1) === '', 'fmtDur: in-flight/invalid guard → empty segment');
-        console.assert(f(3) === '3s' && f(59) === '59s' && f(2.5) === '2.5s', 'fmtDur: measurement regime — seconds, one decimal when fractional');
-        console.assert(f(60) === '1m' && f(90) === '1m 30s' && f(119) === '1m 59s', 'fmtDur: the 1m band keeps its seconds');
-        console.assert(f(119.6) === '2m' && f(119.9) === '2m', 'fmtDur: rounded r=60 carries into the next minute');
-        console.assert(f(120) === '2m' && f(125) === '2m' && f(150) === '3m', 'fmtDur: past 2m — rounded whole minutes, no seconds');
-        console.assert(f(3600) === '1h' && f(3660) === '1h 1m' && f(5400) === '1h 30m', 'fmtDur: hour tier always present');
-        console.log('OK: fmtDur');
     }
 
     function checkBindCmdEnterSubmit() {
@@ -247,6 +222,7 @@
     }
 
     function checkArmedButton() {
+        console.assert(btnFuseMs() === 3000, 'armedButton: the disarm window reads button.css --btn-fuse, 3000ms — the kit and the timer share one constant');
         const btn = document.createElement('button');
         let commits = 0;
         armedButton(btn, 'Delete this turn', 'Confirm — delete this turn', () => commits++);
@@ -286,11 +262,9 @@
         console.log('OK: revealOpts');
     }
 
-    // The beacon's one rule, pinned: the ring always, the centering scroll
-    // only for a row the scroller does not already show. The fold half needs
-    // a layout engine — jsdom's zero rects read everything as in-view, so
-    // skip, don't fake (the fadeDisplay convention).
+    // pins the one rule — ring always, center only when out of view; the fold half needs a layout engine (jsdom skips, doesn't fake)
     function checkBeaconIntoView() {
+        console.assert(beacon.life() === 900, 'beacon: the removal clock reads beacon.css (--beacon-life, 900ms — one lifetime everywhere)');
         const scroller = document.createElement('div');
         const row = document.createElement('div');
         scroller.appendChild(row);
@@ -339,9 +313,9 @@
         reveal: reveal,
         beaconIntoView: beaconIntoView,
         focusEditor: focusEditor,
+        btnFuseMs: btnFuseMs,
         armedButton: armedButton,
         bindCmdEnterSubmit: bindCmdEnterSubmit,
-        fmtDur: fmtDur,
         runPanelSanityChecks: runPanelSanityChecks
     };
 

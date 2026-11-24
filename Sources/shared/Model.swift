@@ -196,7 +196,7 @@ public extension Int64 {
     }
 }
 
-/// The newest `n` entries, oldest first — the executor's prompt window and the wire's `mini_subtasks` are the same cut (llms.txt).
+/// The newest `n` entries, oldest first — the executor's prompt-window cut (llms.txt; the wire carries ALL micro-tasks).
 public extension Array where Element == MiniSubtask {
     func windowed(_ n: Int) -> [MiniSubtask] {
         Array(suffix(n))

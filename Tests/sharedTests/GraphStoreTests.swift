@@ -337,6 +337,57 @@ final class GraphStoreTests: XCTestCase {
         assertRunning(0, 0)
     }
 
+    // ── oldestRunningRunLogCreatedAt: the seat's "running since" source — twins the count family's tolerance shapes ──
+
+    private func runAt(_ createdAt: Double, id: String, status: String = "progress") -> GraphRunLog {
+        GraphRunLog(id: id, nodeId: "a", prompt: "p", status: status, output: nil, took: nil, createdAt: createdAt, completedAt: nil)
+    }
+
+    func testOldestRunningPicksTheEarliestInFlightRow() throws {
+        try insert(node("a", nil))
+        try GraphStore.insertRunLog(runAt(50, id: "n1"), at: path)
+        try GraphStore.insertRunLog(runAt(10, id: "n2", status: "success"), at: path) // terminal: older, ignored
+        try sessionRun("s1", status: "progress") // createdAt 1 — the oldest in-flight row, node or session
+        XCTAssertEqual(GraphStore.oldestRunningRunLogCreatedAt(at: path), 1)
+    }
+
+    func testOldestRunningTreatsSummarizingAsRunning() throws {
+        try insert(node("a", nil))
+        try GraphStore.insertRunLog(runAt(1, id: "n1", status: "success"), at: path)
+        try GraphStore.insertRunLog(runAt(30, id: "n2", status: "summarizing"), at: path)
+        XCTAssertEqual(GraphStore.oldestRunningRunLogCreatedAt(at: path), 30)
+    }
+
+    func testOldestRunningEmptyDbIsNil() {
+        XCTAssertNil(GraphStore.oldestRunningRunLogCreatedAt(at: path))
+    }
+
+    func testOldestRunningToleratesMissingInstanceDir() {
+        let missing = NSTemporaryDirectory() + "openloop-no-such-\(UUID().uuidString)"
+        XCTAssertNil(GraphStore.oldestRunningRunLogCreatedAt(at: missing))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing), "a seat read must not create anything")
+    }
+
+    func testOldestRunningToleratesLogOnlyDb() throws {
+        let logOnly = NSTemporaryDirectory() + "openloop-logonly-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(
+            atPath: logOnly + "/.openloop", withIntermediateDirectories: true
+        )
+        defer { try? FileManager.default.removeItem(atPath: logOnly) }
+        try LogManager.createTables(at: logOnly)
+
+        XCTAssertNil(GraphStore.oldestRunningRunLogCreatedAt(at: logOnly))
+    }
+
+    func testOldestRunningToleratesDbWithoutKindMarkers() throws {
+        try insert(node("a", nil))
+        try GraphStore.insertRunLog(runAt(1, id: "n1"), at: path)
+        let db = try Connection(GraphStore.dbPath(at: path))
+        try db.run("DROP TABLE notification_kinds;")
+        XCTAssertNil(GraphStore.oldestRunningRunLogCreatedAt(at: path),
+                     "the count twin reads 0/0 here — the seat must read nil, never a live lie")
+    }
+
     func testRunChainWalksParentRunIdsOldestFirst() throws {
         try insert(node("a", nil))
         try GraphStore.insertRunLog(GraphRunLog(id: "r1", nodeId: "a", prompt: "p", status: "success", output: "o", took: 1, createdAt: 1, completedAt: nil), at: path)

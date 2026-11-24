@@ -12,9 +12,11 @@
         />
         <link rel="stylesheet" href="styles.css" />
         <script src="lang.js"></script>
+        <script src="esc.js"></script>
         <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     </head>
     <body class="docs-page">
+        <!-- TODO: run-timer seat — out by design: no epoch-bearing subject here; seat the shared kit if a live machine view ever lands. -->
         <div class="docs-layout">
             <aside class="docs-sidebar">
                 <div class="docs-sidebar-header">
@@ -24,6 +26,8 @@
                     </div>
                 </div>
                 <nav class="docs-nav" id="docs-nav" aria-label="Documentation contents">
+                    <!-- TODO: rail hints stay rail-scale text, not page poses — if they ever grow icon+title,
+                         promote through the shared placeholder kit (placeholder.js), not a page-local card -->
                     <div class="docs-nav-loading">Loading...</div>
                 </nav>
                 <div class="docs-sidebar-footer">
@@ -44,6 +48,8 @@
                 const docsNav = document.getElementById('docs-nav');
                 const docsContent = document.getElementById('docs-content');
                 const contentInner = docsContent.querySelector('.docs-content-inner');
+                // esc.js seam — typed binding of the shared window global (countdown.js chip-seam idiom)
+                const esc = /** @type {Window & { esc: (s: unknown) => string } } */ (/** @type {unknown} */ (window)).esc;
                 
                 let currentLang = localStorage.getItem('openloop-lang') || 'en';
                 let currentDoc = null;
@@ -103,8 +109,8 @@
                     const navHtml = contentsData.map(item => `
                         <a href="?doc=${encodeURIComponent(item.id)}" 
                            class="docs-nav-item${currentDoc === item.id ? ' active' : ''}"
-                           data-doc="${escapeHtml(item.id)}">
-                            ${escapeHtml(item.title)}
+                           data-doc="${esc(item.id)}">
+                            ${esc(item.title)}
                         </a>
                     `).join('');
                     
@@ -151,14 +157,6 @@
                     } catch (err) {
                         contentInner.innerHTML = '<div class="docs-error">Content not found</div>';
                     }
-                }
-
-                function escapeHtml(text) {
-                    const div = document.createElement('div');
-                    div.textContent = text;
-                    // text-node serialization leaves '"' alone; escape it so the
-                    // helper stays safe if a caller ever lands it in an attribute.
-                    return div.innerHTML.replace(/"/g, '&quot;');
                 }
 
                 window.addEventListener('popstate', (e) => {

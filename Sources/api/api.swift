@@ -19,6 +19,9 @@ struct api {
         try await IdeaHandler.runIsolatedSanity()
         try await IdeaExecutor.runIsolatedSanity()
 #endif
+#if ISOLATED_RUN_RUNNING_SINCE
+        try await InstanceHandler.runIsolatedRunningSinceSanity()
+#endif
 #if ISOLATED_RUN
         Foundation.exit(0) // sanity check done — never start the server
 #else

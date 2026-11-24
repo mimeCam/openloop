@@ -194,6 +194,7 @@
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
         })[c]);
     }
+    // TODO: esc — module-private twin (bubble.js, squeeze.js too) could ride esc.js's window global; single-sourced today, revisit if a copy drifts or a fourth appears
 
     // the file's weight: line count when known, size as the capped fallback; ≥1000 lines (~10k tokens) wears amber
     const HEAVY_LINES = 1000;

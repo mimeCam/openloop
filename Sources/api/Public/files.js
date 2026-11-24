@@ -6,6 +6,12 @@
 
     var baseUrl = '/api/instances/' + encodeURIComponent(instancePath) + '/personas/' + encodeURIComponent(personaId) + '/knowledge';
 
+    var SAVE_RESET_MS = 1500;
+    var SAVE_FAIL_RESET_MS = 3000;
+
+    var placeholder = window.OpenLoopPlaceholder;
+    if (!placeholder) throw new Error('files: placeholder.js failed to load — the quiet moments are required wiring, not an optional skin');
+
     var editor = null;
     var currentFile = null;
     var loadedContent = '';
@@ -16,15 +22,6 @@
     document.getElementById('personaTag').textContent = personaName;
     var shortInstance = instancePath ? instancePath.split('/').pop() : '';
     document.getElementById('instanceTag').textContent = shortInstance;
-
-    function escapeHtml(text) {
-        var div = document.createElement('div');
-        div.textContent = text;
-        // innerHTML's text-node serialization leaves '"' alone, and this value
-        // lands in data-file attributes — escape it or a filename closes the
-        // attribute and can inject new ones.
-        return div.innerHTML.replace(/"/g, '&quot;');
-    }
 
     function initEditor() {
         editor = ace.edit('ace-editor');
@@ -47,7 +44,6 @@
         var current = editor.getValue();
         isDirty = (current !== loadedContent);
 
-        var saveBtn = document.getElementById('saveBtn');
         var saveBar = document.getElementById('saveBar');
 
         if (isDirty) {
@@ -62,7 +58,7 @@
             }
         }
 
-        if (editor) editor.resize();
+        editor.resize();
     }
 
     function setModeForFile(filename) {
@@ -122,23 +118,79 @@
             var response = await fetch(baseUrl);
             if (!response.ok) throw new Error('Failed to load files');
             var data = await response.json();
-            files = data.files || [];
+            // FilesListResponse { files: [...] } (FilesHandler.swift) — a malformed body is a dead fetch, never a silent empty shelf
+            if (!Array.isArray(data.files)) throw new Error('Server sent a malformed file list.');
+            files = data.files;
         } catch (err) {
             console.error('Failed to load file list:', err);
-            files = [];
+            showListError(err);
+            return;
         }
+        paintNoFilesState(); // a fail pose may be showing — repaint the empty pose
         renderFileList();
         updateStates();
+    }
+
+    function showListError(err) {
+        files = [];
+        var host = document.getElementById('noFilesState');
+        host.innerHTML = placeholder.html({
+            pose: 'fail',
+            title: 'Failed to load files',
+            msg: err instanceof Error ? err.message : String(err),
+            action: { label: 'Retry' }
+        });
+        // TODO: no loading pose for the list fetch — a fast local fetch never earns a theatre beat (UX spec §1)
+        host.querySelector('.placeholder-action').addEventListener('click', loadFileList);
+        document.getElementById('editorEmpty').style.display = 'none';
+        document.getElementById('sidebar').classList.add('hidden');
+        document.getElementById('ace-editor').style.display = 'none';
+        document.getElementById('saveBar').classList.remove('visible');
+    }
+
+    // the empty poses — painted by JS (the kit is a string factory), then toggled by updateStates()
+    function paintNoFilesState() {
+        var host = document.getElementById('noFilesState');
+        host.innerHTML = placeholder.html({
+            pose: 'empty',
+            icon: folderIcon(),
+            title: 'No knowledge files yet',
+            hints: [
+                'Add knowledge files that this persona can reference.',
+                'Creates <code>AGENTS.md</code> as a starting point for this persona.'
+            ],
+            action: { label: '✦ Initialize Knowledge', cls: 'btn init-knowledge-btn', attrs: 'id="initKnowledgeBtn" data-tone="accent"' } // the empty page's one go — the kit's raised fill rides the action slot
+        });
+        host.querySelector('#initKnowledgeBtn').addEventListener('click', function() {
+            createNewFile('AGENTS.md');
+        });
+    }
+
+    function paintEditorEmpty() {
+        document.getElementById('editorEmpty').innerHTML = placeholder.html({
+            pose: 'empty',
+            icon: arrowLeftIcon(),
+            title: 'Select a file to edit',
+            hints: ['Choose a file from the sidebar, or create a new one.']
+        });
+    }
+
+    function folderIcon() {
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+    }
+
+    function arrowLeftIcon() {
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>';
     }
 
     function renderFileList() {
         var listEl = document.getElementById('fileList');
         listEl.innerHTML = files.map(function(name) {
-            var isActive = (name === currentFile) ? ' active' : '';
-            return '<div class="file-item' + isActive + '" data-file="' + escapeHtml(name) + '">' +
-                '<span class="file-name">' + escapeHtml(name) + '</span>' +
-                '<button class="file-delete-btn" data-file="' + escapeHtml(name) + '" title="Delete">\u00D7</button>' +
-                '</div>';
+            const active = name === currentFile ? ' active' : '';
+            return `<div class="file-item${active}" data-file="${esc(name)}">` +
+                `<span class="file-name">${esc(name)}</span>` +
+                `<button class="btn file-delete-btn" data-tone="danger" data-size="xs" data-file="${esc(name)}" title="Delete">\u00D7</button>` +
+                `</div>`;
         }).join('');
 
         listEl.querySelectorAll('.file-item').forEach(function(item) {
@@ -157,6 +209,7 @@
     }
 
     async function selectFile(filename) {
+        console.assert(editor, 'selectFile: the editor must be alive — a file loads into it');
         if (currentFile === filename && !isNewFile) return;
         currentFile = filename;
         isNewFile = false;
@@ -188,8 +241,10 @@
         var filename = currentFile;
 
         if (!filename) return;
+        console.assert(editor, 'saveFile: saving rides the editor’s content — it must be alive');
 
-        saveBtn.classList.add('saving');
+        saveBtn.disabled = true;      // the kit contract: .busy always rides disabled
+        saveBtn.classList.add('busy');
         saveBtn.textContent = 'Saving...';
 
         try {
@@ -206,40 +261,38 @@
             isDirty = false;
             isNewFile = false;
 
-            saveBtn.classList.remove('saving');
-            saveBtn.classList.add('saved');
-            saveBtn.textContent = 'Saved \u2713';
+            saveBtn.disabled = false;
+            saveBtn.classList.remove('busy');
+            saveBtn.textContent = 'Saved \u2713'; // results are label swaps, never repaints
             document.title = filename + ' \u2014 Knowledge files';
 
             setTimeout(function() {
-                saveBtn.classList.remove('saved');
                 saveBtn.textContent = 'Save';
                 document.getElementById('saveBar').classList.remove('visible');
-            }, 1500);
+            }, SAVE_RESET_MS);
 
             await loadFileList();
         } catch (err) {
             console.error('Failed to save:', err);
-            saveBtn.classList.remove('saving');
-            saveBtn.classList.add('error');
+            saveBtn.disabled = false;
+            saveBtn.classList.remove('busy');
             saveBtn.textContent = 'Save failed \u2014 retry';
             setTimeout(function() {
-                saveBtn.classList.remove('error');
                 saveBtn.textContent = 'Save';
                 isDirty = true;
                 document.getElementById('saveBar').classList.add('visible');
-            }, 3000);
+            }, SAVE_FAIL_RESET_MS);
         }
     }
 
     function showNewFileInline() {
         var container = document.getElementById('newFileInline');
         container.innerHTML =
-            '<div class="new-file-inline">' +
-                '<input type="text" id="newFileInput" placeholder="filename.md" />' +
-                '<button class="confirm-btn" id="newFileConfirm">\u2713</button>' +
-                '<button class="cancel-btn" id="newFileCancel">\u00D7</button>' +
-            '</div>';
+            `<div class="new-file-inline">` +
+            `<input type="text" id="newFileInput" class="field" placeholder="filename.md" />` +
+            `<button class="btn confirm-btn" data-tone="accent" data-size="xs" id="newFileConfirm">\u2713</button>` +
+            `<button class="btn cancel-btn" data-size="xs" id="newFileCancel">\u00D7</button>` +
+            `</div>`;
 
         var input = document.getElementById('newFileInput');
         var confirmBtn = document.getElementById('newFileConfirm');
@@ -250,7 +303,7 @@
         function doConfirm() {
             var filename = input.value.trim();
             if (!filename) return;
-            if (filename.indexOf('/') !== -1) return;
+            if (filename.includes('/')) return;
             createNewFile(filename);
             container.innerHTML = '';
         }
@@ -274,14 +327,13 @@
     }
 
     function createNewFile(filename) {
+        console.assert(editor, 'createNewFile: the editor must be alive to host the new file');
         currentFile = filename;
         isNewFile = true;
         loadedContent = '';
         isDirty = true;
 
-        if (files.indexOf(filename) === -1) {
-            files.push(filename);
-        }
+        if (!files.includes(filename)) files.push(filename);
 
         document.getElementById('noFilesState').style.display = 'none';
         document.getElementById('editorEmpty').style.display = 'none';
@@ -299,15 +351,16 @@
     }
 
     function confirmDelete(filename, itemEl) {
+        console.assert(itemEl, 'confirmDelete: the list ✕ always sits inside its file row');
         var existing = document.querySelector('.file-delete-confirm');
         if (existing) existing.remove();
 
         var confirmEl = document.createElement('div');
         confirmEl.className = 'file-delete-confirm';
         confirmEl.innerHTML =
-            '<span>Delete ' + escapeHtml(filename) + '?</span>' +
-            '<button class="del-confirm-yes">Delete</button>' +
-            '<button class="del-confirm-no">Cancel</button>';
+            `<span>Delete ${esc(filename)}?</span>` +
+            `<button class="btn del-confirm-yes" data-tone="danger" data-size="sm">Delete</button>` +
+            `<button class="btn del-confirm-no" data-size="sm">Cancel</button>`;
 
         itemEl.style.display = 'none';
         itemEl.parentNode.insertBefore(confirmEl, itemEl.nextSibling);
@@ -351,10 +404,6 @@
 
     document.getElementById('newFileBtn').addEventListener('click', showNewFileInline);
 
-    document.getElementById('initKnowledgeBtn').addEventListener('click', function() {
-        createNewFile('AGENTS.md');
-    });
-
     document.addEventListener('keydown', function(e) {
         if ((e.metaKey || e.ctrlKey) && e.key === 's') {
             e.preventDefault();
@@ -369,6 +418,53 @@
         }
     });
 
+    // ── Sanity: the button-kit seat flip is paint-only — every seat keeps its identity hooks (app.js precedent) ──
+    function runFileSanityChecks() {
+        checkNewFileSeats();
+        checkListDeleteSeats();
+        checkInitActionSeat();
+        console.log('All files sanity checks passed.');
+    }
+
+    function checkNewFileSeats() {
+        showNewFileInline();
+        const inline = document.getElementById('newFileInline').innerHTML;
+        console.assert(inline.includes('class="btn confirm-btn" data-tone="accent" data-size="xs"') &&
+            inline.includes('class="btn cancel-btn" data-size="xs"'),
+            'kit seats: the new-file pair is accent xs + calm xs — commit reads, cancel whispers');
+        const save = document.getElementById('saveBtn');
+        console.assert(save.className === 'btn save-btn' && save.dataset.tone === 'accent',
+            'kit seats: Save is the light room\'s one raised accent (purple, by design)');
+        console.log('OK: new-file + save kit seats');
+    }
+
+    function checkListDeleteSeats() {
+        files = ['a.md'];
+        renderFileList();
+        const del = document.querySelector('.file-delete-btn');
+        console.assert(del && del.dataset.tone === 'danger' && del.dataset.size === 'xs',
+            'kit seats: the file ✕ is danger xs — red arrives as intent (hover), never decorates the list');
+        confirmDelete('a.md', document.querySelector('.file-item'));
+        const row = document.querySelector('.file-delete-confirm');
+        console.assert(row && row.querySelector('.del-confirm-yes').dataset.tone === 'danger' &&
+            !row.querySelector('.del-confirm-no').dataset.tone,
+            'kit seats: the confirm pair is danger sm + calm sm — no solid-red blocks in a text list');
+        console.log('OK: list-delete kit seats');
+    }
+
+    function checkInitActionSeat() {
+        paintNoFilesState();
+        const btn = document.querySelector('#initKnowledgeBtn');
+        console.assert(btn && btn.classList.contains('placeholder-action') && btn.classList.contains('btn') &&
+            btn.dataset.tone === 'accent',
+            'kit seats: Initialize Knowledge rides the action slot as the kit accent — the empty page\'s one glow');
+        console.log('OK: init-knowledge kit seat');
+    }
+
+    const ISOLATED_RUN = false; // flip to true to run sanity checks in DevTools
+    if (ISOLATED_RUN) { runFileSanityChecks(); return; }
+
     initEditor();
+    paintEditorEmpty(); // painted once — updateStates() toggles it thereafter
     loadFileList();
 })();
