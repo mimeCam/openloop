@@ -58,7 +58,7 @@ struct InstanceHandler: Sendable {
                 state: stateInfo,
                 manualActive: manualActive,
                 manualCompleted: manualCompleted,
-                unreadNotifications: Notifications.unreadCount(at: path),
+                unreadNotifications: await Notifications.unreadCount(at: path),
                 isGlobalShare: isGlobalShare,
                 configEnabled: svcStatus.configEnabled,
                 processRunning: svcStatus.processRunning,

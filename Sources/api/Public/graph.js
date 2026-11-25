@@ -23,6 +23,19 @@
     let viewMode = 'normal';
     let attractPlayed = false; // one attract pulse per empty-graph period
     const ISOLATED_RUN = false; // flip to true to run sanity checks in DevTools
+    const sanityRequested = new URLSearchParams(location.search).has('sanity');
+    /** @typedef {{ KIT: { SM: string, ACCENT_SM: string }, COPY: { retry: string, turnDel: { rest: string, armed: string, busy: string }, hint: { progress: string, summarizing: string, failed: string, noSummary: string } },
+     * panelCloseHtml: () => string, threadCloseHtml: () => string, composerHtml: (prefix: string) => string, hintHtml: (text: string) => string,
+     * failedHtml: (prefix: string) => string, seedHtml: (prefix: string) => string,
+     * footerPose: (prefix: string, state: { tip?: { id: string, status: string, summary?: string | null } | null, busy?: string | null,
+     *     seed?: boolean, seedInFlight?: boolean }) => { key: string, html: string },
+     * summaryEditHtml: (runId: string, hasSummary: boolean) => string,
+     * summaryUpdateHtml: (prefix: string) => string, turnDelHtml: (runId: string, title: string, busy: boolean) => string,
+     * dockHtml: (inner: string) => string, trashIcon: () => string, runSanityChecks: () => void }} SeatsKit */
+    const SEAT_PREFIX = 'run';
+    const PAGE_SEEDS_EMPTY_THREAD = false;
+    const seats = /** @type {Window & { OpenLoopSeats: SeatsKit }} */ (/** @type {unknown} */ (window)).OpenLoopSeats;
+    if (!seats) throw new Error('graph: seats.js failed to load — the shared seats are required wiring, not an optional skin');
 
     const $ = id => document.getElementById(id);
 
@@ -37,6 +50,9 @@
     /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number }} RunTimerKit */
     const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
     if (!runTimerKit) throw new Error('graph: runtimer.js failed to load — the run timer is required wiring, not an optional skin');
+    /** @typedef {{ run: Function, checkViewport: Function, mode: Function, faceProps: Function, mustFind: Function, FACE_KEBABS: string[], FACE_PROPS: string[] }} SanityKit */
+    const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
+    if (!sanityKit) throw new Error('graph: sanity.js failed to load — the mirror is required wiring, not an optional skin');
     const chipTitle = `Auto-refresh every ${POLL_SECONDS}s`;
     const chipFailTitle = `Couldn't refresh — retrying every ${POLL_SECONDS}s`;
     const CHIP_WARN_AT_SECONDS = 2;
@@ -484,7 +500,7 @@
     function moreTrailHtml(n, list) {
         const k = list.length - 5;
         if (k <= 0) return '';
-        return `<button class="be-more" data-id="${esc(n.id)}"` +
+        return `<button class="btn round be-more" data-size="xs" data-diameter="20" data-id="${esc(n.id)}"` +
             ` title="${k} more persona${k > 1 ? 's' : ''}">+${k}</button>`;
     }
 
@@ -498,9 +514,9 @@
         render();
     }
 
+    // the toggled state is the kit's PRESSED face, read off aria-pressed — one attribute, one face
     function syncToggles(birds) {
         document.querySelectorAll('.be-toggle').forEach(btn => {
-            btn.classList.toggle('active', birds);
             btn.setAttribute('aria-pressed', String(birds));
         });
     }
@@ -555,10 +571,16 @@
         return `<div class="node-cell${inactive}">` +
             nodeNameHtml(n) + // before .node-slot: inside it, a title would shift the top:50% insert +
             `<div class="node-slot">${assignmentBadge(n)}${nodeCard(n)}` +
-            `<button class="node-insert-btn" data-id="${esc(n.id)}" title="Insert before">+</button></div>` +
+            insertButton(n) + `</div>` +
             personaStrip(n) +
             runButton(n) +
             `</div>`;
+    }
+
+    // the glyph rides its own span: the seat's own font-size is one of the face props the seat check compares
+    function insertButton(n) {
+        return `<button class="btn round node-insert-btn" data-tone="warn" data-size="xs" data-diameter="26"` +
+            ` data-id="${esc(n.id)}" title="Insert before" aria-label="Insert before"><span class="btn-glyph">+</span></button>`;
     }
 
     // Cell title: ink above the card, never inside it — the card header is
@@ -635,11 +657,12 @@
         return n.runnable ? '' : ' disabled title="chain not ready — parents need summaries"';
     }
 
+    // one line, md: the verb never moves when runs start — the count cluster right-pins itself and reserves its width
     function runButton(n) {
         const counts = n.runs && n.runs.total > 0
             ? `<span class="run-counts">${n.runs.total} | <b class="ok">${n.runs.success}</b> | <b class="bad">${n.runs.failed}</b>${runningTag(n)}</span>`
             : '';
-        return `<button class="node-run-btn" data-id="${esc(n.id)}"${runDisabledAttr(n)}>` +
+        return `<button class="btn node-run-btn" data-id="${esc(n.id)}"${runDisabledAttr(n)}>` +
             `<span class="run-label">Run</span>${counts}</button>`;
     }
 
@@ -659,7 +682,9 @@
     // answered keeps its + (run done, summary pending): the fork is allowed,
     // while its own Run stays gated by the chain rule ("parents need summaries").
     function addChildButton(n) {
-        return isChildReady(n) ? `<button class="node-add-child" title="Add child">+</button>` : '';
+        return isChildReady(n)
+            ? `<button class="btn node-add-child" data-tone="accent" data-variant="flush" title="Add child" aria-label="Add child"><span class="btn-glyph-lg">+</span></button>`
+            : '';
     }
 
     function isChildReady(n) {
@@ -688,7 +713,7 @@
     // surface that announces it — the badge, the card header tint, the
     // bird's-eye halo, the header warning count — reads this one predicate.
     function mcpAuthMissing(n) {
-        return !!n.mcp_requires_auth && !n.mcp_auth_local;
+        return Boolean(n.mcp_requires_auth) && !n.mcp_auth_local;
     }
 
     // The header is machine facts — the badge itself reports whether this
@@ -866,21 +891,27 @@
     }
 
     function resetComposerMcp() {
-        $('composer-mcp').classList.remove('open');
+        setComposerMcp(false);
         $('composer-mcp-toggle').style.display = composerMode === 'run' ? 'none' : '';
         $('composer-mcp-url').value = '';
         $('composer-mcp-auth').value = '';
     }
 
+    // aria-expanded IS the kit's expanded face: written with the class, so an open panel never paints a resting toggle
+    function setComposerMcp(open) {
+        $('composer-mcp').classList.toggle('open', open);
+        $('composer-mcp-toggle').setAttribute('aria-expanded', String(open));
+    }
+
     function composerAgents() {
         if (composerMode !== 'run') {
             return agents
-                .map(a => `<button class="agent-btn" data-agent="${esc(a)}" disabled>${esc(a)}</button>`)
+                .map(a => `<button class="btn agent-btn" data-size="sm" data-agent="${esc(a)}" disabled>${esc(a)}</button>`)
                 .join('');
         }
         const agent = runTargetAgent();
         // run mode owns exactly one action — the button says ⌘↵ is its twin
-        return `<button class="agent-btn" data-agent="${esc(agent)}" aria-label="Run · ${esc(agent)} (⌘↵)" title="Run · ${esc(agent)} (⌘↵)" aria-keyshortcuts="Meta+Enter Control+Enter" disabled>Run · ${esc(agent)}</button>`;
+        return `<button class="btn agent-btn" data-size="sm" data-agent="${esc(agent)}" aria-label="Run · ${esc(agent)} (⌘↵)" title="Run · ${esc(agent)} (⌘↵)" aria-keyshortcuts="Meta+Enter Control+Enter" disabled>Run · ${esc(agent)}</button>`;
     }
 
     function runTargetAgent() {
@@ -1269,11 +1300,13 @@
     }
 
     function panelHeader(n) {
+        console.assert(n.took == null || typeof n.took === 'number',
+            'panelHeader: took is wire seconds or absent — fmtDur owns the wording');
         const took = n.took != null ? ` · took ${ageKit.fmtDur(n.took)}` : '';
         return `<div class="detail-panel-header">` +
             `<div class="detail-panel-accent"></div>` +
             panelTitleHtml(n, took) +
-            `<button class="detail-panel-close" title="Close panel" aria-label="Close panel">✕</button>` +
+            seats.panelCloseHtml() +
             `</div>`;
     }
 
@@ -1323,7 +1356,7 @@
         return `<div><div class="detail-section-label">NAME</div>` +
             `<div class="name-row">` +
             `<textarea id="name-input" class="field" rows="1" spellcheck="false" autocomplete="off" aria-label="Node name" placeholder="Name or describe this node…">${esc(n.name || '')}</textarea>` +
-            `<button id="name-save">Save</button>` +
+            `<button class="btn" data-size="sm" id="name-save">Save</button>` +
             `</div>` +
             `<div class="mcp-hint">Shows above this card and beneath its dot in bird's-eye view.</div>` +
             `</div>`;
@@ -1352,7 +1385,7 @@
     function editPromptHtml(n) {
         return `<div class="detail-section-label prompt">PROMPT</div>` +
             `<textarea id="regen-prompt" class="field" rows="7" aria-label="Edit prompt" spellcheck="false">${esc(n.prompt)}</textarea>` +
-            `<button class="regen-submit" id="regen-submit">Regenerate</button>`;
+            `<button class="btn regen-submit" ${seats.KIT.ACCENT_SM} id="regen-submit">Regenerate</button>`;
     }
 
     function personasSection(n) {
@@ -1508,10 +1541,11 @@
     // One generator, two sizes — same words, same icon, same gate: the pill
     // is a shortcut, the wide one a destination; nobody learns two controls.
     function newRunBtnHtml(n, wide) {
-        const cls = wide ? 'new-run-btn wide' : 'new-run-btn';
+        const cls = wide ? 'btn new-run-btn wide' : 'btn new-run-btn';
+        const size = wide ? 'md' : 'sm';
         const title = n.runnable ? ' title="Schedule a new run on this node"' : '';
-        return `<button class="${cls}" data-id="${esc(n.id)}"${runDisabledAttr(n)}${title}>` +
-            `${plusIcon(wide ? 14 : 12)}New run</button>`;
+        return `<button class="${cls}" data-size="${size}" data-id="${esc(n.id)}"${runDisabledAttr(n)}${title}>` +
+            `${plusIcon(14)}New run</button>`;
     }
 
     function plusIcon(size) {
@@ -1551,10 +1585,10 @@
             `<div class="mcp-hint">${esc(agentHint(running))}</div>`;
     }
 
+    // the current agent wears the kit's PRESSED face and is disabled — a pressed+disabled seat keeps opacity 1
     function agentPillHtml(agent, current, running) {
-        const cls = 'agent-btn' + (current ? ' selected' : '');
         const dis = current || running ? ' disabled' : '';
-        return `<button class="${cls}" data-agent="${esc(agent)}" aria-pressed="${current}"${dis}>${esc(agent)}</button>`;
+        return `<button class="btn agent-btn" data-size="sm" data-agent="${esc(agent)}" aria-pressed="${current}"${dis}>${esc(agent)}</button>`;
     }
 
     function agentHint(running) {
@@ -1653,7 +1687,7 @@
             : '';
         el.innerHTML = notice + (roots.length
             ? roots.map(l => runLogHtml(l, logs)).join('')
-            : '<div class="summary-missing">No runs yet.</div>');
+            : '<div class="summary-missing">No runs yet — schedule the first one.</div>');
         bindRunFocusButtons(el);
         bindRunThreadDelete(el);
         OpenLoopBubble.restoreExpansion(el, snap);
@@ -1699,7 +1733,7 @@
     }
 
     function runFocusBtn() {
-        return `<button class="run-focus-btn" title="Open run" aria-label="Open run details">` +
+        return `<button class="btn run-focus-btn" data-size="xs" title="Open run" aria-label="Open run details">` +
             `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>`;
     }
 
@@ -1728,8 +1762,7 @@
     function runThreadDelBtn(l, logs) {
         const busy = threadOf(l.id, logs).some(r => RUNNING_STATUSES.includes(r.status));
         const title = busy ? RUN_DEL_COPY.busy : runThreadDelTitle(l, logs);
-        return `<button class="btn run-del-btn" data-tone="danger" data-size="xs" data-run-id="${esc(l.id)}"${busy ? ' disabled' : ''}` +
-            ` aria-label="${esc(title)}" title="${esc(title)}">${trashIcon()}</button>`;
+        return seats.turnDelHtml(l.id, title, busy);
     }
 
     function bindRunThreadDelete(el) {
@@ -1838,8 +1871,10 @@
     function enterThread(root) {
         const inner = $('detail-panel-inner');
         const thread = threadOf(root.id, runsCache);
-        footerKey = footerKeyOf(thread);
-        inner.innerHTML = threadViewHtml(root, thread);
+        const pose = runFooterPose(thread);
+        console.assert(inner != null, 'enterThread: #detail-panel-inner is in the page — the run view paints into it');
+        footerKey = pose.key;
+        inner.innerHTML = threadViewHtml(root, thread, pose.html);
         OpenLoopBubble.gateBubbles(inner);
         inner.querySelector('.detail-panel-body').classList.add('run-enter');
         bindThreadMessages($('thread-messages')); // rows are interactive from the first paint — copy/edit/delete must not wait for the next poll
@@ -1900,11 +1935,12 @@
     // scroll body: reading a long thread and writing the next turn are one
     // glance, not a scroll round trip. #thread-footer inside it is the
     // state machine's slot — reconcileFooter rewrites only that inner div.
-    function threadViewHtml(root, thread) {
+    function threadViewHtml(root, thread, footerHtml) {
+        console.assert(typeof footerHtml === 'string', 'threadView: the footer html rides in from the caller\'s pose — one reading of the thread, never a second');
+        console.assert(Array.isArray(thread), 'threadView: a thread is an array — the rows render in order');
         return runViewHeader(root, thread) +
             `<div class="detail-panel-body">${messagesHtml(thread)}</div>` +
-            `<div class="detail-panel-footer" role="region" aria-label="Follow-up composer">` +
-            `<div class="detail-panel-accent"></div>${threadFooterHtml(thread)}</div>`;
+            seats.dockHtml(footerHtml);
     }
 
     function messagesHtml(thread) {
@@ -1914,10 +1950,6 @@
     // The rows plus the shared module's end-of-thread pill — it decides when the pill shows.
     function threadRowsHtml(thread) {
         return thread.map(l => threadEntryHtml(l, thread)).join('') + OpenLoopSqueeze.tailHtml(thread);
-    }
-
-    function threadFooterHtml(thread) {
-        return `<div id="thread-footer">${runFollowupSection(thread)}</div>`;
     }
 
     // The thread reads as a chat, not a report: no RESULT/SUMMARY headings, the bubbles speak (state labels stay).
@@ -1937,7 +1969,7 @@
     }
 
     function runBackBtn() {
-        return `<button class="run-back-btn" title="Back to node" aria-label="Back to node">` +
+        return `<button class="btn run-back-btn" data-size="sm" title="Back to node" aria-label="Back to node">` +
             `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>`;
     }
 
@@ -1950,11 +1982,12 @@
             `<div class="detail-panel-meta">${runViewHeaderMeta(root, thread)}</div>` +
             `</div>` +
             OpenLoopSqueeze.btnHtml(thread) +
-            `<button class="detail-panel-close labeled" title="Close panel" aria-label="Close panel">✕<span class="header-btn-label">close</span></button>` +
+            seats.threadCloseHtml() +
             `</div>`;
     }
 
     function runViewHeaderMeta(root, thread) {
+        console.assert(thread.length > 0, 'runViewHeaderMeta: a thread header names its tip — the empty thread renders no run view');
         const n = thread.length;
         return `${n} run${n > 1 ? 's' : ''} · ${runMeta(thread[n - 1])}`;
     }
@@ -2019,7 +2052,7 @@
             : '<div class="summary-missing">No summary yet — write one to allow follow-ups.</div>';
         const editing = OpenLoopSqueeze.held(l, thread); // the merge rewrites this summary — hands off
         const actions = editing ? '' :
-            `<span class="summary-actions"><button class="summary-edit-btn" data-run-id="${esc(l.id)}">${l.summary ? 'Edit' : 'Add'}</button></span>`;
+            `<span class="summary-actions">${seats.summaryEditHtml(l.id, Boolean(l.summary))}</span>`;
         return `<div class="summary-head">` +
             auditTitleHtml(l) + OpenLoopSqueeze.titleHtml(l, thread) + OpenLoopSqueeze.staleHtml(l, thread) +
             `${actions}</div>${body}`;
@@ -2055,7 +2088,7 @@
         return `<div class="summary-head">` +
             `<div class="detail-section-label summary">SUMMARY</div></div>` +
             `<textarea id="run-summary-input" class="field" rows="7" aria-label="Edit summary" placeholder="Write a summary to allow follow-ups…" spellcheck="false">${esc(l.summary || '')}</textarea>` +
-            `<button class="regen-submit" id="run-summary-update" disabled>Update</button>`;
+            seats.summaryUpdateHtml(SEAT_PREFIX);
     }
 
     function startRunSummaryEdit(runId) {
@@ -2071,7 +2104,10 @@
     function bindRunSummaryUpdate(l) {
         const input = $('run-summary-input');
         const update = $('run-summary-update');
-        const dirty = () => input.value.trim() !== (l.summary || '') && !!input.value.trim();
+        const dirty = () => {
+            const text = input.value.trim();
+            return text !== '' && text !== (l.summary || '');
+        };
         const sync = () => { update.disabled = !dirty(); };
         input.addEventListener('input', sync);
         update.addEventListener('click', () => submitRunSummary(l.id));
@@ -2122,25 +2158,30 @@
         });
     }
 
+    function runFooterPose(thread) {
+        if (OpenLoopSqueeze.isMode()) return { key: OpenLoopSqueeze.dockKey(), html: OpenLoopSqueeze.dockHtml() };
+        console.assert(Array.isArray(thread), 'runFooterPose: a thread is an array — its tip is the last row');
+        return seats.footerPose(SEAT_PREFIX, {
+            tip: thread[thread.length - 1],
+            busy: mergeBusySentence(thread),
+            seed: PAGE_SEEDS_EMPTY_THREAD,
+        });
+    }
+
+    function mergeBusySentence(/** @type {any[]} */ thread) {
+        return OpenLoopSqueeze.threadSqueezing(thread) ? OpenLoopSqueeze.COPY.busy : null;
+    }
+
     function runFollowupSection(thread) {
-        if (OpenLoopSqueeze.isMode()) return OpenLoopSqueeze.dockHtml();
-        const tip = thread[thread.length - 1];
-        if (!tip) return '';
-        // The squeeze is blocking and visible: no follow-up while the merge runs.
-        if (OpenLoopSqueeze.threadSqueezing(thread)) return runHint(OpenLoopSqueeze.COPY.busy);
-        // Copy matches workflow-log.html character-for-character: the fuller
-        // sentence answers "should I reload?" where the question occurs —
-        // the terse variant saved four words and spent the user's trust.
-        if (tip.status === 'progress') return runHint('Run in progress — the panel refreshes while it works.');
-        if (tip.status === 'summarizing') return runHint('Summarizing the answer…');
-        if (tip.status === 'failed') return failedFooterHtml();
-        if (!tip.summary) return runHint('Write a summary above to continue this conversation.');
-        return followupComposerHtml();
+        return runFooterPose(thread).html;
+    }
+
+    function footerKeyOf(thread) {
+        return runFooterPose(thread).key;
     }
 
     function failedFooterHtml() {
-        return `<div class="run-followup-hint">This run failed — restart it to try again.` +
-            `<button class="regen-submit run-retry" id="run-retry-btn">Retry</button></div>`;
+        return seats.failedHtml(SEAT_PREFIX);
     }
 
     // The composer capsule: field + send circle in one row (the skin lives
@@ -2149,41 +2190,22 @@
     // cap bound it. Send is an icon button — quiet until there is something
     // to send.
     function followupComposerHtml() {
-        return `<div class="mcp-hint suggest-hint">${esc(OpenLoopSuggest.HINT)}</div>` +
-            `<div class="run-composer field-capsule">` +
-            `<textarea id="run-followup-text" rows="3" aria-label="Continue conversation" placeholder="Continue this conversation…" autocomplete="off" spellcheck="false"></textarea>` +
-            `<button class="composer-send" id="run-followup-send" aria-label="Send follow-up (⌘↵)" title="Send follow-up (⌘↵)" aria-keyshortcuts="Meta+Enter Control+Enter" disabled>${sendIcon()}</button>` +
-            `</div>`;
-    }
-
-    function sendIcon() {
-        return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
-    }
-
-    function runHint(text) {
-        return `<div class="run-followup-hint">${esc(text)}</div>`;
+        return seats.composerHtml(SEAT_PREFIX);
     }
 
     function reconcileFooter(thread) {
-        const key = footerKeyOf(thread);
-        if (key === footerKey) return;
+        const pose = runFooterPose(thread);
+        if (pose.key === footerKey) return;
         const footer = $('thread-footer');
         if (!footer) return;
+        console.assert(typeof pose.html === 'string', 'reconcileFooter: the pose paints one html string');
         const draft = footerDraft();
-        footerKey = key;
-        footer.innerHTML = runFollowupSection(thread);
+        footerKey = pose.key;
+        footer.innerHTML = pose.html;
         bindRunComposer();
         restoreFooterDraft(draft);
         // the dock is pinned — every state change is already in view; the
         // old reveal() call died with the scrolling composer
-    }
-
-    function footerKeyOf(thread) {
-        if (OpenLoopSqueeze.isMode()) return OpenLoopSqueeze.dockKey();
-        const tip = thread[thread.length - 1];
-        if (!tip) return 'empty';
-        // the squeezing bit flips the footer even while the tip row itself never changes
-        return `${tip.id}:${tip.status}:${tip.summary ? 1 : 0}:${OpenLoopSqueeze.threadSqueezing(thread) ? 1 : 0}`;
     }
 
     // Both seats hold text the user typed: the follow-up composer and the squeeze steer note.
@@ -2217,6 +2239,8 @@
 
     function bindFollowupComposer(send) {
         const text = $('run-followup-text');
+        console.assert(text, `bindFollowupComposer: the kit spells #${SEAT_PREFIX}-followup-text — this page queries it, one prefix or none`);
+        console.assert(send.disabled, 'bindFollowupComposer: the send seat is born disabled — an empty field has nothing to send');
         const sync = () => { send.disabled = !text.value.trim(); };
         text.addEventListener('input', sync);
         // One submit grammar, shared with workflow-log.html (panel.js): the
@@ -2349,15 +2373,28 @@
             btn(false) + (descendants ? btn(true) : '') + `</div>`;
     }
 
+    // per-turn delete (thread rows)
+    function runDelBtn(l, thread) {
+        const squeezing = OpenLoopSqueeze.held(l, thread);
+        const busy = RUNNING_STATUSES.includes(l.status) || squeezing;
+        const title = squeezing ? OpenLoopSqueeze.COPY.lock : (busy ? seats.COPY.turnDel.busy : seats.COPY.turnDel.rest);
+        return seats.turnDelHtml(l.id, title, busy);
+    }
+
+    function bindRunDelete(scope) {
+        scope.querySelectorAll('.run-del-btn:not(:disabled)').forEach(btn =>
+            OpenLoopPanel.armedButton(btn, seats.COPY.turnDel.rest, seats.COPY.turnDel.armed, commitRunDelete));
+    }
+
     function deleteBtn(n, chain, disabled, descendants) {
         const label = chain ? 'Delete chain' : 'Delete node';
         const badge = chain
             ? `<span class="delete-count" title="this node + ${descendants} descendants">${descendants + 1}</span>`
             : '';
         const dis = disabled ? ' disabled' : '';
-        return `<button class="delete-btn" data-id="${esc(n.id)}" data-chain="${chain}"` +
+        return `<button class="btn delete-btn" data-tone="danger" data-size="md" data-id="${esc(n.id)}" data-chain="${chain}"` +
             ` data-label="${label}" data-total="${descendants + 1}"${dis}>` +
-            trashIcon() + `<span class="delete-label">${label}</span>${badge}</button>` +
+            seats.trashIcon() + `<span class="delete-label">${label}</span>${badge}</button>` +
             `<div class="delete-hint">${esc(deleteHint(n, chain, disabled, descendants))}</div>`;
     }
 
@@ -2371,12 +2408,6 @@
         return descendants
             ? 'Children are kept — they move up to this node’s parent, or become roots.'
             : 'Removes this node, its result and its run history.';
-    }
-
-    function trashIcon() {
-        return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">` +
-            `<path d="M3 6h18"/><path d="M8 6V4h8v2"/>` +
-            `<path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>`;
     }
 
     function bindDeleteButtons() {
@@ -2406,7 +2437,7 @@
         if (!deleteArmed) return false;
         const btn = deleteArmed;
         deleteArmed = null;
-        btn.classList.remove('armed', 'deleting');
+        btn.classList.remove('armed', 'busy');
         armLabel(btn, false);
         return true;
     }
@@ -2419,9 +2450,16 @@
             : btn.dataset.label;
     }
 
+    // the kit contract: .busy always rides disabled
+    function setBusy(btn) {
+        btn.disabled = true;
+        btn.classList.add('busy');
+    }
+
     function commitDelete(btn) {
+        console.assert(btn.dataset.id, 'commitDelete: the armed seat always carries its node id');
         deletingNode = true;
-        btn.classList.add('deleting');
+        setBusy(btn);
         markDeleting();
         delNode(btn.dataset.id, btn.dataset.chain === 'true');
     }
@@ -2434,31 +2472,10 @@
         });
     }
 
-    // per-turn delete (thread rows) — copy pinned character-identical to workflow-log.js's THREAD_DEL_COPY
-    const THREAD_DEL_COPY = {
-        rest: 'Delete this turn. Follow-ups move up to this run’s parent — nothing else changes.',
-        armed: 'Confirm — delete this turn',
-        busy: 'This turn is running — deletion unlocks when it finishes.',
-    };
-
-    function runDelBtn(l, thread) {
-        const squeezing = OpenLoopSqueeze.held(l, thread);
-        const busy = RUNNING_STATUSES.includes(l.status) || squeezing;
-        const title = squeezing ? OpenLoopSqueeze.COPY.lock : (busy ? THREAD_DEL_COPY.busy : THREAD_DEL_COPY.rest);
-        return `<button class="btn run-del-btn" data-tone="danger" data-size="xs" data-run-id="${esc(l.id)}"${busy ? ' disabled' : ''}` +
-            ` aria-label="${esc(title)}" title="${esc(title)}">${trashIcon()}</button>`;
-    }
-
-    function bindRunDelete(scope) {
-        scope.querySelectorAll('.run-del-btn:not(:disabled)').forEach(btn =>
-            OpenLoopPanel.armedButton(btn, THREAD_DEL_COPY.rest, THREAD_DEL_COPY.armed, commitRunDelete));
-    }
-
     function commitRunDelete(btn) {
         const runId = btn.dataset.runId;
         console.assert(runId, 'commitRunDelete: the armed bin always carries its run id');
-        btn.disabled = true;          // the kit contract: .busy always rides disabled
-        btn.classList.add('busy');
+        setBusy(btn);
         markRunDeleting();
         delRunLog(runId, threadFocusIndex(runId));
     }
@@ -2492,7 +2509,7 @@
     function runSplitBtn(l, thread) {
         const title = splitTitle(l, thread);
         const off = title !== THREAD_SPLIT_COPY.rest;
-        return `<button class="run-split-btn" data-run-id="${esc(l.id)}"${off ? ' disabled' : ''}` +
+        return `<button class="btn run-split-btn" data-size="xs" data-run-id="${esc(l.id)}"${off ? ' disabled' : ''}` +
             ` aria-label="${esc(title)}" title="${esc(title)}">${splitIcon()}</button>`;
     }
 
@@ -2502,8 +2519,8 @@
     }
 
     function commitRunSplit(btn) {
-        btn.disabled = true;
-        btn.classList.add('splitting');
+        console.assert(btn.dataset.runId, 'commitRunSplit: the seat always carries its run id');
+        setBusy(btn);
         // the fork's tab is born in the click gesture itself — an awaited window.open reads as a popup and dies in the blocker
         splitRunLog(btn.dataset.runId, window.open('', '_blank'));
     }
@@ -2602,8 +2619,7 @@
     // Full-RUN delete commit — the splice beat, then the same reload ladder as a submitted follow-up.
     function commitRunThreadDelete(btn) {
         console.assert(btn.dataset.runId, 'commitRunThreadDelete: the armed bin always carries its run id');
-        btn.disabled = true;          // the kit contract: .busy always rides disabled
-        btn.classList.add('busy');
+        setBusy(btn);
         markRunDeleting();
         delRunThread(btn.dataset.runId, listFocusIndex());
     }
@@ -2697,21 +2713,21 @@
     }
 
     function editSummaryButton(n) {
-        return n.summary ? '<button class="summary-edit-btn" id="summary-edit-btn">Edit</button>' : '';
+        return n.summary ? `<button class="btn summary-edit-btn" ${seats.KIT.SM} id="summary-edit-btn">Edit</button>` : '';
     }
 
     function summaryEditHtml(n) {
         return `<div class="summary-head">` +
             `<div class="detail-section-label summary">SUMMARY</div></div>` +
             `<textarea id="summary-input" class="field" rows="7" aria-label="Edit summary" placeholder="Write a summary to allow follow-ups…" spellcheck="false">${esc(n.summary)}</textarea>` +
-            `<button class="regen-submit" id="summary-update" disabled>Update</button>`;
+            `<button class="btn regen-submit" ${seats.KIT.ACCENT_SM} id="summary-update" disabled>Update</button>`;
     }
 
     function regenButton(n) {
         if (n.status === 'summarizing') {
-            return '<button class="summary-regen" disabled>summarizing…</button>';
+            return `<button class="btn summary-regen" ${seats.KIT.ACCENT_SM} disabled>summarizing…</button>`;
         }
-        return '<button class="summary-regen">Regenerate</button>';
+        return `<button class="btn summary-regen" ${seats.KIT.ACCENT_SM}>Regenerate</button>`;
     }
 
     function summaryPlaceholder(n) {
@@ -2739,7 +2755,10 @@
     function bindSummaryUpdate(n) {
         const input = $('summary-input');
         const update = $('summary-update');
-        const dirty = () => input.value.trim() !== n.summary && !!input.value.trim();
+        const dirty = () => {
+            const text = input.value.trim();
+            return text !== '' && text !== n.summary;
+        };
         const sync = () => { update.disabled = !dirty(); };
         input.addEventListener('input', sync);
         update.addEventListener('click', () => submitSummaryEdit(n.id));
@@ -2812,41 +2831,47 @@
         return `<div><div class="detail-section-label">MCP · REMOTE/HTTP</div>` +
             `<div class="mcp-row">` +
             `<input id="mcp-input" class="field" type="text" value="${esc(n.mcp || '')}" placeholder="https://example.com/mcp" spellcheck="false" autocomplete="off">` +
-            `<button id="mcp-save">Save</button>` +
+            `<button class="btn" data-tone="warn" data-size="sm" id="mcp-save">Save</button>` +
             `</div>` +
             mcpAuthSection(n) +
             `<div class="mcp-hint">Remote HTTP MCP endpoint for this cell; optional Authorization header value (full value, prefix included). The key is stored per computer in .openloop/secrets.json5 (git-ignored) — it never travels with the repo, which only records that one is configured.</div>` +
             `</div>`;
     }
 
-    // The key is write-only: the input starts empty and the server never
-    // echoes a stored value. What the panel shows is state — set here (calm
-    // line + Clear), configured-but-missing (warn — the fresh-clone case:
-    // the repo says this MCP needs a key, this machine doesn't have one), or
-    // silence (no key configured; many MCPs need none).
+    // The key is write-only: the input starts empty and the server never echoes a stored value.
+    // The three states are data — one lookup, one render.
+    const MCP_AUTH_STATES = {
+        set: {
+            placeholder: 'Authorization is set — type a new value to replace it',
+            note: '<div class="mcp-auth-state ok">Authorization is set on this computer.</div>',
+            clear: true,
+        },
+        missing: {
+            placeholder: 'Authorization key missing on this computer — set it',
+            note: '<div class="mcp-auth-state missing">This MCP was configured with an authorization key, but it is not set on this computer — runs from here will call it without auth. Set it below.</div>',
+        },
+        off: { placeholder: 'Authorization header value (optional), e.g. Bearer sk-…' },
+    };
+
+    function mcpAuthState(n) {
+        if (n.mcp_auth_local) return 'set';
+        return n.mcp_requires_auth ? 'missing' : 'off';
+    }
+
     function mcpAuthSection(n) {
         if (!n.mcp) return '';
-        const set = !!n.mcp_auth_local;
-        const missing = !set && !!n.mcp_requires_auth;
-        const placeholder = set
-            ? 'Authorization is set — type a new value to replace it'
-            : missing
-                ? 'Authorization key missing on this computer — set it'
-                : 'Authorization header value (optional), e.g. Bearer sk-…';
-        const state = set
-            ? `<div class="mcp-auth-state ok">Authorization is set on this computer.</div>`
-            : missing
-                ? `<div class="mcp-auth-state warn">This MCP was configured with an authorization key, but it is not set on this computer — runs from here will call it without auth. Set it below.</div>`
-                : '';
-        return state +
+        const state = MCP_AUTH_STATES[mcpAuthState(n)];
+        const clear = state.clear ? '<button class="btn" data-size="sm" id="mcp-auth-clear">Clear</button>' : '';
+        return (state.note || '') +
             `<div class="mcp-row">` +
-            `<input id="mcp-auth-input" class="field" type="text" value="" placeholder="${esc(placeholder)}" spellcheck="false" autocomplete="off">` +
-            `<button id="mcp-auth-save">Save</button>` +
-            (set ? `<button id="mcp-auth-clear">Clear</button>` : '') +
+            `<input id="mcp-auth-input" class="field" type="text" value="" placeholder="${esc(state.placeholder)}" spellcheck="false" autocomplete="off">` +
+            `<button class="btn" data-tone="warn" data-size="sm" id="mcp-auth-save">Save</button>` +
+            clear +
             `</div>`;
     }
 
     function resultSection(n) {
+        console.assert(n != null && typeof n === 'object', 'resultSection: a node row — the retry seat reads its status');
         if (n.status === 'progress') {
             return `<div><div class="detail-section-label running">RUNNING</div>` +
                 OpenLoopBubble.bubbleHtml('output', 'in progress…') + `</div>`;
@@ -2854,7 +2879,7 @@
         const failed = n.status === 'failed';
         const cls = failed ? 'detail-section-label result error' : 'detail-section-label result';
         const label = failed ? 'ERROR' : 'RESULT';
-        const again = failed ? '<button class="summary-regen" id="retry-btn">retry</button>' : '';
+        const again = failed ? `<button class="btn summary-regen" ${seats.KIT.ACCENT_SM} id="retry-btn">${seats.COPY.retry}</button>` : '';
         return `<div><div class="${cls}">${label}</div>` +
             OpenLoopBubble.bubbleHtml(failed ? 'output error' : 'output', n.output || '(empty)') + again + `</div>`;
     }
@@ -2869,70 +2894,43 @@
         return new Date(ms).toTimeString().slice(0, 8);
     }
 
-    // ── Sanity checks (flip ISOLATED_RUN=true to run in DevTools) ────────────
+    // ── Sanity checks (flip ISOLATED_RUN=true in DevTools, or open ?sanity=1 — the live gate's door) ────────────
     async function runSanityChecks() {
+        await sanityKit.run(sanityCheckList, stubFetch);
+    }
+
+    // sync checks, in run order — the two async ones bookend them in sanityCheckList
+    const SANITY_CHECKS = [
+        checkFmtDur, checkChainPath, checkClampPanelWidth,
+        checkRenderBubbleTruncation, checkAddRootPinned, checkRunLogHtml,
+        checkRunLogEmpty, checkListDelete, checkRunsSectionButtons,
+        checkRunDisabledAttr, checkRunViewHtml, checkThreadFoldDepths,
+        checkThreadDelete, checkThreadSplit, checkSqueezeToggleSeat,
+        checkSqueezeOneLinePose, checkSqueezeModeFooter, checkSqueezeSqueezingLabel,
+        checkSqueezeStaleMarker, checkSqueezeBlocking, checkSqueezeWaitingLock,
+        checkAuditBand, checkThreadHeaderMeta, checkRootRunOf,
+        checkRootRunsActivity, checkRootMetaTip, checkSyncUrlHelper,
+        checkSyncUrlWiring, checkConsumePendingRunFocus, checkThreadOpensAtTip,
+        checkFooterStructure, checkFooterImmovable, checkFooterFadeSuppressed,
+        checkComposerCapped, checkCmdEnterDockEscape, checkComposerCmdEnterModes,
+        checkScheduleRunFocus, checkFooterAbsentInNodeView, checkNodeTitleEveryCard,
+        checkNeighborTitlesClear, checkInsertBtnStillCentered, checkAddChildReadiness,
+        checkEdgesStillDrawn, checkBeCaptionCascade, checkBeCaptionColors,
+        checkBeDeepChainIndent, checkBeNoNamesUnchanged, checkBeForkNoDuplicates,
+        checkDotTooltipNames, checkNameInputEveryNode, checkEditFieldGrammar,
+        checkEditFieldExclusions, checkMcpAuthSection, checkMcpAuthCellIndication,
+        checkNodesSection, checkAssignmentBadge, checkAgentSectionEveryNode,
+        checkPanelGroups, checkClampGrammar, checkSuggestWiring,
+        checkKitSeatMarkup, checkKitSeatFaces, checkNoPageFaces, checkKitStates, checkSplitBusy,
+    ];
+
+    async function sanityCheckList() {
+        sanityKit.checkViewport();
         await checkCountdownChip();
-        checkFmtDur();
-        checkChainPath();
-        checkClampPanelWidth();
-        checkRenderBubbleTruncation();
-        checkAddRootPinned();
-        checkRunLogHtml();
-        checkRunLogEmpty();
-        checkListDelete();
-        checkRunsSectionButtons();
-        checkRunDisabledAttr();
-        checkRunViewHtml();
-        checkThreadFoldDepths();
-        checkThreadDelete();
-        checkThreadSplit();
-        checkSqueezeToggleSeat();
-        checkSqueezeOneLinePose();
-        checkSqueezeModeFooter();
-        checkSqueezeSqueezingLabel();
-        checkSqueezeStaleMarker();
-        checkSqueezeBlocking();
-        checkSqueezeWaitingLock();
-        checkAuditBand();
-        checkThreadHeaderMeta();
-        checkRootRunOf();
-        checkRootRunsActivity();
-        checkRootMetaTip();
-        checkSyncUrlHelper();
-        checkSyncUrlWiring();
-        checkConsumePendingRunFocus();
-        checkThreadOpensAtTip();
-        checkFooterStructure();
-        checkFooterImmovable();
-        checkFooterFadeSuppressed();
-        checkComposerCapped();
-        checkCmdEnterDockEscape();
-        checkComposerCmdEnterModes();
-        checkScheduleRunFocus();
-        checkFooterAbsentInNodeView();
-        checkNodeTitleEveryCard();
-        checkNeighborTitlesClear();
-        checkInsertBtnStillCentered();
-        checkAddChildReadiness();
-        checkEdgesStillDrawn();
-        checkBeCaptionCascade();
-        checkBeCaptionColors();
-        checkBeDeepChainIndent();
-        checkBeNoNamesUnchanged();
-        checkBeForkNoDuplicates();
-        checkDotTooltipNames();
-        checkNameInputEveryNode();
-        checkEditFieldGrammar();
-        checkEditFieldExclusions();
-        checkMcpAuthSection();
-        checkMcpAuthCellIndication();
-        checkNodesSection();
-        checkAssignmentBadge();
-        checkAgentSectionEveryNode();
-        checkPanelGroups();
-        checkClampGrammar();
-        checkSuggestWiring();
-        console.log('All sanity checks passed.');
+        for (const check of SANITY_CHECKS) check();
+        await checkDangerZoneStates();
+        seats.runSanityChecks();
+        OpenLoopPanel.runPanelSanityChecks();
     }
 
     async function checkCountdownChip() {
@@ -3084,8 +3082,8 @@
     // by the chain rule with the one-sentence reason.
     function checkRunsSectionButtons() {
         const ready = runsSection({ id: 'n1', runnable: true });
-        console.assert((ready.match(/class="new-run-btn/g) || []).length === 2,
-            'runsBtns: two — the pill in the label row, the wide one after the list');
+        console.assert((ready.match(/class="btn new-run-btn/g) || []).length === 2,
+            'runsBtns: two — the pill in the label row, the wide one after the list, both on the kit');
         const list = ready.indexOf('id="runs-list"');
         console.assert(ready.indexOf('new-run-btn') < list && ready.lastIndexOf('new-run-btn') > list,
             'runsBtns: bookends live outside #runs-list — no rebind flicker on the 5s rewrite');
@@ -3116,13 +3114,13 @@
             { id: 'r3', root_run_id: 'r1', parent_run_id: 'r2', status: 'success', created_at: now + 2, completed_at: now + 5, prompt: 'p3', output: 'o', summary: 's' },
             { id: 'r4', root_run_id: 'r1', parent_run_id: 'r3', status: 'answered', created_at: now + 3, completed_at: now + 6, prompt: 'p4', output: 'o' }
         ];
-        const html = threadViewHtml(thread[0], thread);
+        const html = threadViewHtml(thread[0], thread, runFollowupSection(thread));
         console.assert(html.includes('run-back-btn'), 'runView: back button');
         console.assert(html.includes('4 runs'), 'runView: thread length in header');
         console.assert(html.includes('ERROR') && html.includes('RUNNING') && !html.includes('RESULT'),
             'runView: state labels stay (RUNNING/ERROR), the RESULT heading is gone');
         console.assert(!html.includes('run-composer'), 'runView: answered tip without summary → no composer');
-        const done = threadViewHtml(thread[0], thread.slice(0, 3));
+        const done = threadViewHtml(thread[0], thread.slice(0, 3), runFollowupSection(thread.slice(0, 3)));
         console.assert(!done.includes('SUMMARY') && done.includes('summary-edit-btn'),
             'runView: summary renders headingless, edit affordance intact');
         console.assert(done.includes('run-composer'), 'runView: follow-up composer on summarised tip');
@@ -3145,15 +3143,15 @@
         const html = threadEntryHtml(ok, []);
         console.assert(html.includes('btn run-del-btn" data-tone="danger" data-size="xs" data-run-id="r1"'),
             'threadDel: every turn row carries the kit delete button (danger·xs)');
-        console.assert(html.includes(`title="${THREAD_DEL_COPY.rest}"`), 'threadDel: rest title teaches the splice');
+        console.assert(html.includes(`title="${seats.COPY.turnDel.rest}"`), 'threadDel: rest title teaches the splice');
         console.assert(html.indexOf('<span>') < html.indexOf('run-del-btn'), 'threadDel: caption leads, button follows it inline');
         for (const status of ['progress', 'summarizing']) {
             const busy = threadEntryHtml({ ...ok, id: 'r9', status }, []);
-            console.assert(busy.includes('disabled') && busy.includes(`title="${THREAD_DEL_COPY.busy}"`),
+            console.assert(busy.includes('disabled') && busy.includes(`title="${seats.COPY.turnDel.busy}"`),
                 `threadDel: ${status} renders disabled with the busy title`);
         }
-        console.assert(THREAD_DEL_COPY.armed === 'Confirm — delete this turn', 'threadDel: armed copy pinned');
-        console.assert(THREAD_DEL_COPY.rest.includes('Follow-ups move up to this run’s parent — nothing else changes'),
+        console.assert(seats.COPY.turnDel.armed === 'Confirm — delete this turn', 'threadDel: armed copy pinned');
+        console.assert(seats.COPY.turnDel.rest.includes('Follow-ups move up to this run’s parent — nothing else changes'),
             'threadDel: teaching hint pinned');
         console.log('OK: per-turn delete markup');
     }
@@ -3162,8 +3160,8 @@
     function checkThreadSplit() {
         const ok = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o', summary: 's' };
         const html = threadEntryHtml(ok, []);
-        console.assert((html.match(/class="run-split-btn/g) || []).length === 1,
-            'threadSplit: exactly one fork button per thread row');
+        console.assert((html.match(/class="btn run-split-btn/g) || []).length === 1,
+            'threadSplit: exactly one fork button per thread row, on the kit');
         console.assert(html.indexOf('<span>') < html.indexOf('run-split-btn') && html.indexOf('run-split-btn') < html.indexOf('run-del-btn'),
             'threadSplit: caption < split < bin — the newcomer takes the inner chair');
         console.assert(html.includes(`aria-label="${THREAD_SPLIT_COPY.rest}"`) && html.includes(`title="${THREAD_SPLIT_COPY.rest}"`),
@@ -3204,12 +3202,12 @@
     function checkSqueezeToggleSeat() {
         const pair = [sqFx('r1'), sqFx('r2')];
         const html = runViewHeader(pair[0], pair);
-        console.assert(html.indexOf('squeeze-btn') > -1 && html.indexOf('squeeze-btn') < html.indexOf('detail-panel-close'),
+        console.assert(html.includes('squeeze-btn') && html.indexOf('squeeze-btn') < html.indexOf('detail-panel-close'),
             'squeeze: the toggle sits in the header before the close ✕');
         console.assert(runViewHeader(sqFx('r1'), [sqFx('r1')]).includes(' hidden'),
             'squeeze: the toggle hides without two squeezable turns');
         console.assert(html.includes('>squeeze</span>') && html.includes('>close</span>'),
-            'squeeze: the header pair carries its under-labels');
+            'squeeze: the header pair carries its labels');
         const rows = messagesHtml(pair);
         console.assert(rows.indexOf('squeeze-tail') > rows.lastIndexOf('run-log'),
             'squeeze: the pill seats after the last turn');
@@ -3292,16 +3290,16 @@
         console.log('OK: squeeze blocking (composer + toggle)');
     }
 
-    // The wait gate on this page's seats: a thinking tip swaps the header toggle to its ring face and empties the tail.
+    // The wait gate on this page's seats: a thinking tip swaps the header toggle to the kit's busy face and empties the tail.
     function checkSqueezeWaitingLock() {
         const rows = [sqFx('r1'), sqFx('r2'), sqFx('r3', { status: 'progress' })];
         const head = runViewHeader(rows[0], rows);
-        console.assert(head.includes(' waiting') && head.includes(' disabled') && !head.includes(' hidden'),
-            'squeeze: a working tip holds the header toggle on its ring face, never hides it');
+        console.assert(head.includes(' busy') && head.includes(' disabled') && !head.includes(' hidden'),
+            'squeeze: a working tip holds the header toggle on the kit\'s busy face, never hides it');
         console.assert(OpenLoopSqueeze.tailHtml(rows) === '',
-            'squeeze: a working tip renders no tail pill — the wait lives in the header ring');
+            'squeeze: a working tip renders no tail pill — the wait lives in the header\'s busy face');
         console.assert(runFollowupSection(rows).includes('Run in progress') && !runFollowupSection(rows).includes('run-followup-text'),
-            'squeeze: the footer waits while the ring holds');
+            'squeeze: the footer waits while the busy face holds');
         console.assert(OpenLoopSqueeze.eligible(rows), 'squeeze: the held thread stays squeezable');
         console.log('OK: squeeze waiting lock');
     }
@@ -3571,6 +3569,7 @@
         const body = inner.querySelector('.detail-panel-body');
         const spacer = document.createElement('div');
         spacer.style.height = '4000px';
+        spacer.style.flexShrink = '0'; // a flex child shrinks to fit — without this the body cannot scroll (panel.css:133)
         body.appendChild(spacer);
         const top = footer.getBoundingClientRect().top;
         body.scrollTop = 60;
@@ -3634,6 +3633,7 @@
         runsCache = [root];
         focusedRunId = 'r1';
         enterThread(root); // hermetic thread — the composer + its bindings render with it
+        $('error-banner').classList.remove('show'); // the chip check's dead-poll toast must not read as this submit's error
         const text = $('run-followup-text');
         text.focus();
         text.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, cancelable: true }));
@@ -3771,9 +3771,11 @@
     function checkInsertBtnStillCentered() {
         if (!document.querySelector('.node-cell')) renderGrid();
         const btn = document.querySelector('.node-slot .node-insert-btn');
+        if (!(btn instanceof HTMLElement)) throw new Error('insertBtn: no .node-insert-btn in a rendered cell — nodeCell drifted');
         const slot = btn.closest('.node-slot');
-        // offsetTop ignores the translateY(-50%), so the visual center sits AT it
-        console.assert(Math.abs(btn.offsetTop - slot.offsetHeight / 2) < 1, 'insertBtn: the + stays dead-center despite the title above');
+        // centered by GEOMETRY (top: 50% − its own radius, never a transform: the kit's press owns it)
+        console.assert(Math.abs(btn.offsetTop + btn.offsetHeight / 2 - slot.offsetHeight / 2) < 1,
+            'insertBtn: the + stays dead-center despite the title above');
         console.log('OK: insert button centered');
     }
 
@@ -4034,7 +4036,7 @@
             'exclusions: modal composer untouched (default rows)');
         const dock = followupComposerHtml();
         console.assert(dock.includes('rows="3"'), 'exclusions: dock composer stays compact rows=3');
-        console.assert(dock.includes('composer-send'), 'exclusions: dock composer sends via the icon circle');
+        console.assert(dock.includes('class="btn round composer-send"'), 'exclusions: dock composer sends via the kit\'s accent circle');
         console.log('OK: edit field exclusions untouched');
     }
 
@@ -4049,7 +4051,7 @@
         console.assert(set.includes('mcp-auth-clear'), 'mcpAuth: Clear appears only when a key is stored');
         console.assert(set.includes('value=""'), 'mcpAuth: the field never carries a stored key');
         const missing = mcpAuthSection({ ...url, mcp_auth_local: false, mcp_requires_auth: true });
-        console.assert(missing.includes('mcp-auth-state warn'), 'mcpAuth: fresh clone warns');
+        console.assert(missing.includes('mcp-auth-state missing'), 'mcpAuth: fresh clone warns');
         console.assert(missing.includes('missing on this computer'), 'mcpAuth: the warning says which computer');
         console.assert(!missing.includes('mcp-auth-clear'), 'mcpAuth: nothing to Clear when no key is stored here');
         const none = mcpAuthSection({ ...url, mcp_auth_local: false, mcp_requires_auth: false });
@@ -4132,7 +4134,7 @@
             'nodesSection: an ancestor of the pick fills with no marker of its own');
         console.assert(html.includes('class="nr-dot filled rides" data-id="R2"') && !html.includes('class="nr-dot filled success" data-id="R2"'),
             'nodesSection: the share rail fills from the upstream pick in the rides skin — never a status hue');
-        console.assert(html.includes("RIDES from above graph · via a1's pick of r2"),
+        console.assert(html.includes(esc("RIDES from above graph · via a1's pick of r2")),
             'nodesSection: an upstream fill leads its tooltip with RIDES from above graph, before any node facts');
         console.assert(html.includes('class="nr-dot" data-id="R3"') && !html.includes('data-id="R3" disabled'),
             'nodesSection: a child past the pick stays hollow and tappable');
@@ -4240,9 +4242,9 @@
         const base = { id: 'n2', parent_id: 'n1', prompt: 'p', created_at: 2 };
         const html = agentSection({ ...base, agent: 'codex', status: 'success' });
         console.assert(html.includes('>AGENT<'), 'agentSection: label reads AGENT');
-        console.assert(html.includes('class="agent-btn selected" data-agent="codex" aria-pressed="true" disabled'),
-            'agentSection: current agent selected, pressed and inert');
-        console.assert(html.includes('class="agent-btn" data-agent="cc_docker" aria-pressed="false">'),
+        console.assert(html.includes('class="btn agent-btn" data-size="sm" data-agent="codex" aria-pressed="true" disabled'),
+            'agentSection: current agent on the kit, pressed and inert');
+        console.assert(html.includes('class="btn agent-btn" data-size="sm" data-agent="cc_docker" aria-pressed="false">'),
             'agentSection: other agents offered, clickable');
         console.assert(html.includes('next run'), 'agentSection: hint names what the switch affects');
         const running = agentSection({ ...base, agent: 'codex', status: 'progress' });
@@ -4345,10 +4347,462 @@
         console.log('OK: clamp-10 utility');
     }
 
+    // ── the kit seat pins: markup, computed faces, the two state machines ──
+    const KIT_SEAT_COUNT = 35;   // button-preview.html's SEATS is the twin — add a seat to BOTH, never one
+    const KIT_SEATS = [
+        { name: 'new run pill', want: 'class="btn new-run-btn" data-size="sm"', html: () => newRunBtnHtml({ id: 'n1', runnable: true }, false) },
+        { name: 'new run wide', want: 'class="btn new-run-btn wide" data-size="md"', html: () => newRunBtnHtml({ id: 'n1', runnable: true }, true) },
+        { name: 'split', want: 'class="btn run-split-btn" data-size="xs"', html: () => runSplitBtn(sqFx('r1'), [sqFx('r1')]) },
+        { name: 'focus', want: 'class="btn run-focus-btn" data-size="xs"', html: () => runFocusBtn() },
+        { name: 'back', want: 'class="btn run-back-btn" data-size="sm"', html: () => runBackBtn() },
+        { name: 'summary edit', want: 'class="btn summary-edit-btn" data-size="sm"', html: () => editSummaryButton({ summary: 's' }) },
+        { name: 'summary regenerate', want: 'class="btn summary-regen" data-tone="accent" data-size="sm"', html: () => regenButton({ status: 'success' }) },
+        { name: 'result retry', want: `class="btn summary-regen" data-tone="accent" data-size="sm" id="retry-btn">${seats.COPY.retry}<`, html: () => resultSection({ status: 'failed', output: 'boom' }) },
+        { name: 'prompt regenerate', want: 'class="btn regen-submit" data-tone="accent" data-size="sm"', html: () => editPromptHtml({ prompt: 'p' }) },
+        { name: 'thread summary update', want: 'class="btn regen-submit" data-tone="accent" data-size="sm"', html: () => runSummaryEditHtml(sqFx('r1')) },
+        { name: 'summary update', want: 'class="btn regen-submit" data-tone="accent" data-size="sm"', html: () => summaryEditHtml({ summary: 's' }) },
+        { name: 'failed footer retry', want: 'class="btn regen-submit run-retry" data-tone="accent" data-size="sm"', html: () => failedFooterHtml() },
+        { name: 'delete node', want: 'class="btn delete-btn" data-tone="danger" data-size="md"', html: () => deleteBtn(seedPanelNode(), false, false, 0) },
+        // squeeze.js's dock seats render in this page's CSS context; sel picks the seat inside the multi-seat row
+        { name: 'squeeze select all', sel: '.squeeze-all', want: 'class="btn regen-submit squeeze-all" data-size="sm"', html: dockSeatHtml },
+        { name: 'squeeze cancel', sel: '.squeeze-cancel', want: 'class="btn regen-submit squeeze-cancel" data-size="sm"', html: dockSeatHtml },
+        { name: 'squeeze go', sel: '.squeeze-go', want: 'class="btn regen-submit squeeze-go" data-tone="accent" data-size="sm"', html: dockSeatHtml },
+        // the static seats are read off the live DOM, id and all — an #id rule painting a face fails here
+        { name: 'language', sel: '.lang-btn', want: 'class="btn lang-btn" data-size="sm"', html: () => staticSeat('.lang-btn') },
+        { name: 'birds-eye toggle', sel: '#birds-eye-toggle', want: 'class="btn be-toggle" data-size="sm"', html: () => staticSeat('#birds-eye-toggle') },
+        { name: 'birds-eye float', sel: '#birds-eye-float', want: 'class="btn round be-toggle" data-variant="float" data-diameter="48"', html: () => staticSeat('#birds-eye-float') },
+        { name: 'add root', sel: '#add-root', want: 'class="btn round add-root" data-variant="dashed float" data-diameter="48"', html: () => staticSeat('#add-root') },
+        { name: 'composer cancel', sel: '#composer-cancel', want: 'class="btn round" data-size="xs" data-diameter="26"', html: () => staticSeat('#composer-cancel') },
+        { name: 'composer mcp toggle', sel: '#composer-mcp-toggle', want: 'class="btn" data-tone="warn" data-size="sm"', html: () => staticSeat('#composer-mcp-toggle') },
+        { name: 'cell run', sel: '.node-run-btn', want: 'class="btn node-run-btn"', html: () => nodeCell(seedPanelNode()) },
+        { name: 'cell insert', sel: '.node-insert-btn', want: 'class="btn round node-insert-btn" data-tone="warn" data-size="xs" data-diameter="26"', html: () => nodeCell(seedPanelNode()) },
+        { name: 'cell add child', sel: '.node-add-child', want: 'class="btn node-add-child" data-tone="accent" data-variant="flush"', html: () => nodeCell(seedPanelNode()) },
+        { name: 'agent pill', sel: '.agent-btn', want: 'class="btn agent-btn" data-size="sm"', html: () => agentPillHtml('codex', false, false) },
+        { name: 'mcp save', want: 'class="btn" data-tone="warn" data-size="sm" id="mcp-save"', html: () => mcpSection(seedPanelNode()) },
+        { name: 'mcp auth save', want: 'class="btn" data-tone="warn" data-size="sm" id="mcp-auth-save"', html: () => mcpAuthSection({ mcp: 'https://m', mcp_requires_auth: true }) },
+        { name: 'mcp auth clear', sel: '#mcp-auth-clear', want: 'class="btn" data-size="sm" id="mcp-auth-clear"', html: () => mcpAuthSection({ mcp: 'https://m', mcp_requires_auth: true, mcp_auth_local: true }) },
+        { name: 'name save', want: 'class="btn" data-size="sm" id="name-save"', html: () => nameSection(seedPanelNode()) },
+        // the panel's last hand-drawn seats, flipped onto the kit: close ×2, send, squeeze toggle, squeeze tail
+        { name: 'panel close', sel: '.detail-panel-close', want: 'class="btn round detail-panel-close" data-size="xs" data-diameter="26"', html: () => panelHeader(seedPanelNode()) },
+        { name: 'thread close', sel: '.detail-panel-close', want: 'class="btn detail-panel-close" data-size="sm"', html: () => runViewHeader(sqFx('r1'), [sqFx('r1'), sqFx('r2')]) },
+        { name: 'composer send', sel: '.composer-send', want: 'class="btn round composer-send" data-tone="accent" data-diameter="36"', html: () => followupComposerHtml() },
+        { name: 'squeeze toggle', sel: '.squeeze-btn', want: 'class="btn squeeze-btn" data-size="sm"', html: () => runViewHeader(sqFx('r1'), [sqFx('r1'), sqFx('r2')]) },
+        { name: 'squeeze tail', sel: '.squeeze-tail', want: 'class="btn squeeze-tail" data-size="sm"', html: () => OpenLoopSqueeze.tailHtml([sqFx('r1'), sqFx('r2')]) },
+    ];
+
+    // page-state hooks other code appends to a static seat — motion, not faces; the face check still reads the live element
+    const SEAT_HOOKS = ['attract', 'active'];
+    const LEGACY_TONES = ['calm', 'accent', 'warn', 'danger'];   // the retired class grammar — tone is data-tone now
+
+    function staticSeat(sel) {
+        const el = document.querySelector(sel);
+        if (!(el instanceof HTMLElement)) {
+            throw new Error(`kitSeat: ${sel} is not in graph.html's static markup — the seat or its selector drifted`);
+        }
+        return markupWithoutHooks(el);
+    }
+
+    // stripped by the CLASS LIST, never a string replace: " active" is also a word a label may spell
+    function markupWithoutHooks(el) {
+        const clone = el.cloneNode(true);
+        SEAT_HOOKS.forEach(hook => clone.classList.remove(hook));
+        return clone.outerHTML;
+    }
+
+    const DOCK_TURN_IDS = ['r1', 'r2', 'r3', 'r4', 'r5']; // enough squeezable turns for the select-all seat to render
+
+    function dockSeatHtml() {
+        OpenLoopSqueeze.syncOrder(DOCK_TURN_IDS.map(id => sqFx(id)));
+        OpenLoopSqueeze.enter();
+        const html = OpenLoopSqueeze.dockHtml();
+        OpenLoopSqueeze.exit();
+        return html;
+    }
+
+    function checkKitSeatMarkup() {
+        assertSeatRegistry();
+        assertRetryWordingShared();
+        for (const seat of KIT_SEATS) {
+            console.assert(seat.html().includes(seat.want),
+                `kitSeat: ${seat.name} renders \`${seat.want}\` — drift is a pin to update, never to loosen`);
+        }
+        assertSeatTwinCount();
+        assertNoToneClass();
+        assertSeatIdentity();
+        console.log(`OK: kit seat markup (${KIT_SEATS.length} seats · tone/size pinned)`);
+    }
+
+    function assertRetryWordingShared() {
+        const wording = `>${seats.COPY.retry}</button>`;
+        console.assert(resultSection({ status: 'failed', output: 'boom' }).includes(wording),
+            'retry: the node view reads seats.COPY.retry — one spelling with the footer\'s failed pose');
+        console.assert(seats.failedHtml(SEAT_PREFIX).includes(wording),
+            'retry: the footer\'s failed pose reads seats.COPY.retry — one spelling with the node view');
+    }
+
+    function assertSeatRegistry() {
+        const names = KIT_SEATS.map(seat => seat.name);
+        console.assert(new Set(names).size === names.length,
+            `kitSeat: seat names are unique — a duplicate is a seat the count pin cannot see`);
+        const broken = KIT_SEATS.filter(seat => !seat.name || !seat.want || typeof seat.html !== 'function'
+            || (seat.sel && !/^[.#]/.test(seat.sel)));
+        console.assert(broken.length === 0,
+            `kitSeat: every seat carries name + want + html and a class/id sel — ${broken.map(seat => seat.name).join(', ')}`);
+    }
+
+    // the wall's SEATS is this registry's twin; the count is the cheap guard until one data-only module feeds both
+    function assertSeatTwinCount() {
+        console.assert(KIT_SEATS.length === KIT_SEAT_COUNT,
+            `kitSeat: KIT_SEATS is ${KIT_SEATS.length} but the wall mirrors ${KIT_SEAT_COUNT} — add a seat to BOTH, never one`);
+    }
+
+    // a legacy tone is a CLASS TOKEN on a .btn element — never a neighbour's name (the panel's own
+    // .detail-panel-accent bar) and never data-tone, which is the kit's grammar
+    function assertNoToneClass() {
+        const legacy = KIT_SEATS.filter(s => classTokens(s.html())
+            .some(tokens => tokens.includes('btn') && tokens.some(t => LEGACY_TONES.includes(t))));
+        console.assert(legacy.length === 0,
+            `kitSeat: no legacy tone class on any .btn seat — ${legacy.map(s => s.name).join(', ')}`);
+    }
+
+    /** @param {string} html @returns {string[][]} */
+    function classTokens(html) {
+        return [...html.matchAll(/class="([^"]*)"/g)].map(m => m[1].split(/\s+/));
+    }
+
+    function assertSeatIdentity() {
+        const saved = nodes;
+        nodes = [seedPanelNode()]; // a leaf: one danger seat (a child would add the chain seat)
+        try {
+            const host = document.createElement('div');
+            host.innerHTML = seatIdentityHtml();
+            assertIdentityCounts(host);
+        } finally { nodes = saved; }
+    }
+
+    function assertIdentityCounts(host) {
+        const count = sel => host.querySelectorAll(sel).length;
+        console.assert(count('.new-run-btn') === 2 && count('.delete-btn') === 1 && count('.run-back-btn') === 1,
+            'kitSeat: the panel seats survive — both New runs, the danger seat, the back chip');
+        console.assert(count('.run-split-btn') === 2 && count('.btn.run-del-btn') === 2 && count('.btn.summary-edit-btn') === 3,
+            'kitSeat: the thread seats survive — fork + bin per row, every summary edit');
+    }
+
+    function seatIdentityHtml() {
+        const row = sqFx('r1'), thread = [row];
+        return panelBody(seedPanelNode()) + threadEntryHtml(row, thread) + threadViewHtml(row, thread, runFollowupSection(thread));
+    }
+
+    const FACE_PROP_COUNT = 16;   // button-preview.html's face() builds the same list — one count, two pages
+    const FACE_PROPS = sanityKit.FACE_PROPS;
+
+    function checkKitSeatFaces() {
+        if (!pseudoStylesWork()) { console.log('SKIP: kit seat faces — no pseudo styles (jsdom): skip, never fake'); return; }
+        assertFacePropContract();
+        const host = seatFaceHost();
+        const dark = roomFaces(host, 'dark');
+        host.classList.add('room-light');
+        assertRoomReInk(dark, roomFaces(host, 'light'));
+        dropFaceHost(host);
+        console.log('OK: kit seat faces (both rooms — every seat is the bare kit)');
+    }
+
+    function assertFacePropContract() {
+        console.assert(FACE_PROPS.length === FACE_PROP_COUNT,
+            `faces: FACE_PROPS is ${FACE_PROPS.length} props but button-preview.html pins ${FACE_PROP_COUNT} — one list, two pages`);
+    }
+
+    function assertRoomReInk(dark, light) {
+        console.assert(dark.length === light.length && light.length === KIT_SEATS.length,
+            `faces: both rooms measured ${KIT_SEATS.length} seats — dark ${dark.length}, light ${light.length}`);
+        console.assert(dark.every((hue, i) => hue !== light[i]), 'faces: the light room re-inks every seat — same seat, a different hue');
+    }
+
+    function dropFaceHost(host) {
+        host.remove();
+        const style = $('seat-faces-style');
+        if (!(style instanceof HTMLElement)) throw new Error('seat faces: #seat-faces-style was never appended — a probe skipped its own style');
+        style.remove();
+    }
+
+    // every kit probe renders into the page's own panel: the page's CSS context, so the sheet under test styles it
+    function panelInner(check) {
+        const inner = $('detail-panel-inner');
+        if (!(inner instanceof HTMLElement)) {
+            throw new Error(`${check}: #detail-panel-inner missing — graph.html drifted from the suite`);
+        }
+        inner.innerHTML = '';
+        return inner;
+    }
+
+    // the host sits inside #detail-panel-inner — the page's own CSS context; a seat in <body> proves nothing
+    function seatFaceHost() {
+        const inner = panelInner('seat faces');
+        document.head.appendChild(seatFaceStyle());
+        const host = document.createElement('div');
+        host.id = 'seat-faces';
+        host.innerHTML = KIT_SEATS.map(s => `<div data-seat="${s.name}">${s.html()}</div>`).join('');
+        inner.appendChild(host);
+        return host;
+    }
+
+    // motion off: the room flip and a page-side hook (#add-root.attract) repaint the shadow mid-flight
+    function seatFaceStyle() {
+        const style = document.createElement('style');
+        style.id = 'seat-faces-style';
+        style.textContent = '#seat-faces .btn { transition: none !important; animation: none !important; }';
+        return style;
+    }
+
+    function roomFaces(host, room) {
+        return KIT_SEATS.map(seat => assertSeatFace(host, seat, room));
+    }
+
+    // the reference lands in the seat's OWN parent, never the host: a container-sized seat must not read its container's geometry as a face
+    function assertSeatFace(host, seat, room) {
+        const mine = seatNode(host, seat, room);
+        const ref = bareKitClone(mine);
+        mine.after(ref);
+        console.assert(ref.parentElement === mine.parentElement,
+            `faces(${room}): ${seat.name}'s reference shares its parent — a clone in another container reads that container's face`);
+        const mineCs = getComputedStyle(mine), refCs = getComputedStyle(ref);
+        const diff = FACE_PROPS.filter(p => mineCs[p] !== refCs[p]);
+        console.assert(diff.length === 0, `faces(${room}): ${seat.name} is the bare kit — differs on: ${diff.join(', ')}`);
+        ref.remove();
+        return mineCs.backgroundColor;
+    }
+
+    function seatNode(host, seat, room) {
+        const sel = seat.sel || '.btn';
+        const node = host.querySelector(`[data-seat="${seat.name}"] ${sel}`);
+        if (node) return node;
+        throw new Error(`faces(${room}): ${seat.name} — no \`${sel}\` in its row; the emitter drifted from KIT_SEATS`);
+    }
+
+    // .round is button.css's own shape, not a seat skin — stripping it would read the shape as a face difference
+    function bareKitClone(node) {
+        if (!node.classList.contains('btn')) throw new Error(`faces: ${node.className || '(no class)'} is not a .btn seat — the emitter dropped the kit class`);
+        const clone = node.cloneNode(true);
+        clone.className = node.classList.contains('round') ? 'btn round' : 'btn';
+        clone.removeAttribute('id');
+        clone.removeAttribute('style');
+        return clone;
+    }
+
+    // ── no page face: graph.html's inline <style> is the one kit-adjacent sheet no stylelint gate reads (phase 2); a ::pseudo-element face is invisible here
+    function checkNoPageFaces() {
+        const rules = pageStyleRules();
+        const host = seatFaceHost();
+        assertNoSeatFace(rules, host);
+        assertNoHoverTransform(rules);
+        dropFaceHost(host);
+        console.log('OK: no page face (the page sheet is geometry only, nothing lifts on hover)');
+    }
+
+    function assertNoSeatFace(rules, host) {
+        const strays = rules.filter(rule => paintsAButtonFace(rule, host));
+        console.assert(strays.length === 0,
+            `noPageFaces: the page sheet paints no face on a .btn seat — ${strays.map(r => r.selectorText).join(', ')}`);
+    }
+
+    // hover never moves: a transform inside a :hover rule is the most visible hand-drawn tell, so it is a gate
+    function assertNoHoverTransform(rules) {
+        const lifts = rules.filter(rule => rule.selectorText && rule.selectorText.includes(':hover')
+            && rule.style && [...rule.style].includes('transform'));
+        console.assert(lifts.length === 0,
+            `noPageFaces: no transform inside a :hover rule — ${lifts.map(r => r.selectorText).join(', ')}`);
+    }
+
+    // the page's OWN inline sheet, and only it: file:// refuses cssRules for every LINKED sheet, so a wider scan reads nothing
+    function pageStyleRules() {
+        const sheet = [...document.styleSheets].find(s => s.ownerNode && s.ownerNode.tagName === 'STYLE' && s.ownerNode.id !== 'seat-faces-style');
+        if (!sheet) throw new Error('noPageFaces: graph.html\'s inline <style> was not found — the scan would read nothing and pass green');
+        return flatRules(sheet.cssRules);
+    }
+
+    // a nesting-capable engine exposes an (empty) cssRules on every style rule, so "has cssRules" is not "is a group"
+    function flatRules(rules) {
+        return [...rules].flatMap(rule => (rule.cssRules && rule.cssRules.length ? [rule, ...flatRules(rule.cssRules)] : [rule]));
+    }
+
+    function paintsAButtonFace(rule, host) {
+        if (!rule.selectorText) return false;
+        return sanityKit.faceProps(rule).length > 0 && matchesASeat(rule.selectorText, host);
+    }
+
+    // a ::pseudo-element paints nothing an element can read — exempt BY NAME, never by a blanket catch
+    function matchesASeat(selector, host) {
+        if (selector.includes('::')) return false;
+        return [...host.querySelectorAll(selector)].some(el => el.classList.contains('btn'));
+    }
+
+    // ── the kit states pinned in BOTH rooms: bare kit markup, no seat class, so nothing page-side can make these pass ──
+    const KIT_STATE_PROBES = [
+        { name: 'rest', html: '<button class="btn" data-size="sm">Save</button>' },
+        { name: 'md', html: '<button class="btn">Save</button>' },
+        { name: 'dim', html: '<button class="btn" data-size="sm" disabled>codex</button>' },
+        { name: 'pressed', html: '<button class="btn" data-size="sm" aria-pressed="true">Save</button>' },
+        { name: 'pressed-off', html: '<button class="btn" data-size="sm" aria-pressed="true" disabled>codex</button>' },
+        { name: 'saved', html: '<button class="btn saved" data-size="sm">✓</button>' },
+        { name: 'dashed', html: '<button class="btn round" data-variant="dashed" data-diameter="48">+</button>' },
+        { name: 'float', html: '<button class="btn round" data-variant="float" data-diameter="48">+</button>' },
+        { name: 'dashed-float', html: '<button class="btn round" data-variant="dashed float" data-diameter="48">+</button>' },
+        { name: 'flush', html: '<button class="btn" data-variant="flush" data-tone="accent">+</button>' },
+        { name: 'circle-26', html: '<button class="btn round" data-size="xs" data-diameter="26">+</button>' },
+    ];
+
+    function checkKitStates() {
+        if (!pseudoStylesWork()) { console.log('SKIP: kit states — no pseudo styles (jsdom): skip, never fake'); return; }
+        const host = stateHost();
+        assertStateFaces(host);
+        const darkPressed = probeCs(host, 'pressed').color;
+        host.classList.add('room-light');
+        assertStateFaces(host);
+        assertRoomReInksPressed(host, darkPressed);
+        dropFaceHost(host);
+        console.log('OK: kit states (pressed · saved · dashed · float · flush · circle ladder — both rooms)');
+    }
+
+    function assertStateFaces(host) {
+        assertPressedState(host);
+        assertSavedState(host);
+        assertSlotVariants(host);
+        assertShapeVariants(host);
+    }
+
+    function stateHost() {
+        const inner = panelInner('kit states');
+        document.head.appendChild(seatFaceStyle());
+        const host = document.createElement('div');
+        host.id = 'seat-faces';
+        host.innerHTML = KIT_STATE_PROBES.map(p => `<div data-probe="${p.name}">${p.html}</div>`).join('');
+        inner.appendChild(host);
+        return host;
+    }
+
+    function probeCs(host, name) {
+        const el = host.querySelector(`[data-probe="${name}"] .btn`);
+        if (!el) throw new Error(`kit states: the ${name} probe is missing — KIT_STATE_PROBES drifted`);
+        return getComputedStyle(el);
+    }
+
+    // the toggled face re-inks ink + border + wash and touches no geometry; pressed + disabled keeps opacity 1
+    function assertPressedState(host) {
+        const rest = probeCs(host, 'rest'), on = probeCs(host, 'pressed');
+        const off = probeCs(host, 'pressed-off'), dim = probeCs(host, 'dim');
+        console.assert(on.color !== rest.color && on.borderTopColor !== rest.borderTopColor && on.backgroundColor !== rest.backgroundColor,
+            'pressed: aria-pressed re-inks ink, border and wash — the room accent, never a fill swap');
+        console.assert(on.height === rest.height && on.fontSize === rest.fontSize,
+            'pressed: geometry and voice unchanged — a toggle is a state change, not a press');
+        console.assert(off.opacity === '1' && dim.opacity === '0.45',
+            'pressed: pressed + disabled keeps opacity 1 — the selection is a fact, not an unavailable choice');
+    }
+
+    function assertSavedState(host) {
+        const rest = probeCs(host, 'rest'), saved = probeCs(host, 'saved');
+        console.assert(saved.color !== rest.color && saved.borderTopColor !== rest.borderTopColor,
+            'saved: the clean-field face re-inks — the ✓ is the label, this state is colour only');
+        console.assert(saved.backgroundColor !== rest.backgroundColor && saved.height === rest.height,
+            'saved: a whisper wash, never a second raised fill and never a new size');
+    }
+
+    // the two slot variants (dashed = "a slot not yet filled", float = "above the canvas") and their combination
+    function assertSlotVariants(host) {
+        const dashed = probeCs(host, 'dashed'), float = probeCs(host, 'float'), both = probeCs(host, 'dashed-float');
+        console.assert(dashed.borderTopStyle === 'dashed' && dashed.backgroundColor === 'rgba(0, 0, 0, 0)',
+            'dashed: the empty slot is a dashed ring with no fill');
+        console.assert(float.boxShadow !== 'none' && float.backgroundColor !== 'rgba(0, 0, 0, 0)',
+            'float: a floating seat casts the kit shadow over an opaque ground — content scrolls under it');
+        console.assert(both.borderTopStyle === 'dashed' && both.boxShadow !== 'none' && both.backgroundColor !== 'rgba(0, 0, 0, 0)',
+            'dashed+float: one seat wears both variants — the ring, the ground and the shadow');
+    }
+
+    // flush's height is content-sized, so it is proven by NOT being the ladder's fixed height (a computed height always resolves to px)
+    function assertShapeVariants(host) {
+        const flush = probeCs(host, 'flush'), circle = probeCs(host, 'circle-26');
+        console.assert(flush.borderTopWidth === '0px' && flush.borderRadius === '0px' && flush.paddingTop === '0px',
+            'flush: the absence of a corner — the parent\'s clip is the corner');
+        console.assert(flush.height !== probeCs(host, 'md').height,
+            'flush: no fixed height — the parent\'s stretch is the height');
+        console.assert(circle.height === '26px' && circle.width === '26px' && circle.borderRadius === '50%',
+            'circle ladder: data-diameter is the diameter and .round is the circle — no page skin, no padding');
+    }
+
+    function assertRoomReInksPressed(host, darkInk) {
+        console.assert(probeCs(host, 'pressed').color !== darkInk,
+            'pressed: the light room re-inks the same face — one token, two rooms (never a copied green)');
+    }
+
+    function checkSplitBusy() {
+        const btn = document.createElement('button');
+        btn.className = 'btn run-split-btn';
+        btn.dataset.runId = 'r1';
+        commitRunSplit(btn);
+        console.assert(btn.disabled && btn.classList.contains('busy') && !btn.classList.contains('splitting'),
+            'split: commit sets disabled + .busy together — the kit contract, never .splitting');
+        console.log('OK: split busy (disabled + .busy, the retired class gone)');
+    }
+
+    async function checkDangerZoneStates() {
+        const saved = nodes;
+        nodes = [seedPanelNode(), { ...seedPanelNode(), id: 'c1', parent_id: 'n1' }]; // a child → the chain seat renders
+        try { await assertDangerZoneGrammar(); } finally { nodes = saved; }
+        console.log('OK: danger zone states (arm · disarm · commit busy+disabled)');
+    }
+
+    async function assertDangerZoneGrammar() {
+        const host = dangerZoneHost();
+        const btn = host.querySelector('.delete-btn');
+        if (!(btn instanceof HTMLElement)) {
+            throw new Error('danger: the node seat does not render in the danger zone — deleteSection drifted');
+        }
+        assertDeleteArm(btn);
+        await assertDeleteCommit(host, btn);
+        host.remove();
+    }
+
+    function assertDeleteArm(btn) {
+        onDeleteClick(btn);
+        console.assert(btn.classList.contains('armed') && btn.querySelector('.delete-label').textContent === 'Confirm delete',
+            'danger: the first tap arms — .armed from the kit + the confirm label');
+        console.assert(disarmDelete() && !btn.classList.contains('armed') && !btn.classList.contains('busy'),
+            'danger: disarm clears .armed and .busy both');
+        console.assert(btn.querySelector('.delete-label').textContent === 'Delete node', 'danger: disarm restores the rest label');
+    }
+
+    function dangerZoneHost() {
+        const inner = panelInner('danger');
+        const host = document.createElement('div');
+        host.innerHTML = deleteSection(nodes[0]);
+        inner.appendChild(host);
+        bindDeleteButtons();
+        return host;
+    }
+
+    async function assertDeleteCommit(host, btn) {
+        onDeleteClick(btn); // arms
+        onDeleteClick(btn); // commits
+        assertDeleteBusy(host);
+        await new Promise(r => setTimeout(r, 0)); // let delNode settle before the suite ends
+        deletingNode = false;
+        disarmDelete();
+    }
+
+    function assertDeleteBusy(host) {
+        const all = [...host.querySelectorAll('.delete-btn')];
+        console.assert(all.length === 2 && all.every(b => b.disabled) && all.filter(b => b.classList.contains('busy')).length === 1,
+            'danger: commit disables both seats, .busy rides the clicked one alone');
+        console.assert(!document.querySelector('.deleting, .splitting'), 'danger: the retired state classes are gone from the DOM');
+    }
+
+    function stubFetch() {
+        return /** @type {typeof fetch} */ (/** @type {unknown} */ (() =>
+            Promise.resolve({ ok: true, status: 200, json: async () => ({ nodes: [], logs: [], squeeze_ops: {} }) })));
+    }
+
     $('composer-text').addEventListener('input', e => {
         const ready = e.target.value.trim().length > 0;
-        // scoped to the composer: the panel's AGENT pills share .agent-btn and
-        // own their disabled state (current agent / running lock)
+        // scoped to the composer: the panel's AGENT pills share .agent-btn and own their disabled state
         $('composer-agents').querySelectorAll('.agent-btn').forEach(b => { b.disabled = !ready; });
     });
 
@@ -4362,7 +4816,7 @@
 
     $('composer-cancel').addEventListener('click', closeComposer);
     $('composer-mcp-toggle').addEventListener('click', () => {
-        $('composer-mcp').classList.toggle('open');
+        setComposerMcp(!$('composer-mcp').classList.contains('open'));
     });
 
     document.querySelectorAll('.be-toggle').forEach(btn =>
@@ -4391,43 +4845,44 @@
         if (viewMode === 'birds') setMode('normal');
     });
 
+    if (ISOLATED_RUN || sanityRequested) { runSanityChecks(); return; }
+
     if (!instanceParam) {
         showError('Missing ?instance= parameter');
-    } else {
-        (async () => {
-            if (ISOLATED_RUN) { runSanityChecks(); return; }
-            // One door listener for panel + cells + threads (capture-phase
-            // delegation — see bubble.js: a cell's door must open the fold,
-            // not the panel).
-            OpenLoopBubble.bindExpand();
-            // One copy listener, same contract: bubble.js renders the copy
-            // button, so it owns the tap — including the execCommand fallback
-            // for insecure origins and every re-rendered/swapped-in bubble.
-            OpenLoopBubble.bindCopy(null, showError);
-            bindCanvasDismiss();
-            // Panel physics (clamp, drag, mobile sheet) live in panel.js,
-            // shared with workflow-log.html. Shared width memory:
-            // localStorage['openloop-panel-w'] is a contract with that page —
-            // both pages run the identical clamp.
-            OpenLoopPanel.initPanelResize();
-            // Width and webfont arrival both change how many lines a text
-            // paints — re-gate once geometry settles (never mid-drag).
-            document.addEventListener('openloop:panel-resized', regateBubbles);
-            if (document.fonts?.ready) document.fonts.ready.then(regateBubbles);
-            let resizeTimer = null; // rotation: panel is 100vw on mobile
-            window.addEventListener('resize', () => {
-                clearTimeout(resizeTimer);
-                resizeTimer = setTimeout(regateBubbles, 150);
-            });
-            if (localStorage.getItem('openloop-birds-eye') === 'birds') setMode('birds');
-            await loadAgents();
-            await loadInstances();
-            countdownChip = bindCountdownChip();
-            await load();
-            const params = new URLSearchParams(location.search);
-            focusFromDeepLink(params.get('node'), params.get('run'));
-        })();
+        return;
     }
+    (async () => {
+        // One door listener for panel + cells + threads (capture-phase
+        // delegation — see bubble.js: a cell's door must open the fold,
+        // not the panel).
+        OpenLoopBubble.bindExpand();
+        // One copy listener, same contract: bubble.js renders the copy
+        // button, so it owns the tap — including the execCommand fallback
+        // for insecure origins and every re-rendered/swapped-in bubble.
+        OpenLoopBubble.bindCopy(null, showError);
+        bindCanvasDismiss();
+        // Panel physics (clamp, drag, mobile sheet) live in panel.js,
+        // shared with workflow-log.html. Shared width memory:
+        // localStorage['openloop-panel-w'] is a contract with that page —
+        // both pages run the identical clamp.
+        OpenLoopPanel.initPanelResize();
+        // Width and webfont arrival both change how many lines a text
+        // paints — re-gate once geometry settles (never mid-drag).
+        document.addEventListener('openloop:panel-resized', regateBubbles);
+        if (document.fonts?.ready) document.fonts.ready.then(regateBubbles);
+        let resizeTimer = null; // rotation: panel is 100vw on mobile
+        window.addEventListener('resize', () => {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(regateBubbles, 150);
+        });
+        if (localStorage.getItem('openloop-birds-eye') === 'birds') setMode('birds');
+        await loadAgents();
+        await loadInstances();
+        countdownChip = bindCountdownChip();
+        await load();
+        const params = new URLSearchParams(location.search);
+        focusFromDeepLink(params.get('node'), params.get('run'));
+    })();
 
     // Open the node's panel and focus runId's thread once its logs land — the
     // same arrival path as the notifications deep link. Flag goes AFTER

@@ -46,7 +46,7 @@ let package = Package(
             swiftSettings: [
 //                .define("ISOLATED_RUN_DBSIZE", .when(configuration: .debug)),
 //                .define("ISOLATED_RUN_NOTIF", .when(configuration: .debug)),
-//                .define("ISOLATED_RUN_IDEAS", .when(configuration: .debug)),
+//                .define("ISOLATED_RUN_IDEAS", .when(configuration: .debug)), // folder provisioning only — the api target owns the format checks
 //                .define("ISOLATED_RUN", .when(configuration: .debug)),
             ]
         ),

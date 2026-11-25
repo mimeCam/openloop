@@ -50,13 +50,6 @@
                 font-family: var(--font-mono);
                 font-weight: 500;
             }
-            /* the machine-level engine lever — geometry only; look, glyphs and wording live in idealever.css/.js */
-            .idea-engine-btn {
-                font-family: var(--font-mono);
-                font-size: 11px;
-                line-height: 1.4;
-                background: var(--bg-secondary);
-            }
             .ideas-column {
                 max-width: 720px;
                 margin: 0 auto;
@@ -125,12 +118,6 @@
                 font-family: var(--font-mono);
                 font-size: 11px;
                 color: var(--text-faint);
-            }
-            /* the per-idea lever — geometry only; the look lives in idealever.css */
-            .idea-state-btn {
-                font-family: var(--font-mono);
-                font-size: 11px;
-                line-height: 1.4;
             }
             /* subtask strip */
             .idea-step-strip {
@@ -261,6 +248,18 @@
                 box-shadow: none;
             }
             .idea-card--paused .idea-card-text { color: var(--text-muted); }
+            /* the finished shelf — the deep --accent-green, deliberately NOT the live claim's #22c55e:
+               bright + pulsing = working, deep + still = done */
+            .idea-card--done {
+                background: rgba(22, 163, 74, 0.06);
+                border-color: rgba(22, 163, 74, 0.30);
+                border-left: 2px solid var(--accent-green);
+            }
+            .idea-card--done, .idea-card--done:hover {
+                transform: none;
+                box-shadow: none;
+            }
+            .idea-card--done .idea-card-text { color: var(--text-secondary); } /* finished ≠ dimmed: the shelf is the good news */
             .idea-slot-badge {
                 font-family: var(--font-mono);
                 font-size: 10px;
@@ -289,7 +288,11 @@
                 background: var(--bg-secondary);
                 border: 1px solid var(--border-light);
             }
-            /* the project hold — an adjacent state mark, re-inked from idealever.css's --lever-held-ink token */
+            .idea-slot-badge--done {
+                color: #15803d; /* green-700 — AA on the done wash, same figure as --running */
+                background: rgba(22, 163, 74, 0.10);
+                border: 1px solid rgba(22, 163, 74, 0.35);
+            }
             .idea-slot-badge--held {
                 color: var(--lever-held-ink);
                 background: color-mix(in srgb, var(--lever-held-ink) 8%, transparent);
@@ -328,6 +331,18 @@
                 flex-direction: column;
                 gap: 10px;
             }
+            /* the finished shelf rides the paused section's own geometry — one divider grammar, two lanes */
+            .idea-done-divider {
+                margin-top: 14px;
+                border-top: 1px solid var(--border-light);
+                padding-top: 14px;
+            }
+            .idea-done-cards {
+                margin-top: 10px;
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+            }
             /* arrival beacon seat — the skin lives in beacon.css; this room rides the desk ink */
             .idea-card--current.beacon { --beacon-rest: 0 4px 20px rgba(34, 197, 94, 0.1); } /* mirrors .idea-card--current's rest — the pulse swaps no shadow layer */
             @media (prefers-reduced-motion: reduce) {
@@ -359,7 +374,7 @@
                 Ideas
             </span>
             <span class="tag" id="queueTag" aria-live="polite"></span>
-            <button type="button" class="idea-engine-btn" id="engineBtn" hidden aria-pressed="false"></button>
+            <span id="engineBtn" class="idea-lever" hidden></span>
             <!-- the poll clock — digits aria-hidden: a per-second value must never sit in a live region (#queueTag next door is one) -->
             <button type="button" class="countdown-chip" id="refreshCountdown" aria-label="Refresh now" title="Refresh now · auto-refreshes every 30s">
                 <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>

@@ -5,8 +5,13 @@ import shared
 
 let outcomeCapWords = 500
 let minimizedCap = 512
+/// The minimizer's staged input — `IdeaExecutor.minimizeOutput` writes it, the prompt points the agent at it.
+let stagedOutputFileName = "output.md"
+/// The ask's staged history — staged only once the ledger outgrows the window; the prompt names it for the agent to open at will.
+let stagedTrailFileName = "trail.md"
 let miniSubtaskWindow = 5
 private let outcomeScan = miniSubtaskWindow * 10
+private let outcomeIndent = "   "
 
 struct Step { let text: String; let outcome: StepOutcome }
 
@@ -21,25 +26,14 @@ enum StepOutcome: Equatable {
         self = run.success ? .done(run.output) : .failed(run.output)
     }
 
-    var promptLines: String {
+    fileprivate var promptLines: String {
         switch self {
-        case .unknown:
-            "NO RECORDED OUTCOME — this run may be incomplete."
-        case .done(let text):
-            """
-            OUTCOME:
-               \(clipped(text))
-            """
-        case .failed(let text):
-            """
-            RUN FAILED:
-               \(clipped(text))
-            """
+        case .unknown: return "NO RECORDED OUTCOME — this run may be incomplete."
+        case .done(let text): return "OUTCOME:\n\(clipped(text))"
+        case .failed(let text): return "RUN FAILED:\n\(clipped(text))"
         case .minimized(let text):
-            """
-            OUTCOME (minimized):
-               \(text)
-            """
+            assert(text.notEmpty, "a saved note is never empty — MiniSubtask.note drops blank outputs")
+            return "OUTCOME (minimized):\n\(text)"
         }
     }
 }
@@ -75,15 +69,23 @@ extension MiniSubtask {
 }
 
 func recentSteps(_ idea: IdeaInfo, read: OutcomesReader) -> [Step] {
-    let window = (idea.miniSubtasks ?? []).windowed(miniSubtaskWindow)
+    let window = idea.ledger.windowed(miniSubtaskWindow)
+    assert(window.count <= miniSubtaskWindow, "the prompt trail is the window, never the full ledger")
     let recorded = window.contains { $0.needsNote } ? read(idea) : RunOutcomes.empty
-    return window.map { entry in
-        Step(
-            text: entry.task,
-            outcome: entry.note.map(StepOutcome.minimized)
-                ?? StepOutcome(recorded: recorded[entry])
-        )
-    }
+    return window.map { Step(text: $0.task, outcome: outcomeOf($0, recorded: recorded[$0])) }
+}
+
+/// The saved note first, then the entry's OWN `.failed` verdict (it outranks a contradictory run row), then the row.
+private func outcomeOf(_ entry: MiniSubtask, recorded: RecordedRun?) -> StepOutcome {
+    if let note = entry.note { return .minimized(note) }
+    if entry.result == .failed { return .failed(recordedOutput(recorded)) }
+    return StepOutcome(recorded: recorded)
+}
+
+/// A failed turn with no surviving row still says so — never a blank line.
+private func recordedOutput(_ recorded: RecordedRun?) -> String {
+    guard let recorded else { return "the run recorded no output" }
+    return recorded.output
 }
 
 func outcomes(_ idea: IdeaInfo) -> RunOutcomes {
@@ -110,10 +112,18 @@ private func historyBlock(_ steps: [Step]) -> String {
 }
 
 private func historyLine(_ n: Int, _ step: Step) -> String {
-    """
+    assert(n >= 1, "the prompt numbers steps from 1 — historyBlock adds one to its 0-based window offsets")
+    return """
     \(n). \(step.text)
-       \(step.outcome.promptLines)
+    \(indentBlock(step.outcome.promptLines))
     """
+}
+
+private func indentBlock(_ block: String) -> String {
+    assert(block.notEmpty, "an outcome always renders at least one line — an empty block leaves its step without one")
+    return block.split(separator: "\n", omittingEmptySubsequences: false)
+        .map { outcomeIndent + $0 }
+        .joined(separator: "\n")
 }
 
 private func clipped(_ text: String) -> String {
@@ -122,7 +132,10 @@ private func clipped(_ text: String) -> String {
     return "..." + words.suffix(outcomeCapWords).joined(separator: " ")
 }
 
-func subtaskPrompt(text: String, steps: [Step]) -> String {
+func subtaskPrompt(text: String, steps: [Step], trailTotal: Int? = nil) -> String {
+    assert(steps.count <= miniSubtaskWindow, "the header promises at most the last \(miniSubtaskWindow) — a longer trail makes it lie")
+    assert(trailTotal.map { $0 > steps.count } ?? true,
+           "the trail is named only when it holds more than the window — a file repeating the window adds nothing")
     return """
     You tend ONE raw idea, piece by piece. Decide the next very small piece of work for it — the useful incremental iteration (micro-task) that drives towards the idea.
 
@@ -133,10 +146,12 @@ func subtaskPrompt(text: String, steps: [Step]) -> String {
 
     RECENT MICRO-TASKS AND THEIR OUTCOMES (oldest first, at most the last \(miniSubtaskWindow)):
     \(historyBlock(steps))
-
-    Kinds of micro-task to consider: identifying or standardizing components for later reuse; extending existing functionality; adding a UI element that may be needed in the future; improving  UX or creating shared UI components; implementing a reusable algorithm that is used from multiple hot paths; maintaining hot / critical code speed & resilience; hooking a dummy UI element to real business logic. Build on what the recorded outcomes show — never repeat work an outcome confirms as finished; continuing work an outcome leaves unfinished or failed is a valid next micro-task.
+    \(trailClause(trailTotal))
+    Kinds of micro-task to consider: identifying or standardizing components for later reuse; extending existing functionality; adding a UI element that may be needed in the future; improving  UX or creating shared UI components; implementing a reusable algorithm that is used from multiple hot paths; maintaining hot / critical code speed & resilience; hooking a dummy UI element to real business logic. Build on what the recorded outcomes show — never repeat work an outcome confirms as finished; continuing work an outcome leaves unfinished or failed is a valid next micro-task; so is a recommendation an outcome hands to another scope — take it up when it is the next logical unit of work.
 
     Think of user's IDEA as final goal, achievable by hundreds of micro-tasks.
+
+    Start small: no "evaluate the project overall" or "audit every page" tasks — pick one small, concrete piece of work (any, even hypothesized); more details about the project will naturally get uncovered during the micro-task execution itself.
 
     Dont just plug something in randomly - find the next logical unit of work:
      - how does it fit with existing system?
@@ -152,11 +167,41 @@ func subtaskPrompt(text: String, steps: [Step]) -> String {
     """
 }
 
-func minimizePrompt(task: String) -> String {
-    let c = GraphStore.containerCtxDir
+/// Nil leaves the prompt exactly as it was — the clause carries its own closing blank line.
+private func trailClause(_ total: Int?) -> String {
+    guard let total else { return "" }
     return """
-    Context files (absolute paths at filesystem root, outside the working directory, read-only): @\(c)/output.md
+    THE FULL TRAIL — all \(total) micro-tasks so far, oldest first, each beside its saved note or its bare verdict (absolute path at filesystem root, outside the working directory, read-only): @\(GraphStore.containerCtxDir)/\(stagedTrailFileName) — open it only when the window above leaves you unsure whether something was already done or tried.
 
+    """
+}
+
+/// The whole ledger as the ask's staged file — numbered by ledger position, so a window step and one it dropped never share a number.
+func trailFile(_ ledger: [MiniSubtask]) -> String {
+    assert(ledger.count > miniSubtaskWindow, "the trail is staged only once it outgrows the window — a file repeating the window adds nothing")
+    return """
+    THE IDEA'S FULL MICRO-TASK TRAIL — \(ledger.count) so far, oldest first, numbered by ledger position; each beside its saved note, or its bare verdict when none was saved.
+    \(ledger.enumerated().map { trailLine($0.offset + 1, $0.element) }.joined(separator: "\n"))
+    """
+}
+
+private func trailLine(_ n: Int, _ entry: MiniSubtask) -> String {
+    let status = entry.note.map { StepOutcome.minimized($0).promptLines } ?? bareVerdict(entry.result)
+    return "\(n). \(entry.task)\n\(indentBlock(status))"
+}
+
+private func bareVerdict(_ result: MiniSubtaskResult?) -> String {
+    switch result {
+    case .ok?: return "VERDICT: ok — no note saved"
+    case .failed?: return "RUN FAILED — no note saved"
+    case nil: return "NO VERDICT — this step never landed"
+    }
+}
+
+func minimizePrompt(task: String) -> String {
+    assert(task.notEmpty, "the note names the micro-task it summarizes — an empty task leaves the verdict unreadable")
+    let ctx = GraphStore.containerCtxDir
+    return """
     You are minimizing the OUTPUT of ONE finished workflow run into a tiny status note for this idea's history.
 
     THE MICRO-TASK (what the run was asked to do):
@@ -164,11 +209,38 @@ func minimizePrompt(task: String) -> String {
     \(task)
     `
 
-    THE WORKFLOW'S OUTPUT — the full text, possibly very long: @\(c)/output.md
+    THE WORKFLOW'S OUTPUT — the full text, possibly very long (absolute paths at filesystem root, outside the working directory, read-only): @\(ctx)/\(stagedOutputFileName)
 
     Write the minimized note: plain text, no preamble, no quotes, at most \(minimizedCap) characters.
-    - If the micro-task is fully done, say so in one short line.
-    - Otherwise list ONLY the most important things the output leaves undone or broken — what the next micro-task must pick up.
+    - First line, the verdict in one short clause: `Done — <what landed>.` or `Open — <what is still missing>.`
+    - Next line, only when the output hands work to someone else — a `## Recommendations ...`, `## Handoffs ...` or a similar section, a TODO or follow-up list, an owner-tagged item — ONE handoff sentence:
+      `↳ <next concrete unit of work> — <why it matters>.`
+      The why is what breaks, what the idea loses, or what becomes possible if nobody picks it up. The next micro-task reads only this note — the sentence must stand alone - high level, no specs or details.
+    - A fully done micro-task can still hand work off: the verdict never cancels the handoff sentence. Write no handoff only when the output hands nothing to anyone — never invent one.
+    - Then, under `Remaining:`, list ONLY the most important things the output leaves undone or broken — what the next micro-task must pick up (if anything).
+    - If the cap bites, shorten the list, never the verdict or the handoff sentence.
     Never retell the output and never describe how the work was done; names and facts stay exact, the wording stays plain.
+    """
+}
+
+/// The last pass of a turn: one letter decides whether the IDEA itself is finished.
+func donePrompt(text: String, totalSteps: Int, steps: [Step]) -> String {
+    assert(totalSteps >= steps.count, "the header's total counts the whole ledger, the trail only the window")
+    return """
+    You decide ONE thing about ONE raw idea: is it fully implemented, end-to-end, in this project?
+
+    THE IDEA (verbatim, from the user):
+    `
+    \(text)
+    `
+
+    THE IDEA'S MICRO-TASKS SO FAR (\(totalSteps) total — the last \(steps.count), oldest first, each beside its status note):
+    \(historyBlock(steps))
+
+    Judge the IDEA, not the notes. A note records what one run ATTEMPTED, never what the project IS: check the project itself for what the idea asks. An idea counts as DONE only when a user can take its benefit for granted and no follow-up micro-task is left to schedule.
+
+    Reply with ONE letter and nothing else — no punctuation, no explanation, no quotes:
+    Y — fully implemented end-to-end, nothing left to schedule
+    N — anything is missing, broken, unclear or unverified; when in doubt, N
     """
 }

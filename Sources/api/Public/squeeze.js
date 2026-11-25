@@ -6,6 +6,8 @@
     const MIN_TURNS = 2;     // the server re-validates the same floor (squeezeSelection)
     const MIN_SELECT_ALL = 5;
     const POSE_LINES = 1;    // one line per turn in the pose (panel.css data-free-lines)
+    const SEAT_SM = 'data-size="sm"';   // every squeeze seat is the kit's sm pill — one size, five seats; only the go wears the accent
+    const SEAT_ACCENT_SM = 'data-tone="accent" data-size="sm"';
 
     // single-sourced so both pages say the same thing — pinned by this file's suite
     const COPY = {
@@ -72,7 +74,7 @@
             thread.filter(l => l.status === 'success' && l.summary).length >= MIN_TURNS;
     }
 
-    // The pages' waiting grammar: a working (or hand-wanting) tip holds the header's ring face and empties the tail.
+    // The pages' waiting grammar: a working (or hand-wanting) tip holds the header's busy face and empties the tail.
     function waiting(thread) {
         const tip = thread[thread.length - 1];
         return !!tip && !(tip.status === 'success' && tip.summary);
@@ -94,20 +96,19 @@
         return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3"/><path d="M8 4l4 4 4-4"/><path d="M5 12h14"/><path d="M12 21v-3"/><path d="M8 20l4-4 4 4"/></svg>`;
     }
 
-    // The under-label is CSS-visible only where space allows (panel.css hides it under 768px) — the pair earns its area.
+    // The label is CSS-visible only where space allows (panel.css hides it under 768px) — the pair earns its area.
     function btnHtml(thread) {
         const hidden = eligible(thread) ? '' : ' hidden';
-        const active = mode ? ' active' : '';
         const wait = !mode && waiting(thread);
-        const face = wait ? ' waiting disabled' : '';
         const title = mode ? 'Exit selection' : (wait ? COPY.waiting : COPY.tipEnter);
-        return `<button class="squeeze-btn${active}${face}"${hidden} aria-busy="${wait}" aria-label="${esc(title)}" title="${esc(title)}">${icon()}<span class="header-btn-label">squeeze</span><span class="squeeze-spin" aria-hidden="true"></span></button>`;
+        return `<button class="btn squeeze-btn${wait ? ' busy' : ''}" ${SEAT_SM} aria-pressed="${mode}"${hidden}${wait ? ' disabled' : ''}` +
+            ` aria-busy="${wait}" aria-label="${esc(title)}" title="${esc(title)}">${icon()}<span class="header-btn-label">squeeze</span></button>`;
     }
 
     // The reader's seat: a small centered pill right after the newest turn — where the reading ends, the squeeze begins.
     function tailHtml(thread) {
         if (mode || !eligible(thread) || waiting(thread)) return '';
-        return `<div class="squeeze-tail-row"><button class="squeeze-tail" aria-label="${esc(COPY.tipEnter)}" title="${esc(COPY.tipEnter)}">${icon()}<span>Squeeze</span></button></div>`;
+        return `<div class="squeeze-tail-row"><button class="btn squeeze-tail" ${SEAT_SM} aria-label="${esc(COPY.tipEnter)}" title="${esc(COPY.tipEnter)}">${icon()}<span>Squeeze</span></button></div>`;
     }
 
     // bubbleHtml escapes — feed firstLine raw text, never pre-escaped.
@@ -163,7 +164,7 @@
         const ids = longestStretch();
         const usable = ids.length >= MIN_TURNS;
         const title = usable ? COPY.selectAllTip(ids.length) : COPY.selectAllLock;
-        return `<button class="regen-submit squeeze-all" id="squeeze-select-all"${usable ? '' : ' disabled'} aria-label="${esc(title)}" title="${esc(title)}">${checksIcon()} ${COPY.selectAll}</button>`;
+        return `<button class="btn regen-submit squeeze-all" ${SEAT_SM} id="squeeze-select-all"${usable ? '' : ' disabled'} aria-label="${esc(title)}" title="${esc(title)}">${checksIcon()} ${COPY.selectAll}</button>`;
     }
 
     // The dock replaces the composer while the mode is on — the note placeholder is the ask, like the composer's own.
@@ -175,8 +176,8 @@
         return `<div class="squeeze-bar">` +
             `<div class="squeeze-hint" aria-live="polite">${esc(hint)}</div>` +
             selectAllHtml() +
-            `<button class="regen-submit squeeze-cancel" id="squeeze-cancel">Cancel</button>` +
-            `<button class="regen-submit squeeze-go${ready ? '' : ' disabled'}" id="squeeze-go"${ready ? '' : ' disabled'}` +
+            `<button class="btn regen-submit squeeze-cancel" ${SEAT_SM} id="squeeze-cancel">Cancel</button>` +
+            `<button class="btn regen-submit squeeze-go" ${SEAT_ACCENT_SM} id="squeeze-go"${ready ? '' : ' disabled'}` +
             ` aria-label="${esc(goTitle)}" title="${esc(goTitle)}">${icon()} Squeeze${ready ? ' ' + n : ''}</button>` +
             `<textarea id="squeeze-note" class="field" rows="2" aria-label="Steer the squeeze" placeholder="${esc(COPY.noteHint)}" autocomplete="off" spellcheck="false"></textarea></div>`;
     }
@@ -276,10 +277,10 @@
         seam.rerender(); // rows + footer re-render; the pages read isMode() in their render branches
     }
 
-    // The active flip must land even when the page's re-render had nothing to redraw.
+    // The pressed flip must land even when the page's re-render had nothing to redraw.
     function syncActive() {
         const btn = squeezeBtnEl();
-        if (btn) btn.classList.toggle('active', mode);
+        if (btn) btn.setAttribute('aria-pressed', String(mode));
     }
 
     // ── poll sync ──
@@ -309,39 +310,39 @@
         return run;
     }
 
-    function syncWaitFace(btn, wait) {
-        const title = wait ? COPY.waiting : COPY.tipEnter;
-        btn.title = title;
-        btn.setAttribute('aria-label', title);
-        btn.setAttribute('aria-busy', wait);
-        btn.classList.toggle('waiting', wait);
+    // The busy face is ONE write: .busy always rides disabled (button.css's contract) — no caller can land one without the other.
+    function setWaitFace(btn, wait) {
+        btn.disabled = wait;
+        btn.classList.toggle('busy', wait);
+        btn.title = wait ? COPY.waiting : COPY.tipEnter;
+        btn.setAttribute('aria-label', btn.title);
+        btn.setAttribute('aria-busy', String(wait));
     }
 
-    // Survives the 5s poll without a header rewrite — only the active/hidden/wait faces flip in place, never its seat.
+    // Survives the 5s poll without a header rewrite — only the pressed/hidden/wait faces flip in place, never its seat.
     function syncBtn(thread) {
         const btn = squeezeBtnEl();
         if (!btn) return;
-        btn.classList.toggle('active', mode);
+        btn.setAttribute('aria-pressed', String(mode));
         if (mode) return; // the mode stays until the user exits it
         btn.hidden = !eligible(thread);
-        const wait = waiting(thread); // the tip's wait state flips in place — the header button never re-renders
-        btn.disabled = wait;
-        syncWaitFace(btn, wait);
+        setWaitFace(btn, waiting(thread)); // the tip's wait state flips in place — the header button never re-renders
+        console.assert(btn.classList.contains('busy') === btn.disabled,
+            'squeeze: .busy and disabled travel together — the kit contract, read back off the live seat');
     }
 
     function hold() {
         console.assert(!mode, 'squeeze: hold() rides the send path — the composer exists only outside the mode');
         const btn = squeezeBtnEl();
-        if (btn && !mode) {
-            btn.disabled = true;
-            syncWaitFace(btn, true);
-        }
+        if (btn && !mode) setWaitFace(btn, true);
         const tail = document.querySelector('#thread-messages .squeeze-tail-row');
         if (tail) tail.hidden = true;
     }
 
     function squeezeBtnEl() {
-        return document.querySelector('#detail-panel-inner .squeeze-btn');
+        const btn = document.querySelector('#detail-panel-inner .squeeze-btn');
+        if (btn) console.assert(btn.classList.contains('btn'), 'squeeze: the toggle is a kit seat — a page that hand-rolls it gets no face');
+        return btn;
     }
 
     // ── binding (fresh DOM per render — the pages' own per-render convention) ──
@@ -480,19 +481,31 @@
             'pose: a summary-less row shows its dimmed first prompt line');
         console.assert(!btnHtml([sq('r1'), sq('r2')]).includes(' hidden'), 'pose: the toggle shows for a squeezable thread');
         console.assert(btnHtml([sq('r1')]).includes(' hidden'), 'pose: the toggle hides without two squeezable turns');
-        console.assert(btnHtml([sq('r1'), sq('r2')]).includes('>squeeze</span>'), 'pose: the toggle carries its under-label');
+        console.assert(btnHtml([sq('r1'), sq('r2')]).includes('>squeeze</span>'), 'pose: the toggle carries its label');
         console.log('OK: pose + toggle markup');
     }
 
-    // The wait gate: the header swaps to the spinner face (locked, aria-busy); the tail renders nothing until the tip settles.
+    // The kit flip, pinned at the source: both emitters wear .btn first, shape is data, state is an attribute.
+    function checkToggleSeat() {
+        console.assert(btnHtml([sq('r1'), sq('r2')]).includes('class="btn squeeze-btn" data-size="sm" aria-pressed="false"'),
+            'seat: the toggle is the kit\'s sm pill — pressed rides an attribute, never a page class');
+        enter();
+        console.assert(btnHtml([sq('r1'), sq('r2')]).includes('aria-pressed="true"'), 'seat: the mode is aria-pressed');
+        exit();
+        console.assert(tailHtml([sq('r1'), sq('r2')]).includes('class="btn squeeze-tail" data-size="sm"'),
+            'seat: the tail is the kit\'s sm pill');
+        console.log('OK: toggle + tail seats (the kit, pressed as data)');
+    }
+
+    // The wait gate: the header swaps to the kit's busy face (locked, aria-busy); the tail renders nothing until the tip settles.
     function checkWaitingLock() {
         const rows = [sq('r1'), sq('r2'), sq('r3', { status: 'progress' })];
         console.assert(waiting(rows) && eligible(rows), 'waiting: a working tip locks without un-eligibling the thread');
         const btn = btnHtml(rows);
-        console.assert(btn.includes(' waiting') && btn.includes(' disabled') && btn.includes('aria-busy="true"') && !btn.includes(' hidden'),
-            'waiting: the toggle swaps to the spinner face — locked, never hidden');
-        console.assert(btn.includes(esc(COPY.waiting)), 'waiting: the spinner face carries the wait title');
-        console.assert(btn.includes('squeeze-spin'), 'waiting: the ring ships in the static markup — CSS picks the face');
+        console.assert(btn.includes(' busy') && btn.includes(' disabled') && btn.includes('aria-busy="true"') && !btn.includes(' hidden'),
+            'waiting: the toggle swaps to the kit\'s busy face — locked, never hidden');
+        console.assert(btn.includes('>squeeze</span>'), 'waiting: the busy pill keeps its icon and name — the control keeps its identity');
+        console.assert(btn.includes(esc(COPY.waiting)), 'waiting: the busy face carries the wait title');
         console.assert(tailHtml(rows) === '', 'waiting: the tail renders nothing while the thread works');
         console.assert(!waiting([sq('r1'), sq('r2')]), 'waiting: a settled thread waits for nothing');
         for (const over of [{ status: 'summarizing' }, { status: 'failed' }, { summary: null }]) {
@@ -501,24 +514,24 @@
         const host = document.createElement('div'); // the header button is static DOM on workflow-log — the poll flips it in place
         host.id = 'detail-panel-inner';
         const btnEl = document.createElement('button');
-        btnEl.className = 'squeeze-btn';
+        btnEl.className = 'btn squeeze-btn';
         host.appendChild(btnEl);
         document.body.insertBefore(host, document.body.firstChild); // first in tree order — squeezeBtnEl() must find mine, never a live panel's
         syncBtn(rows);
-        console.assert(btnEl.disabled && btnEl.classList.contains('waiting') && btnEl.title === COPY.waiting &&
-            btnEl.getAttribute('aria-busy') === 'true', 'waiting: syncBtn flips the live button to the ring face');
+        console.assert(btnEl.disabled && btnEl.classList.contains('busy') && btnEl.title === COPY.waiting &&
+            btnEl.getAttribute('aria-busy') === 'true', 'waiting: syncBtn flips the live button to the kit\'s busy face');
         syncBtn([sq('r1'), sq('r2')]);
-        console.assert(!btnEl.disabled && !btnEl.classList.contains('waiting') && btnEl.title === COPY.tipEnter &&
+        console.assert(!btnEl.disabled && !btnEl.classList.contains('busy') && btnEl.title === COPY.tipEnter &&
             btnEl.getAttribute('aria-busy') === 'false', 'waiting: a settled tip restores the live button');
         host.remove();
-        console.log('OK: waiting lock (ring face · absent tail · live sync)');
+        console.log('OK: waiting lock (busy face · absent tail · live sync)');
     }
 
     function checkHold() {
         const host = document.createElement('div');
         host.id = 'detail-panel-inner';
         const btnEl = document.createElement('button');
-        btnEl.className = 'squeeze-btn';
+        btnEl.className = 'btn squeeze-btn';
         const msgs = document.createElement('div');
         msgs.id = 'thread-messages';
         const tail = document.createElement('div');
@@ -528,15 +541,15 @@
         host.appendChild(msgs);
         document.body.insertBefore(host, document.body.firstChild);
         hold();
-        console.assert(btnEl.disabled && btnEl.classList.contains('waiting') && tail.hidden,
-            'hold: the send path flips the ring face and empties the tail before any POST lands');
+        console.assert(btnEl.disabled && btnEl.classList.contains('busy') && tail.hidden,
+            'hold: the send path flips the busy face and empties the tail before any POST lands');
         msgs.innerHTML = tailHtml([sq('r1'), sq('r2')]);
         syncBtn([sq('r1'), sq('r2')]);
         const fresh = msgs.querySelector('.squeeze-tail-row');
-        console.assert(!btnEl.disabled && !btnEl.classList.contains('waiting') && fresh && !fresh.hidden,
+        console.assert(!btnEl.disabled && !btnEl.classList.contains('busy') && fresh && !fresh.hidden,
             'hold: a truth re-render restores both seats');
         host.remove();
-        console.log('OK: optimistic hold (ring at the fingertip · truth restores)');
+        console.log('OK: optimistic hold (busy at the fingertip · truth restores)');
     }
 
     // The end-of-thread pill: it shows after the newest turn only when squeezing is possible — mode, merges and waits render nothing.
@@ -545,8 +558,8 @@
         const html = tailHtml(two);
         console.assert(html.includes('squeeze-tail') && html.includes('>Squeeze</span>'),
             'tail: an eligible thread shows the pill after the last turn');
-        console.assert(html.startsWith('<div class="squeeze-tail-row"><button class="squeeze-tail"'),
-            'tail: the pill rides its own centered row');
+        console.assert(html.startsWith('<div class="squeeze-tail-row"><button class="btn squeeze-tail" data-size="sm"'),
+            'tail: the pill rides its own centered row on the kit');
         console.assert(html.includes(COPY.tipEnter), 'tail: the pill carries the enter tooltip');
         console.assert(!html.includes(' disabled'), 'tail: the live pill never renders locked');
         console.assert(tailHtml([sq('r1')]) === '', 'tail: an un-squeezable thread shows nothing');
@@ -737,6 +750,7 @@
         checkWaitingLock();
         checkGrammar();
         checkPoseMarkup();
+        checkToggleSeat();
         checkTailPill();
         checkDockStates();
         checkDraftHold();

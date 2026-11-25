@@ -278,7 +278,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     async function fetchInstances(isAutoRefresh = false) {
-        refreshIdeasEngine(); // fire-and-forget — self-guarded, paints only the toolbar chip; must ride EVEN the early return below, or an open editor stales the lever for the whole session
+        refreshIdeasEngine();
         if (isAutoRefresh && (currentInlineEditor || expandedInstances.size > 0)) {
             countdownChip.reset();
             return;
@@ -1554,52 +1554,75 @@ document.addEventListener('DOMContentLoaded', function() {
     let ideaDrafts = {};    // instance path → { text, workflowId } — saved only with a workflow choice; survives the 30s grid re-render
     let ideaWorkflows = {}; // instance path → own workflows (undefined = not fetched yet)
 
-    // ── The ideas lever (idealever.js) — one pause/play pill, machine-wide or per project ──
-    /** @typedef {{ html: (o: object) => string, mount: (el: HTMLElement, o: object) => { update: (s: { held: boolean }) => void }, alertText: (action: string, scope: string, reason: string) => string }} IdeaLeverGlobal */
+    // MARK: ideas lever
+    /** @typedef {{ html: (o: object) => string, mount: (el: HTMLElement, o: object) => { update: (s: { held: boolean }) => void, button: HTMLButtonElement }, nextAction: (btn: HTMLButtonElement) => string, alertText: (action: string, scope: string, reason: string) => string }} IdeaLeverGlobal */
     const ideaLever = /** @type {Window & { OpenLoopIdeaLever: IdeaLeverGlobal }} */ (/** @type {unknown} */ (window)).OpenLoopIdeaLever;
     if (!ideaLever) throw new Error('app: idealever.js failed to load — the ideas levers are required wiring, not an optional skin');
-    const projectLeverOpts = { scope: 'project', label: 'Ideas', identity: ideaBulbSvg };
+    const IDEAS_LABEL = 'Ideas';
+    const KIT_PILL_HEIGHT = '32px';
+    const KIT_PILL_RADIUS = '999px';
+    const KIT_PILL_BORDER = '1px';
+    const KIT_BULB_WIDTH = '14px';
+    const projectLeverOpts = { scope: 'project', label: IDEAS_LABEL };
 
-    // ── Project ideas hold — the per-cell lever: [💡 Ideas] holds/releases this project's ideas, [↗] opens the queue deep-linked to it ──
+    function assertIdeas(condition, message) {
+        if (!condition) throw new Error(message);
+    }
+
+    function machineIdeasPath(action) {
+        return action === undefined ? '/api/ideas/engine' : `/api/ideas/engine/${action}`;
+    }
+
+    function projectIdeasPath(instancePath, action) {
+        const base = `/api/instances/${encodeURIComponent(instancePath)}/ideas/engine`;
+        return action === undefined ? base : `${base}/${action}`;
+    }
+
+    async function responseReason(response) {
+        const fallback = `Server responded ${response.status}`;
+        try {
+            const body = await response.json();
+            return body && body.reason ? body.reason : fallback;
+        } catch {
+            return fallback;
+        }
+    }
+
     function getIdeasControlHtml(instance) {
-        console.assert(typeof instance.fullPath === 'string' && instance.fullPath !== '', 'getIdeasControlHtml: the lever POSTs and deep-links ride instance.fullPath (InstanceListResponse)');
-        const paused = instance.ideasPaused === true;
-        const lever = ideaLever.html({ ...projectLeverOpts, cls: 'ideas-toggle', held: paused, data: { 'instance-path': instance.fullPath } });
-        return `<span class="ideas-control${paused ? ' paused' : ''}">${lever}
-            <a class="ideas-queue-link" href="/ideas.html?instance=${encodeURIComponent(instance.fullPath)}" target="_blank" rel="noopener noreferrer"
-                title="This project's ideas in the machine-wide queue (opens in a new tab)">↗</a>
-        </span>`;
+        assertIdeas(typeof instance.fullPath === 'string' && instance.fullPath !== '',
+            'getIdeasControlHtml: instance.fullPath is required — the lever POSTs and deep-links ride it (InstanceListResponse)');
+        return ideaLever.html({
+            ...projectLeverOpts, queue: instance.fullPath, held: instance.ideasPaused === true,
+            data: { 'instance-path': instance.fullPath }
+        });
     }
 
     async function refreshProjectIdeas(btn) {
-        console.assert(Boolean(btn.dataset.instancePath), 'refreshProjectIdeas: the POST target rides as data-instance-path (getIdeasControlHtml paints it)');
-        // the split pill tints as one unit (it must tint the ↗ half too) — the wrapper is required anatomy, not optional chrome
-        const wrap = btn.closest('.ideas-control');
-        if (!(wrap instanceof HTMLElement)) throw new Error('app: the ideas lever must sit inside its .ideas-control wrapper');
+        const instancePath = btn.dataset.instancePath;
+        assertIdeas(instancePath !== undefined, 'refreshProjectIdeas: data-instance-path is missing — getIdeasControlHtml paints it');
+        const seat = btn.closest('.idea-lever');
+        assertIdeas(seat instanceof HTMLElement, 'app: the ideas lever must sit inside its own control root');
         try {
-            const response = await fetch(`/api/instances/${encodeURIComponent(btn.dataset.instancePath)}/ideas/engine`);
-            if (!response.ok) return;
+            const response = await fetch(projectIdeasPath(instancePath));
+            assertIdeas(response.ok, `project engine state unavailable (${response.status})`);
             const data = await response.json();
-            if (typeof data.paused !== 'boolean') return;
-            ideaLever.mount(btn, projectLeverOpts).update({ held: data.paused });
-            wrap.classList.toggle('paused', data.paused);
-        } catch { /* keep the last paint — the 30s cycle re-renders from the instance list */ }
+            assertIdeas(typeof data.paused === 'boolean', 'malformed project engine state');
+            ideaLever.mount(seat, { ...projectLeverOpts, queue: instancePath }).update({ held: data.paused });
+        } catch (e) {
+            console.warn('app: project ideas state refresh failed — keeping the last paint; the 30s cycle retries', e);
+        }
     }
 
     async function toggleProjectIdeas(btn) {
-        console.assert(Boolean(btn.dataset.instancePath), 'toggleProjectIdeas: the POST target rides as data-instance-path (getIdeasControlHtml paints it)');
+        const instancePath = btn.dataset.instancePath;
+        assertIdeas(instancePath !== undefined, 'toggleProjectIdeas: data-instance-path is missing — getIdeasControlHtml paints it');
         if (btn.disabled) return;
         btn.disabled = true;
-        const action = btn.getAttribute('aria-pressed') === 'true' ? 'resume' : 'pause';
+        const action = ideaLever.nextAction(btn);
         try {
-            const response = await fetch(`/api/instances/${encodeURIComponent(btn.dataset.instancePath)}/ideas/engine/${action}`, { method: 'POST' });
-            if (!response.ok) {
-                // statusText is empty over HTTP/2 — carry the server's own "reason"
-                let reason = '';
-                try { const body = await response.json(); if (body && body.reason) reason = body.reason; } catch { /* non-JSON body */ }
-                throw new Error(reason || `Server responded ${response.status}`);
-            }
-            await refreshProjectIdeas(btn); // repaint from the server — a fast second click must not read a stale aria-pressed
+            const response = await fetch(projectIdeasPath(instancePath, action), { method: 'POST' });
+            if (!response.ok) throw new Error(await responseReason(response));
+            await refreshProjectIdeas(btn);
         } catch (e) {
             alert(ideaLever.alertText(action, 'project', e instanceof Error ? e.message : String(e)));
         } finally {
@@ -1803,43 +1826,40 @@ document.addEventListener('DOMContentLoaded', function() {
         lastNotifTotal = total;
     }
 
-    // ── Ideas engine pause — the machine-level lever ("no new turns"; a turn in flight finishes) ──
-    const ideasEngineFound = document.getElementById('ideas-engine-btn');
-    if (!(ideasEngineFound instanceof HTMLButtonElement)) throw new Error('app: #ideas-engine-btn missing — the engine lever is required markup');
-    const ideasEngineBtn = ideasEngineFound; // the rebinding carries the guard-narrowed type into closures (tsc resets instanceof narrowing in functions)
-    let ideasEngineKnown = false; // unknown until the first fetch lands — the button stays hidden
-    const engineLever = ideaLever.mount(ideasEngineBtn, { scope: 'machine', label: 'Ideas' });
+    // MARK: ideas engine
+    const ideasEngineSeat = document.getElementById('ideas-engine-btn');
+    if (!(ideasEngineSeat instanceof HTMLElement)) throw new Error('app: #ideas-engine-btn missing — the engine seat is required markup');
+    let ideasEngineKnown = false;
+    const engineLever = ideaLever.mount(ideasEngineSeat, { scope: 'machine', label: IDEAS_LABEL, queue: true });
+    const ideasEngineBtn = engineLever.button;
 
     // TODO: dedicated 30 s engine-flag timer + visibilitychange refresh + BroadcastChannel('openloop-engine') cross-tab convergence — Tanya's UX spec §8.5; mount()'s update() is the subscribable entry.
     async function refreshIdeasEngine() {
         try {
             const data = await engineFlag();
             ideasEngineKnown = true;
-            ideasEngineBtn.hidden = false;
+            ideasEngineSeat.hidden = false;
             engineLever.update({ held: data.paused });
-        } catch { /* keep the last paint — the 30s cycle retries */ }
+        } catch (e) {
+            console.warn('app: ideas-engine flag refresh failed — keeping the last paint; the 30s cycle retries', e);
+        }
     }
 
     async function engineFlag() {
-        const response = await fetch('/api/ideas/engine');
-        if (!response.ok) throw new Error('engine flag unavailable');
+        const response = await fetch(machineIdeasPath());
+        assertIdeas(response.ok, 'engine flag unavailable');
         const data = await response.json();
-        if (typeof data.paused !== 'boolean') throw new Error('malformed engine flag');
+        assertIdeas(typeof data.paused === 'boolean', 'malformed engine flag');
         return data;
     }
 
     async function toggleIdeasEngine() {
         if (!ideasEngineKnown || ideasEngineBtn.disabled) return;
         ideasEngineBtn.disabled = true;
-        const action = ideasEngineBtn.getAttribute('aria-pressed') === 'true' ? 'resume' : 'pause';
+        const action = ideaLever.nextAction(ideasEngineBtn);
         try {
-            const response = await fetch(`/api/ideas/engine/${action}`, { method: 'POST' });
-            if (!response.ok) {
-                // statusText is empty over HTTP/2 — carry the server's own "reason"
-                let reason = '';
-                try { const body = await response.json(); if (body && body.reason) reason = body.reason; } catch { /* non-JSON body */ }
-                throw new Error(reason || `Server responded ${response.status}`);
-            }
+            const response = await fetch(machineIdeasPath(action), { method: 'POST' });
+            if (!response.ok) throw new Error(await responseReason(response));
             await refreshIdeasEngine();
         } catch (e) {
             alert(ideaLever.alertText(action, 'machine', e instanceof Error ? e.message : String(e)));
@@ -2275,11 +2295,15 @@ document.addEventListener('DOMContentLoaded', function() {
             return;
         }
 
-        // the per-cell ideas lever — must never fall through to the row's expand/collapse
-        const ideasToggleBtn = e.target.closest('.ideas-toggle');
+        const ideasToggleBtn = e.target.closest('.idea-lever-btn');
         if (ideasToggleBtn) {
             e.stopPropagation();
             toggleProjectIdeas(ideasToggleBtn);
+            return;
+        }
+
+        if (e.target.closest('.idea-lever-arrow')) {
+            e.stopPropagation();
             return;
         }
 
@@ -4264,7 +4288,6 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log('OK: checkIdeaCaptureRow');
     }
 
-    // The engine toolbar lever: unknown no-ops + stays hidden; paints through the shared component; a rejected POST never leaves it disabled — fetch+alert stubbed, hermetic.
     async function checkEngineToolbar() {
         const realFetch = window.fetch, realAlert = window.alert;
         let alerts = 0;
@@ -4272,20 +4295,21 @@ document.addEventListener('DOMContentLoaded', function() {
         try {
             window.fetch = () => Promise.reject(new Error('network down'));
             ideasEngineKnown = false;
-            ideasEngineBtn.hidden = true;
+            ideasEngineSeat.hidden = true;
             ideasEngineBtn.disabled = false;
             await toggleIdeasEngine();
-            console.assert(ideasEngineBtn.hidden && !ideasEngineKnown, 'engine: unknown no-ops — invisible, never POSTs');
+            console.assert(ideasEngineSeat.hidden && !ideasEngineKnown, 'engine: unknown no-ops — invisible, never POSTs');
             window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ paused: false }) });
             await refreshIdeasEngine();
-            const label = ideasEngineBtn.querySelector('.idea-lever-label');
-            console.assert(!ideasEngineBtn.hidden && label?.textContent === 'Ideas'
+            console.assert(!ideasEngineSeat.hidden && ideasEngineBtn.textContent === 'Ideas'
                 && ideasEngineBtn.getAttribute('aria-pressed') === 'false', 'engine: running paints visible + labelled');
+            console.assert(engineSeatWearsKit(), 'engine: 32px pill, one 14px bulb, one glyph pair, one door — the kit face, no page skin');
             window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ paused: true }) });
             await refreshIdeasEngine();
-            console.assert(label?.textContent === 'Ideas · paused'
-                && ideasEngineBtn.getAttribute('aria-pressed') === 'true' && ideasEngineBtn.title.includes('Click to resume'),
-            'engine: paused swaps label + aria through the one grammar');
+            console.assert(ideasEngineBtn.textContent === 'Ideas · paused'
+                && ideasEngineBtn.getAttribute('aria-pressed') === 'true' && ideasEngineBtn.title.includes('Click to resume')
+                && ideasEngineSeat.classList.contains('idea-lever--held'),
+            'engine: paused swaps label + aria + the carrier through the one grammar');
             window.fetch = () => Promise.reject(new Error('network down'));
             await toggleIdeasEngine();
             console.assert(!ideasEngineBtn.disabled && alerts === 1, 'engine: a rejected POST re-enables + alerts');
@@ -4296,35 +4320,46 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log('OK: checkEngineToolbar');
     }
 
-    // The per-cell ideas lever: split control anatomy, paint flip through the shared component, and a rejected POST never leaves it disabled — fetch+alert stubbed, hermetic.
+    /** @returns {boolean} */
+    function engineSeatWearsKit() {
+        const face = getComputedStyle(ideasEngineSeat);
+        const bulb = ideasEngineSeat.querySelector('.idea-lever-bulb');
+        return face.height === KIT_PILL_HEIGHT && face.borderTopWidth === KIT_PILL_BORDER && face.borderRadius === KIT_PILL_RADIUS
+            && ideasEngineSeat.querySelectorAll('.idea-lever-bulb').length === 1
+            && ideasEngineSeat.querySelectorAll('.idea-lever-glyph').length === 2
+            && ideasEngineSeat.querySelectorAll('.idea-lever-arrow').length === 1
+            && bulb instanceof SVGSVGElement && getComputedStyle(bulb).width === KIT_BULB_WIDTH;
+    }
+
     async function checkIdeasCellToggle() {
         const host = document.createElement('div');
         document.body.appendChild(host);
         const path = '/proj/x';
         host.innerHTML = getIdeasControlHtml({ fullPath: path, ideasPaused: false });
-        const control = host.querySelector('.ideas-control');
-        const btn = host.querySelector('.ideas-toggle');
-        const queueLink = host.querySelector('.ideas-queue-link');
-        console.assert(!!btn && !!queueLink, 'cell: the control is a toggle + a queue deep link');
-        console.assert(btn.classList.contains('idea-lever') && btn.dataset.instancePath === path
+        const seat = host.querySelector('.idea-lever');
+        const btn = host.querySelector('.idea-lever-btn');
+        const door = host.querySelector('.idea-lever-arrow');
+        console.assert(!!seat && !!btn && !!door, 'cell: the seat is ONE control — root, toggle half, door');
+        console.assert(!host.querySelector('.ideas-control') && !host.querySelector('.ideas-toggle') && !host.querySelector('.ideas-queue-link'),
+            'cell: no page wrapper, no page class — the fold left nothing behind');
+        console.assert(seat.dataset.scope === 'project' && btn.dataset.instancePath === path
             && btn.getAttribute('aria-pressed') === 'false',
-            'cell: the lever half is wired to the component; the POST target rides as data, the state as aria-pressed');
-        console.assert(queueLink.getAttribute('href') === `/ideas.html?instance=${encodeURIComponent(path)}`,
-            'cell: the deep link points at this project in the queue');
-        console.assert(!control.classList.contains('paused') && btn.textContent === 'Ideas',
-            'cell: rotating paints the plain label');
+            'cell: the POST target rides as data, the state as aria-pressed');
+        console.assert(door.getAttribute('href') === `/ideas.html?instance=${encodeURIComponent(path)}`,
+            'cell: the door deep-links this project in the queue');
+        console.assert(btn.textContent === 'Ideas' && !seat.classList.contains('idea-lever--held'), 'cell: rotating paints the plain label');
         const realFetch = window.fetch, realAlert = window.alert;
         let alerts = 0, posted = '';
         window.alert = () => { alerts += 1; };
         try {
             window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ paused: true }) });
             await refreshProjectIdeas(btn);
-            console.assert(control.classList.contains('paused') && btn.getAttribute('aria-pressed') === 'true'
+            console.assert(seat.classList.contains('idea-lever--held') && btn.getAttribute('aria-pressed') === 'true'
                 && btn.textContent === 'Ideas · held' && btn.title.includes('held'),
-                'cell: held paints amber class + label + aria + title');
+                'cell: held paints the carrier + label + aria + title');
             window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ paused: false }) });
             await refreshProjectIdeas(btn);
-            console.assert(!control.classList.contains('paused') && btn.textContent === 'Ideas', 'cell: resume paints back');
+            console.assert(!seat.classList.contains('idea-lever--held') && btn.textContent === 'Ideas', 'cell: resume paints back');
             window.fetch = (url) => { posted = url; return Promise.reject(new Error('network down')); };
             btn.disabled = false;
             await toggleProjectIdeas(btn);
@@ -4340,6 +4375,35 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         host.remove();
         console.log('OK: checkIdeasCellToggle');
+    }
+
+    function checkArrowIsolation() {
+        const realFetch = window.fetch;
+        const path = '/arrow/p';
+        const before = expandedInstances.size;
+        let posts = 0;
+        personaCache[path] = 1;
+        workflowCache[path] = 1;
+        window.fetch = () => { posts += 1; return Promise.resolve({ ok: true, json: () => Promise.resolve({}) }); };
+        const host = document.createElement('div');
+        content.appendChild(host);
+        const swallowClick = e => e.preventDefault();
+        try {
+            host.innerHTML = `<div class="instance-node" data-path="${path}"><div class="instance-row">${getIdeasControlHtml({ fullPath: path, ideasPaused: false })}</div></div>`;
+            const door = host.querySelector('.idea-lever-arrow');
+            const node = host.querySelector('.instance-node');
+            if (!(door instanceof HTMLAnchorElement) || !(node instanceof HTMLElement)) throw new Error('checkArrowIsolation: the door or its row is missing');
+            door.addEventListener('click', swallowClick);
+            door.click();
+            console.assert(!node.classList.contains('expanded') && expandedInstances.size === before, 'arrow: the door never expands the row it sits in');
+            console.assert(posts === 0, 'arrow: the door never POSTs');
+        } finally {
+            delete personaCache[path];
+            delete workflowCache[path];
+            window.fetch = realFetch;
+            host.remove();
+        }
+        console.log('OK: checkArrowIsolation');
     }
 
     // ── Sanity: search highlighting is escape-first — the text is user-typed and lands in innerHTML.
@@ -4595,6 +4659,7 @@ document.addEventListener('DOMContentLoaded', function() {
         await checkLogCopyButton();
         await checkEngineToolbar();
         await checkIdeasCellToggle();
+        checkArrowIsolation();
         console.log('All app sanity checks passed.');
     }
 

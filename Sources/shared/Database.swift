@@ -495,7 +495,7 @@ public struct LogManager {
         )
     }
 
-    static func logsDbPath(at instancePath: String) throws -> String {
+    public static func logsDbPath(at instancePath: String) throws -> String {
         FilePath(instancePath)
             .appending(Paths.dataFolderName)
             .appending("logs.db")

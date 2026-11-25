@@ -14,13 +14,17 @@ public final actor File {
     }
 
     public func write(_ data: Data) -> Bool {
-        guard let file = fopen(filePath, "w") else {
+        // "a" CREATES but never truncates: the old "w" emptied the file BEFORE the lock was taken, so a
+        // contended or failed write left a 0-byte file behind (an idea file that size is skipped by every
+        // loader — the micro-task sediment is gone). Now the old bytes survive until this write owns them.
+        guard let file = fopen(filePath, "a") else {
             assertionFailure()
             return false
         }
         defer { fclose(file) }
         // Contended LOCK_EX (two toggles from two tabs) surfaces as a thrown save error — never a debug-only trap.
         guard _lockExclusive(file) else { return false }
+        guard _truncate(file) else { return false }
 
         return data.withUnsafeBytes { p in
             fwrite(p.baseAddress, byteSize, data.count, file)
@@ -46,6 +50,16 @@ public final actor File {
 
         return read == totalSize ? data : nil
     }
+
+    // TODO: atomic replace + compare-and-swap (B4). Two things this class still cannot do:
+    //  1. a crash BETWEEN `_truncate` and the last `fwrite` leaves a partial file — the readers reject it
+    //     (`loadIdeaIfReadable` → nil) instead of seeing the previous contents. Write to `<path>.<uuid>.tmp`
+    //     and `rename()` over the target: the suffix must sit AFTER `.json5` or the loaders list it as an idea.
+    //  2. every idea writer is its own unlocked load → inspect → save, so two of them lose one write.
+    //     A `File.update { inout Data? }` that holds ONE exclusive lock across read → apply → swap is the fix.
+    //     Trap to avoid: the lock must NOT live on the target inode once `rename` is in play — a writer that
+    //     opened the old inode waits on it, then swaps ITS temp over the new contents. Take the lock on a
+    //     stable `<path>.lock` sidecar instead, so the lock survives the rename.
 
     private let filePath: String
 }
@@ -80,4 +94,11 @@ private func _lockShared(_ file: UnsafeMutablePointer<FILE>) -> Bool {
 @inline(__always)
 private func _lockExclusive(_ file: UnsafeMutablePointer<FILE>) -> Bool {
     flock(fileno(file), LOCK_EX) == 0
+}
+
+// Under the exclusive lock only: a short rewrite must leave no tail of the previous contents.
+// (O_APPEND keeps every write at EOF, so the truncated file is written from offset 0.)
+@inline(__always)
+private func _truncate(_ file: UnsafeMutablePointer<FILE>) -> Bool {
+    ftruncate(fileno(file), 0) == 0
 }

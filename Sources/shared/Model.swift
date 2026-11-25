@@ -75,29 +75,33 @@ public struct Persona: Codable {
 
 // MARK: -
 
-/// The state vocabulary — extend here; exhaustive switches downstream fail to compile until a new state earns its verdict.
+/// The state vocabulary — extend here; exhaustive switches downstream refuse to compile until a new state earns its verdict.
 public enum IdeaState: String, Codable, Sendable {
     case idle
     case running
     case paused
+    case done
 }
 
+/// The pre-`idle` vocabulary value for a rotating idea — still read, never written again.
+private let legacyActiveState = "active"
+
 public extension IdeaState {
-    /// Disk read: a missing key (or the legacy value "active") is idle; any other unknown value throws.
+    /// Disk read: a missing key (or the legacy "active") is idle; any other unknown value throws.
     static func fromDisk(_ raw: String?) throws -> IdeaState {
+        assert(IdeaState(rawValue: legacyActiveState) == nil, "the legacy value stays outside the enum — a case would shadow the migration")
         guard let raw else { return .idle }
-        switch raw {
-        case idle.rawValue, "active": return .idle
-        case running.rawValue: return .running
-        case paused.rawValue: return .paused
-        default: throw DecodingError.dataCorrupted(.init(
-            codingPath: [], debugDescription: "Unknown idea state `\(raw)`"
-        ))
+        if raw == legacyActiveState { return .idle }
+        guard let state = IdeaState(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: [], debugDescription: "Unknown idea state `\(raw)`"
+            ))
         }
+        return state
     }
 }
 
-/// One micro-task's verdict — the turn's own outcome, never the idea's (a micro-task IS the unit of work); an unknown disk VALUE throws, exactly like IdeaState.
+/// One micro-task's verdict — the turn's own outcome, never the idea's; an unknown disk VALUE throws, exactly like IdeaState.
 public enum MiniSubtaskResult: String, Codable, Sendable {
     case ok
     case failed
@@ -107,13 +111,12 @@ public extension MiniSubtaskResult {
     /// Disk read: a missing key = that turn has not landed yet; any unknown value throws.
     static func fromDisk(_ raw: String?) throws -> MiniSubtaskResult? {
         guard let raw else { return nil }
-        switch raw {
-        case ok.rawValue: return .ok
-        case failed.rawValue: return .failed
-        default: throw DecodingError.dataCorrupted(.init(
-            codingPath: [], debugDescription: "Unknown micro-task result `\(raw)`"
-        ))
+        guard let result = MiniSubtaskResult(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: [], debugDescription: "Unknown micro-task result `\(raw)`"
+            ))
         }
+        return result
     }
 }
 
@@ -143,40 +146,65 @@ public struct MiniSubtask: Codable, Equatable, Sendable {
     }
 }
 
-/// `createdAt`/`lastExecutedAt` are reference-date Doubles (unix ms only at the API edge); the `var`s are the load-modify-save writers' seats.
+/// `createdAt`/`lastExecutedAt`/`doneAt` are reference-date Doubles (unix ms only at the API edge); the `var`s are the load-modify-save writers' seats.
 public struct Idea: Codable {
     public let text: String
     public let workflowId: String
     public let createdAt: Double
     public var state: IdeaState
     public var lastExecutedAt: Double?
+    /// When the executor's done check retired the idea — the moment the idea turned `done` (nil on every other state).
+    public var doneAt: Double?
     /// The micro-tasks already worked on, oldest first — each entry its id, its text, its turn's own verdict, and the run's minimized note; the file itself is the full history.
     public var miniSubtasks: [MiniSubtask]
 
     public init(text: String, workflowId: String, createdAt: Double,
                 state: IdeaState = .idle, lastExecutedAt: Double? = nil,
-                miniSubtasks: [MiniSubtask] = []) {
+                doneAt: Double? = nil, miniSubtasks: [MiniSubtask] = []) {
         self.text = text
         self.workflowId = workflowId
         self.createdAt = createdAt
         self.state = state
         self.lastExecutedAt = lastExecutedAt
+        self.doneAt = doneAt
         self.miniSubtasks = miniSubtasks
     }
 
     private enum CodingKeys: String, CodingKey {
-        case text, workflowId, createdAt, state, lastExecutedAt, miniSubtasks
+        case text, workflowId, createdAt, state, lastExecutedAt, doneAt, miniSubtasks
     }
 
-    /// Legacy migration: missing `state` key (or the old value "active") decodes idle; missing `mini_subtasks` decodes `[]`; an entry missing its `id`, or an unknown state/result VALUE throws. The retired idea-level `last_result`/`last_error` keys are simply ignored — the decoder never reads them.
+    /// Legacy migration: missing `state` key (or the old value "active") decodes idle; missing `mini_subtasks` decodes `[]`; an entry missing its `id`, an unknown state/result VALUE, or a stamp that is not a real date throws. The retired idea-level `last_result`/`last_error` keys are simply ignored — the decoder never reads them.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         text = try c.decode(String.self, forKey: .text)
         workflowId = try c.decode(String.self, forKey: .workflowId)
-        createdAt = try c.decode(Double.self, forKey: .createdAt)
+        createdAt = try c.decodeStamp(forKey: .createdAt)
         state = try IdeaState.fromDisk(try c.decodeIfPresent(String.self, forKey: .state))
-        lastExecutedAt = try c.decodeIfPresent(Double.self, forKey: .lastExecutedAt)
+        lastExecutedAt = try c.decodeStampIfPresent(forKey: .lastExecutedAt)
+        doneAt = try c.decodeStampIfPresent(forKey: .doneAt)
         miniSubtasks = try c.decodeIfPresent([MiniSubtask].self, forKey: .miniSubtasks) ?? []
+    }
+}
+
+/// The widest instant Foundation calls a date — a stamp outside it is not "old", it is not a date at all.
+private let realDateRange = Date.distantPast.timeIntervalSinceReferenceDate...Date.distantFuture.timeIntervalSinceReferenceDate
+
+private extension KeyedDecodingContainer {
+    /// The file dialect is JSON5, so NaN/Infinity/1e300 all decode — a stamp that is not a real date throws HERE.
+    func decodeStamp(forKey key: Key) throws -> Double {
+        try checkedStamp(decode(Double.self, forKey: key), forKey: key)
+    }
+
+    func decodeStampIfPresent(forKey key: Key) throws -> Double? {
+        try decodeIfPresent(Double.self, forKey: key).map { try checkedStamp($0, forKey: key) }
+    }
+
+    private func checkedStamp(_ stamp: Double, forKey key: Key) throws -> Double {
+        guard realDateRange.contains(stamp) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [key], debugDescription: "Not a real date: \(stamp)"))
+        }
+        return stamp
     }
 }
 

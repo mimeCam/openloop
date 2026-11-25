@@ -200,7 +200,6 @@
         checkArmedButton();
         checkBindCmdEnterSubmit();
         checkBeaconIntoView();
-        console.log('All panel sanity checks passed.');
     }
 
     function checkBindCmdEnterSubmit() {
@@ -252,6 +251,8 @@
     function checkRestoreGuard() {
         console.assert(shouldRestoreSavedWidth(0)    === false, 'guard: nothing saved -> nothing restored');
         console.assert(shouldRestoreSavedWidth(null) === false, 'guard: null key -> nothing restored');
+        console.assert(shouldRestoreSavedWidth(400) === !isMobileWidth(),
+            'guard: a saved width restores on a desktop and never on a phone — ' + window.innerWidth + 'px reads ' + (isMobileWidth() ? 'phone' : 'desktop'));
         console.log('OK: restore guard (phone gate is isMobileWidth(), breakpoint ' + MOBILE_BP + 'px)');
     }
 
@@ -301,6 +302,7 @@
 
     window.OpenLoopPanel = {
         PANEL_DEFAULT_W: PANEL_DEFAULT_W,
+        MOBILE_BP: MOBILE_BP,
         isMobileWidth: isMobileWidth,
         clampPanelWidth: clampPanelWidth,
         applyPanelWidth: applyPanelWidth,

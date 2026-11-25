@@ -11,7 +11,7 @@ or a handler's Content struct:
   [ ] knowledge files get|put|delete|list (KnowledgeHandler, ** catch-all)
   [ ] instance files index (FilesHandler — @-mention source, registered instance only)
   [ ] graph nodes + run logs (GraphHandler)
-  [ ] notifications (NotificationHandler — per instance, logs.db-derived)
+  [ ] notifications (NotificationHandler — per instance, logs.db + idea-file derived)
   [ ] ideas per instance + the global queue (IdeaHandler)
 Served as text/plain by FileMiddleware — NO route is registered for it.
 Touch ANY route under /api/instances/... → update this file in the same change.
@@ -141,8 +141,8 @@ Manual runs — launch a workflow by hand, then watch it
   `ask` is optional and defaults to the workflow's saved ask.
 
 Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.html)
-  GET    /api/ideas                     → { ideas:[Idea], paused:[Idea], current:Idea?,
-                                            engine_paused:Bool,
+  GET    /api/ideas                     → { ideas:[Idea], paused:[Idea], done:[Idea],
+                                            current:Idea?, engine_paused:Bool,
                                             project_pauses:{[instancePath]:true} }
                                   engine_paused = this machine's engine-level pause
                                   flag (the /api/ideas/engine lever below).
@@ -152,7 +152,13 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   Held ideas STAY in ideas in rotation order —
                                   clients dim them by matching instance_id
                                   (/ideas.html chips them "HELD").
-                                  Every instance's ideas, joined across projects.
+                                  Every instance's ideas, joined across projects —
+                                  EXCEPT the global share's: the share is a
+                                  library, never a run target, so its ideas
+                                  never rotate and never appear in any lane
+                                  (rotationIdeas in IdeaHandler.swift owns the
+                                  rule; the executor's queueHead uses the same
+                                  one).
                                   ideas = idle ones, in FORWARD EXECUTION ORDER:
                                   ascending by (last_executed_at ?? created_at) —
                                   least-recently-touched first, so all ideas rotate.
@@ -164,9 +170,14 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   top, then ran-earlier newest first, then [0] as
                                   UP NEXT, then the never-ran recruits newest-added
                                   first. paused = out of the rotation, newest-
-                                  created first. current = the idea whose file says
+                                  created first. done = the FINISHED shelf — ideas
+                                  the executor's done check retired (state "done"),
+                                  newest-finished first, never scheduled again.
+                                  current = the idea whose file says
                                   state "running" — any machine's executor claim
-                                  (null when idle).
+                                  (null when idle). The four lists partition every
+                                  ROTATABLE idea on this machine (queued +
+                                  paused + done + running = all non-share ideas).
   GET    /api/instances/:id/ideas       → { instance_id, ideas:[Idea] } — that
                                   project's ideas only, newest-created first
   POST   /api/instances/:id/ideas       body { text, workflow_id }
@@ -182,7 +193,10 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   404 unknown). A turn already in flight finishes
                                   first; the pause sticks when it releases.
   POST   /api/instances/:id/ideas/:iid/resume → 200 empty. state := "idle" —
-                                  back in the rotation.
+                                  back in the rotation. This is also the human's
+                                  override on a DONE idea (state := "idle" +
+                                  done_at cleared): the executor retires ideas on
+                                  its own, this route is how you disagree.
   GET    /api/instances/:id/ideas/engine → { paused:Bool } — this project's
                                   ideas hold. ("engine" is a fixed word under
                                   the :iid routes above — routing resolves
@@ -242,7 +256,7 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   paused separately.
   Idea : { id, text, workflow_id, workflow_name?, created_at (unix ms),
            instance_id, state, last_executed_at? (unix ms, nil = never ran),
-           steps, mini_subtasks? }
+           done_at? (unix ms), steps, mini_subtasks? }
   steps = count of mini_subtasks on disk (the full sediment); mini_subtasks =
   ALL of them, oldest first, as {id, task, result?, output?} (nil when none) —
   the wire never withholds history; the executor's own prompt window (the
@@ -252,11 +266,13 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   the unit of work and the ONLY verdict seat: result = "ok" | "failed",
   ABSENT until that micro-task's turn lands (the in-flight entry).
   output = that run's MINIMIZED note,
-  written by a separate agent pass right after the run: a short status that
-  either says the micro-task is done or names the most important things it
-  left undone — the text the next ask reads as history. output is ABSENT
-  until that pass lands; result "ok" + no output is the resumable state
-  "run finished, note not written", so a reboot never loses a finished run.
+  written by a separate agent pass right after the run: a short status note —
+  a verdict line, then (when the run hands work to someone else) ONE
+  handoff sentence naming the owner, the next unit of work and why it
+  matters, then the most important things left undone — the text the next
+  ask reads as history. output is ABSENT until that pass lands; result "ok"
+  + no output is the resumable state "run finished, note not written", so a
+  reboot never loses a finished run.
   An unknown result VALUE fails the file's decode (extend MiniSubtaskResult).
   /ideas.html shows a failed micro-task in red — its own strip and its own
   trail row — and counts failed steps across the FULL history in its header
@@ -264,11 +280,17 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   carries no verdict. (The retired idea-level last_result/last_error keys are
   simply ignored by the decoder, so old files load unchanged.)
   state vocabulary = the IdeaState enum (Model.swift): "idle" | "running" |
-  "paused", always explicit on the wire. On disk a missing state key decodes
-  as "idle", and the legacy value "active" decodes as "idle". An unknown
-  state VALUE fails the file's decode (logged, then skipped) — to add a
-  state, extend IdeaState; the compiler then flags every switch that owes
+  "paused" | "done", always explicit on the wire. On disk a missing state key
+  decodes as "idle", and the legacy value "active" decodes as "idle". An
+  unknown state VALUE fails the file's decode (logged, then skipped) — to add
+  a state, extend IdeaState; the compiler then flags every switch that owes
   the new state a verdict.
+  done_at = when the executor's DONE CHECK retired the idea — the moment the
+  idea turned "done" (unix ms; absent on every other state, and cleared the
+  moment a resume/pause moves the idea out of "done"). "done" is terminal:
+  the idea never joins the rotation again, no further micro-task is ever
+  scheduled for it, and /ideas.html shows it on the finished shelf (green
+  card, "✓ DONE") instead of the queue.
   The executor (IdeaExecutor.swift, booted beside the api) keeps NO RAM
   state — the idea file is the single source of truth, so several computers
   sharing an instances folder pick the same facts up. Ticks every 60 s,
@@ -288,7 +310,14 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   output when there is one, else the raw outcome its workflow recorded in
   logs.db — a step with no row reads "NO RECORDED OUTCOME — this run may be
   incomplete", a row whose success flag reads false renders RUN FAILED with
-  its text, so continuing unfinished work is a legitimate next micro-task),
+  its text, so continuing unfinished work is a legitimate next micro-task;
+  a micro-task the executor itself stamped "failed" renders RUN FAILED even
+  when its row claims success — the executor's own verdict outranks the row,
+  e.g. a run whose agent finished without output; once the ledger outgrows
+  that window the WHOLE trail — every micro-task beside its saved note, or
+  its bare verdict when none was saved, numbered by ledger position — is
+  staged as a read-only /context file (trail.md) and named in the prompt for
+  the agent to open at will — the prompt itself never grows),
   append the reply to the idea file as {id, task} — a fresh UUID, verdict-less
   until its turn ends (the completed run stamps result "ok" on that same
   entry), run the
@@ -301,12 +330,39 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   notification land as any manual run's), then MINIMIZE — a separate agent
   pass (the same agent, the raw output staged in a throwaway /context file,
   MCP-free like a RUN item's summary) turns the run's output into a short
-  status note saved as that micro-task's output: either all done, or the most
-  important things left undone — the history the next ask reads. A failed or
-  interrupted pass leaves output nil and retries on the next turn; the raw
-  text stays in logs.db meanwhile. Then RELEASE flips "running"
+  status note saved as that micro-task's output: a verdict line, then — when
+  the run hands work to someone else — ONE handoff sentence naming the owner,
+  the next unit of work and why it matters, then the most important things
+  left undone — the history the next ask reads (a handed-off recommendation
+  is a valid next micro-task). A failed or interrupted pass leaves output nil
+  and retries on the next turn; the raw text stays in logs.db meanwhile.
+  Then the DONE CHECK — a third agent pass,
+  run only after a micro-task that landed "ok" (a failed run proves nothing
+  about the idea), asking one question: is the IDEA itself fully implemented,
+  end-to-end, in this project? The prompt carries the idea verbatim, the true
+  step count and the last ≤5 steps with their notes, and says in as many words
+  that the notes are a trail and not proof — the answer is about the project,
+  which the agent has at hand. The reply contract is ONE letter: `Y` = retire,
+  `N` = keep rotating. Only a clean `Y` (or `YES`; quotes/backticks/trailing
+  dots and markdown `*`/`_` — and the whitespace between them — stripped, so a
+  fenced, spaced, bold or italic `Y` still counts) retires the idea — prose
+  ("Y — but the tests are missing") is NO answer, so a wrong `done` can never
+  come from a chatty reply, and the doubt defaults to N: a wrongly retired idea
+  is lost until a human resumes it, a wrongly kept one costs one more
+  micro-task. On `Y` the executor writes
+  state "done" + done_at = now (its ONLY writer) and RELEASE leaves it alone
+  (its guard is state == "running"); on `N`, no answer, a deadline (10 min) or
+  a thrown error, the idea releases "idle" and simply rotates — the queue is
+  the retry, there is no resumable "done check pending" state, and a failed
+  done check never stamps ".failed" on a micro-task that succeeded. A pause
+  written mid-turn outranks the done check, exactly as it outranks release.
+  Then RELEASE flips "running"
   back to "idle" — a pause written mid-turn sticks. A "running" claim
-  older than 14 h is a dead executor's: any machine reclaims it.
+  older than 16 h is a dead executor's: any machine reclaims it (16 h
+  outlives the longest possible turn: 75 min settle + 1 h ask + 12 h run +
+  15 min minimize + 10 min done check = 14 h 40 m — the claim must never
+  expire under a LIVE turn, or the idea is claimed twice; the arithmetic is
+  asserted in code and pinned by a sanity check).
   Failure policy: a dead run (or the run deadline) logs a warning and stamps
   result "failed" on the micro-task's OWN mini_subtasks entry (shown in red on
   /ideas.html — the fact of the error stays visible for later investigation);
@@ -317,7 +373,8 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   (the claim stamp already moved the idea to the back); the queue is the
   retry. A turn that never claimed (a lost race, a
   pause, a share idea) stamps nothing. Global-share ideas are never
-  scheduled (the share is a library, not a run target).
+  scheduled (the share is a library, not a run target). A DONE idea is
+  terminal — never claimed, never asked, on no machine.
 
 Logs — execution history (paginated: offset, count)
   GET /api/instances/:id/logs/personas?personaId=&offset=0&count=5
@@ -613,13 +670,19 @@ notification_kinds marker row written in the same transaction as the insert
   deleted node) is still running. Unlike other DELETEs this returns 200 with
   the fresh node list — never 204.
 
-Notifications — per instance, derived from its own logs.db
-(run_ends + terminal graph_run_logs, minus notification_reads markers)
+Notifications — per instance, derived from its own state
+(run_ends + terminal graph_run_logs from logs.db, plus every retired idea
+file, minus notification_reads markers)
   GET  /api/instances/:id/notifications?limit=100 → { items:[Notification], unread_count }
   POST /api/instances/:id/notifications/:kind/:ref/read → 200 empty body
        kind ∈ workflow (ref = session) | node_run (ref = graph_run_log id) |
-              session_run (ref = graph_run_log id of a workflow follow-up)
+              session_run (ref = graph_run_log id of a workflow follow-up) |
+              idea_done (ref = "<idea id>@<retirement ms, reference-date>")
   POST /api/instances/:id/notifications/read-all   → 200 empty body
+       Clears EVERY kind, the finished shelf included. Either POST
+       provisions logs.db when the instance has a data folder at all — an
+       ack never silently no-ops (a project holding a finished idea and no
+       db can still clear its pill).
   GET  /api/instances → each instance also carries unreadNotifications
   Notification : { id (=ref), kind, instance_path, session?, workflow_id?,
     node_id?, title, prompt?, success, took?, ended_at (unix ms), read }
@@ -630,6 +693,25 @@ Notifications — per instance, derived from its own logs.db
   kind=session_run → open /workflow-log.html?instance=<instance_path>
                      &session=<session>&run=<run id> (the follow-up thread;
                      node_id = session UUID, title = workflow name)
+  kind=idea_done   → open /ideas.html?instance=<instance_path> (the queue page;
+                     the finished shelf sits under the queue). One per
+                     RETIREMENT: id = "<idea id>@<retirement ms, reference-date>",
+                     title "Idea finished", prompt = the user's raw idea text
+                     (so the filter finds it), success = true, took = absent,
+                     ended_at = the same moment in unix ms. The id keys the READ MARKER on the
+                     retirement moment, not on the idea: resume a DONE idea
+                     and the executor retires it again later → a NEW id → it
+                     dings again (a marker keyed on the idea id alone would
+                     swallow the second retirement for good). Clients treat
+                     the id as opaque and echo it back on the read POST;
+                     anything needing the bare idea id splits on "@" (the
+                     idea's own id never contains it — it is a UUID).
+                     Derived from the idea files themselves — nothing is
+                     written at retire time, so the notification cannot drift
+                     from the idea's state; a project with no logs.db yet
+                     still reports its finished ideas (everything unread —
+                     the read markers live in the db, which the first ack
+                     provisions).
   Read state changes ONLY through the two POSTs above — opening a deep link
   never marks read. No poller, no separate db — everything reads logs.db live.
   Collapsing ("latest wins"): follow-up turns on one conversation and turns

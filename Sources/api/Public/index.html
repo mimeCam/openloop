@@ -37,20 +37,26 @@
                     aria-label="Language selection"
                 >
                     <button
-                        class="lang-btn active"
+                        type="button"
+                        class="btn lang-btn"
+                        data-size="sm"
                         data-lang="en"
                         aria-label="Switch to English"
-                        aria-pressed="true"
+                        aria-pressed="false"
+                        title="English"
                     >
-                        🇬🇧
+                        <span class="btn-glyph">🇬🇧</span>
                     </button>
                     <button
-                        class="lang-btn"
+                        type="button"
+                        class="btn lang-btn"
+                        data-size="sm"
                         data-lang="fr"
                         aria-label="Passer au français"
                         aria-pressed="false"
+                        title="Français"
                     >
-                        🇫🇷
+                        <span class="btn-glyph">🇫🇷</span>
                     </button>
                 </div>
                 <a
@@ -100,30 +106,7 @@
                     </svg>
                     <span id="running-count" class="running-count" aria-live="polite">0</span>
                 </span>
-                <button
-                    id="ideas-engine-btn"
-                    class="icon-btn"
-                    hidden
-                    aria-pressed="false"
-                    title="Ideas engine"
-                >
-                    <svg
-                        viewBox="0 0 24 24"
-                        width="16"
-                        height="16"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                    >
-                        <path d="M9 18h6" />
-                        <path d="M10 22h4" />
-                        <path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z" />
-                    </svg>
-                    <!-- idealever.js mounts the play/pause glyph pair + label here (scope: machine) -->
-                </button>
+                <span id="ideas-engine-btn" class="idea-lever" hidden></span>
             </div>
             <div class="toolbar-center"></div>
             <div class="toolbar-right">

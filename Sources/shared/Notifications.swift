@@ -6,11 +6,11 @@ import SQLite
 @preconcurrency import SystemPackage
 #endif
 
-/// One notification derived from an instance's own logs.db:
-/// kind "workflow" → refId is the run session (run_ends row)
-/// kind "node_run" → refId is the graph_run_logs row id
-/// kind "session_run" → refId is the graph_run_logs row id of a workflow
-/// follow-up turn; nodeId holds the workflow session UUID
+/// Anything above this is a unix-ms figure, not the on-disk reference-date stamp.
+private let referenceDateStampCeiling = 10_000_000_000.0
+
+/// One notification derived from an instance's own state: `kind` + `refId`.
+/// "workflow" → the run session, "node_run"/"session_run" → the graph_run_logs row id, "idea_done" → the idea id.
 public struct NotificationItem: Sendable, Equatable {
 
     public let kind: String
@@ -39,12 +39,7 @@ public struct NotificationItem: Sendable, Equatable {
     }
 }
 
-/// Persisted kind discriminator for a graph run-log row (notification_kinds
-/// table in logs.db), written transactionally by the producer at run-log
-/// insert time — GraphStore.insertSessionRunLog. `graph_run_logs.node_id` is
-/// a single overloaded anchor column (node id or workflow session UUID), so
-/// the kind cannot be inferred from the id later; the marker is the source of
-/// truth. Absence of a marker means "node_run".
+/// The persisted kind of a graph run-log row; absence of a marker means "node_run".
 public struct NotificationKindMarker: Sendable, Equatable {
     public let runId: String
     public let kind: String
@@ -59,66 +54,107 @@ public struct NotificationKindMarker: Sendable, Equatable {
     }
 }
 
-/// Reads notifications straight out of the per-instance logs.db
-/// (run_ends + terminal graph_run_logs, minus notification_reads markers).
-/// No separate ledger, no poller — requests derive everything on the fly.
+/// Reads notifications straight out of the per-instance state — no ledger, no poller.
 public enum Notifications {
 
-    public static func list(limit: Int = 100, at instancePath: String) throws -> [NotificationItem] {
-        guard PathIO.isFileExistent(atPath: try LogManager.logsDbPath(at: instancePath)) else {
-            return []
+    public static func list(limit: Int = 100, at instancePath: String) async throws -> [NotificationItem] {
+        let hasDb = PathIO.isFileExistent(atPath: try LogManager.logsDbPath(at: instancePath))
+        var items: [NotificationItem] = []
+        if hasDb {
+            try LogManager.createTables(at: instancePath)
+            items += try rawItems(at: instancePath)
         }
-        try LogManager.createTables(at: instancePath)
-        var items = try rawItems(at: instancePath).sorted { $0.endedAt > $1.endedAt }
-        let readSets = try readSets(at: instancePath)
+        items += await ideaItems(at: instancePath)
+        items.sort { $0.endedAt > $1.endedAt }
+        // No db = nothing was ever marked read here (the markers live in it) — everything reads unread.
+        let readSets = hasDb ? try readSets(at: instancePath) : [:]
         for i in items.indices {
             items[i] = marked(items[i], readSets: readSets)
         }
         return Array(items.prefix(limit))
     }
 
-    public static func unreadCount(at instancePath: String) -> Int {
-        ((try? list(at: instancePath)) ?? []).filter { !$0.read }.count
+    public static func unreadCount(at instancePath: String) async -> Int {
+        var count = 0
+        for item in (try? await list(at: instancePath)) ?? [] where !item.read { count += 1 }
+        return count
     }
 
     public static func markRead(
         kind: String, refId: String, at instancePath: String
     ) throws {
-        guard PathIO.isFileExistent(atPath: try LogManager.logsDbPath(at: instancePath)) else {
-            return
-        }
-        try LogManager.createTables(at: instancePath)
+        guard try provisionMarkers(at: instancePath) else { return }
         try LogManager.markNotificationRead(kind: kind, refId: refId, at: instancePath)
     }
 
-    public static func markAllRead(at instancePath: String) throws {
-        guard PathIO.isFileExistent(atPath: try LogManager.logsDbPath(at: instancePath)) else {
-            return
+    /// "All" means all: the run rows AND the finished shelf, whose markers live nowhere else.
+    public static func markAllRead(at instancePath: String) async throws {
+        let retired = await ideaItems(at: instancePath)
+        guard try provisionMarkers(at: instancePath) else { return }
+        try LogManager.markAllNotificationsRead(at: instancePath)
+        for item in retired {
+            try LogManager.markNotificationRead(kind: item.kind, refId: item.refId, at: instancePath)
+        }
+    }
+
+    /// An ack provisions the markers' home instead of silently no-opping; false = a ghost instance, never a 500.
+    private static func provisionMarkers(at instancePath: String) throws -> Bool {
+        guard PathIO.isDirectoryExistent(atPath: Paths.objectsRoot(forInstance: instancePath).string) else {
+            return false
         }
         try LogManager.createTables(at: instancePath)
-        try LogManager.markAllNotificationsRead(at: instancePath)
+        return true
     }
 
     private static func rawItems(at instancePath: String) throws -> [NotificationItem] {
         try workflowItems(at: instancePath) + nodeRunItems(at: instancePath)
     }
 
+    /// The ideas' finished shelf, derived from the idea files — the executor's `done` state IS the event.
+    private static func ideaItems(at instancePath: String) async -> [NotificationItem] {
+        let dir = Paths.objectsRoot(forInstance: instancePath).appending("ideas")
+        guard PathIO.isDirectoryExistent(atPath: dir.string),
+              let files = try? PathIO.contentsOfDirectory(atPath: dir.string) else { return [] }
+        var items: [NotificationItem] = []
+        for file in files where file.hasSuffix(".\(json)") {
+            if let item = await ideaItem(file: file, in: dir) { items.append(item) }
+        }
+        return items
+    }
+
+    private static func ideaItem(file: String, in dir: FilePath) async -> NotificationItem? {
+        guard let idea = await FileLoader.loadIdeaIfReadable(dir.appending(file)), idea.state == .done else {
+            return nil
+        }
+        let moment = retirementMoment(of: idea)
+        return NotificationItem(
+            kind: "idea_done", refId: ideaMarkerKey(id: String(file.dropLast(".\(json)".count)), endedAt: moment),
+            workflowId: idea.workflowId, nodeId: nil, prompt: idea.text,
+            success: true, took: nil, endedAt: moment, read: false
+        )
+    }
+
+    /// The moment a retirement dings: `done_at`, else the last claim, else creation — the ideas page paints this chain.
+    private static func retirementMoment(of idea: Idea) -> Double {
+        if let doneAt = idea.doneAt { return doneAt }
+        if let lastClaim = idea.lastExecutedAt { return lastClaim }
+        return idea.createdAt
+    }
+
     private static func readSets(at instancePath: String) throws -> [String: Set<String>] {
         [
             "workflow": try LogManager.fetchReadNotificationRefs(kind: "workflow", at: instancePath),
             "node_run": try LogManager.fetchReadNotificationRefs(kind: "node_run", at: instancePath),
-            "session_run": try LogManager.fetchReadNotificationRefs(kind: "session_run", at: instancePath)
+            "session_run": try LogManager.fetchReadNotificationRefs(kind: "session_run", at: instancePath),
+            "idea_done": try LogManager.fetchReadNotificationRefs(kind: "idea_done", at: instancePath)
         ]
     }
 
     private static func marked(
         _ item: NotificationItem, readSets: [String: Set<String>]
     ) -> NotificationItem {
-        let read: Bool
-        switch readSets[item.kind] {
-        case .some(let refs): read = refs.contains(item.refId)
-        case nil: read = false // a kind readSets does not carry is unknown to this build — unread
-        }
+        // A kind readSets does not carry is unknown to this build — unread.
+        let read = readSets[item.kind]?.contains(item.refId) ?? false
         return NotificationItem(
             kind: item.kind, refId: item.refId, workflowId: item.workflowId,
             nodeId: item.nodeId, prompt: item.prompt, success: item.success,
@@ -153,11 +189,16 @@ public enum Notifications {
     }
 }
 
-// MARK: "Latest wins" collapse pipeline
+/// One id + one retirement moment = one receipt: a re-done idea is a NEW event and must ding again.
+/// TODO: expose the bare idea id as its own field once the ideas page grows the `?idea=<id>` deep link.
+/// `endedAt` is the ON-DISK reference-date stamp, so the suffix is that figure in ms — never unix ms.
+public func ideaMarkerKey(id: String, endedAt: Double) -> String {
+    assert(endedAt < referenceDateStampCeiling, "the key takes the reference-date stamp, never unix ms")
+    return "\(id)@\(Int64(endedAt * 1000))"
+}
 
-// Kind lives with the notification, not the run log: session-anchored
-// rows (workflow follow-ups) carry a persisted marker written at
-// insert time; marker-less rows are node runs.
+// MARK: "Latest wins" collapse pipeline
+// Kind lives with the notification, not the run log: session-anchored rows carry a marker, marker-less rows are node runs.
 private func item(
     for log: GraphRunLog, marker: NotificationKindMarker?
 ) -> NotificationItem {
@@ -228,14 +269,21 @@ private func endedAt(_ log: GraphRunLog) -> Double {
 
 #if ISOLATED_RUN_NOTIF
 // Isolated sanity run — toggle the (normally commented) ISOLATED_RUN_NOTIF + ISOLATED_RUN defines in Package.swift.
-public func testNotificationCollapseFeature() throws {
+#if !DEBUG
+#error("assert() compiles out under -O: this suite would print `completed` while checking nothing. Build debug (or drop the define for release).")
+#endif
+public func testNotificationCollapseFeature() async throws {
     let dir = try isolatedNotifSetup()
     defer { try? FileManager.default.removeItem(atPath: dir) }
-    try isolatedNotifOneConversationOneDing(dir)
-    try isolatedNotifRunsStaySeparate(dir)
-    try isolatedNotifReDing(dir)
-    try isolatedNotifMarkAll(dir)
-    print("OK. ISOLATED_RUN_NOTIF completed. C5.")
+    try await isolatedNotifOneConversationOneDing(dir)
+    try await isolatedNotifRunsStaySeparate(dir)
+    try await isolatedNotifReDing(dir)
+    try await isolatedNotifMarkAll(dir)
+    try await isolatedNotifIdeaDone(dir)
+    try await isolatedNotifMarkAllClearsTheShelf(dir)
+    try await isolatedNotifReDoneReDings(dir)
+    try await isolatedNotifAckWithoutDb()
+    print("OK. ISOLATED_RUN_NOTIF completed. C8.")
 }
 
 private func isolatedNotifSetup() throws -> String {
@@ -252,22 +300,23 @@ private func isolatedNotifSetup() throws -> String {
 // updateRunLog stamps the wall clock — seed sessions above it via now + offsets, or the sort hides them.
 private let isolatedNotifT0 = Date().timeIntervalSinceReferenceDate
 
-private func isolatedNotifOneConversationOneDing(_ dir: String) throws {
+private func isolatedNotifOneConversationOneDing(_ dir: String) async throws {
     for (i, at) in [10.0, 20.0, 30.0].enumerated() {
         try isolatedNotifSessionTurn("t\(i)", session: "s1", at: isolatedNotifT0 + at, dir: dir)
     }
-    let items = try Notifications.list(at: dir)
+    let items = try await Notifications.list(at: dir)
     assert(items.count == 1 && items[0].refId == "t2")
-    assert(Notifications.unreadCount(at: dir) == 1)
+    let unread = await Notifications.unreadCount(at: dir)
+    assert(unread == 1)
     print("OK. ISOLATED_RUN_NOTIF C1: 3 turns on one session → 1 item (t2), unread=1.")
 }
 
-private func isolatedNotifRunsStaySeparate(_ dir: String) throws {
+private func isolatedNotifRunsStaySeparate(_ dir: String) async throws {
     for i in 0...1 {
         try isolatedNotifNodeTurn("r\(i)", root: "r\(i)", dir: dir)
         try isolatedNotifNodeTurn("r\(i)a", root: "r\(i)", dir: dir)
     }
-    let runs = try Notifications.list(at: dir).filter { $0.kind == "node_run" }
+    let runs = try await Notifications.list(at: dir).filter { $0.kind == "node_run" }
     assert(
         runs.count == 2 && runs.allSatisfy { $0.refId.hasSuffix("a") },
         "got \(runs.map { "\($0.refId)@\($0.endedAt)" })"
@@ -275,23 +324,112 @@ private func isolatedNotifRunsStaySeparate(_ dir: String) throws {
     print("OK. ISOLATED_RUN_NOTIF C2: 2 Runs of one node → 2 items, one per Run.")
 }
 
-private func isolatedNotifReDing(_ dir: String) throws {
-    try Notifications.markAllRead(at: dir)
-    assert(Notifications.unreadCount(at: dir) == 0)
+private func isolatedNotifReDing(_ dir: String) async throws {
+    try await Notifications.markAllRead(at: dir)
+    let cleared = await Notifications.unreadCount(at: dir)
+    assert(cleared == 0)
     try isolatedNotifSessionTurn("t3", session: "s1", at: isolatedNotifT0 + 60, dir: dir)
-    let top = try Notifications.list(at: dir).first
+    let top = try await Notifications.list(at: dir).first
     assert(top?.refId == "t3" && top?.read == false, "top = \(String(describing: top?.refId))")
-    assert(Notifications.unreadCount(at: dir) == 1)
+    let reDinged = await Notifications.unreadCount(at: dir)
+    assert(reDinged == 1)
     print("OK. ISOLATED_RUN_NOTIF C3: all read → new turn re-dings the ONE card (t3).")
 }
 
-private func isolatedNotifMarkAll(_ dir: String) throws {
-    try Notifications.markAllRead(at: dir)
-    assert(Notifications.unreadCount(at: dir) == 0)
+private func isolatedNotifMarkAll(_ dir: String) async throws {
+    try await Notifications.markAllRead(at: dir)
+    let clearedAgain = await Notifications.unreadCount(at: dir)
+    assert(clearedAgain == 0)
     try isolatedNotifSessionTurn("u1", session: "s2", at: isolatedNotifT0 + 70, dir: dir)
-    let unread = try Notifications.list(at: dir).filter { !$0.read }
+    let unread = try await Notifications.list(at: dir).filter { !$0.read }
     assert(unread.count == 1 && unread[0].refId == "u1")
     print("OK. ISOLATED_RUN_NOTIF C4: markAllRead holds; 2nd conversation → 1 new unread.")
+}
+
+/// A retired idea is its own notification, keyed on its retirement moment — see `ideaMarkerKey`.
+private func isolatedNotifIdeaDone(_ dir: String) async throws {
+    try await Notifications.markAllRead(at: dir) // C4 leaves one ding — clear the board so the count below is this check's
+    try FileManager.default.createDirectory(
+        atPath: dir + "/.openloop/ideas", withIntermediateDirectories: true
+    )
+    let ideas = FilePath(dir).appending(".openloop/ideas")
+    let doneAt = isolatedNotifT0 + 80
+    try await FileLoader.saveIdea(
+        Idea(text: "nightly dark-mode", workflowId: "wf", createdAt: 1, state: .done, doneAt: doneAt),
+        at: ideas.appending("retired.\(json)")
+    )
+    try await FileLoader.saveIdea(
+        Idea(text: "still rotating", workflowId: "wf", createdAt: 1, state: .idle),
+        at: ideas.appending("live.\(json)")
+    )
+    let items = try await Notifications.list(at: dir).filter { $0.kind == "idea_done" }
+    let key = ideaMarkerKey(id: "retired", endedAt: doneAt)
+    assert(items.count == 1 && items[0].refId == key && items[0].prompt == "nightly dark-mode"
+           && items[0].success && abs(items[0].endedAt - doneAt) < 0.001,
+           "only the DONE idea dings, keyed on its retirement moment — got \(items)")
+    let dings = await Notifications.unreadCount(at: dir)
+    assert(dings == 1, "a finished idea counts as one unread ding")
+    try Notifications.markRead(kind: "idea_done", refId: key, at: dir)
+    let read = try await Notifications.list(at: dir).filter { $0.kind == "idea_done" }
+    assert(read.count == 1 && read[0].read, "the read marker lands on the composite key")
+    print("OK. ISOLATED_RUN_NOTIF C5: a DONE idea is a notification (unread → read, keyed on its moment).")
+}
+
+/// "Mark all read" clears the finished shelf too — the button says ALL.
+private func isolatedNotifMarkAllClearsTheShelf(_ dir: String) async throws {
+    let ideas = FilePath(dir).appending(".openloop/ideas")
+    try await FileLoader.saveIdea(
+        Idea(text: "second retirement", workflowId: "wf", createdAt: 1, state: .done, doneAt: isolatedNotifT0 + 90),
+        at: ideas.appending("second.\(json)")
+    )
+    let before = await Notifications.unreadCount(at: dir)
+    assert(before == 1, "one fresh retirement = one unread ding, got \(before)")
+    try await Notifications.markAllRead(at: dir)
+    let after = await Notifications.unreadCount(at: dir)
+    assert(after == 0, "mark-all clears the idea_done row as well — got \(after) unread")
+    try await FileLoader.saveIdea(
+        Idea(text: "third retirement", workflowId: "wf", createdAt: 1, state: .done, doneAt: isolatedNotifT0 + 95),
+        at: ideas.appending("third.\(json)")
+    )
+    let later = await Notifications.unreadCount(at: dir)
+    assert(later == 1, "a retirement AFTER mark-all still dings — the bulk marker never pre-marks the future")
+    print("OK. ISOLATED_RUN_NOTIF C5b: mark-all clears the shelf; a later retirement still dings.")
+}
+
+/// `resume` clears `done_at` and the next `Y` stamps a new one — the second retirement must re-ding.
+private func isolatedNotifReDoneReDings(_ dir: String) async throws {
+    try await Notifications.markAllRead(at: dir) // C5b leaves one ding
+    let fp = FilePath(dir).appending(".openloop/ideas/retired.\(json)")
+    try await FileLoader.saveIdea( // what POST .../resume writes: back in the rotation, no stamp
+        Idea(text: "nightly dark-mode", workflowId: "wf", createdAt: 1, state: .idle), at: fp)
+    let again = isolatedNotifT0 + 99
+    try await FileLoader.saveIdea( // ...and retired a second time, with a NEW stamp
+        Idea(text: "nightly dark-mode", workflowId: "wf", createdAt: 1, state: .done, doneAt: again), at: fp)
+    let dings = try await Notifications.list(at: dir).filter { $0.kind == "idea_done" && !$0.read }
+    assert(dings.count == 1 && dings[0].refId == ideaMarkerKey(id: "retired", endedAt: again),
+           "a re-done idea re-dings — got \(dings.map(\.refId))")
+    print("OK. ISOLATED_RUN_NOTIF C5c: a re-done idea re-dings (no marker outlives its retirement).")
+}
+
+/// A project can hold a finished idea and no logs.db at all — its ack must provision the markers' home.
+private func isolatedNotifAckWithoutDb() async throws {
+    let dir = NSTemporaryDirectory() + "openloop-isolated-notif-nodb-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let ideas = FilePath(dir).appending(".openloop/ideas")
+    try FileManager.default.createDirectory(atPath: ideas.string, withIntermediateDirectories: true)
+    try await FileLoader.saveIdea(
+        Idea(text: "no runs here", workflowId: "wf", createdAt: 1, state: .done, doneAt: isolatedNotifT0 + 100),
+        at: ideas.appending("lonely.\(json)")
+    )
+    let db = FilePath(try LogManager.logsDbPath(at: dir))
+    assert(!PathIO.isFileExistent(atPath: db.string), "fixture: no db, ever")
+    let unread = await Notifications.unreadCount(at: dir)
+    assert(unread == 1, "the retirement dings even with no db")
+    try await Notifications.markAllRead(at: dir)
+    assert(PathIO.isFileExistent(atPath: db.string), "the ack provisioned the db")
+    let cleared = await Notifications.unreadCount(at: dir)
+    assert(cleared == 0, "the shelf cleared — got \(cleared) unread")
+    print("OK. ISOLATED_RUN_NOTIF C5d: a db-less project can still ack its finished ideas.")
 }
 
 private func isolatedNotifSessionTurn(

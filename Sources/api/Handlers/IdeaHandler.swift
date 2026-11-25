@@ -20,7 +20,7 @@ struct IdeaHandler: Sendable {
         var all: [IdeaInfo] = []
         var heldProjects: [String: Bool] = [:]
         for instancePath in try await req.knownInstancePaths() {
-            let ideas = try await collectIdeas(at: instancePath, logger: req.logger)
+            let ideas = rotationIdeas(try await collectIdeas(at: instancePath, logger: req.logger))
             all += ideas
             if ideas.notEmpty, await IdeaExecutor.projectIdeasPaused(at: instancePath) {
                 heldProjects[instancePath] = true
@@ -28,10 +28,11 @@ struct IdeaHandler: Sendable {
         }
         let queue = queueOrder(all)
         let paused = pausedIdeas(all)
+        let done = doneIdeas(all)
         let running = all.filter { $0.state == .running }
-        assert(queue.count + paused.count + running.count == all.count,
-               "every idea is queued, paused, or running")
-        return IdeaQueueResponse(ideas: queue, paused: paused, current: running.first,
+        assert(queue.count + paused.count + done.count + running.count == all.count,
+               "every idea is queued, paused, done, or running")
+        return IdeaQueueResponse(ideas: queue, paused: paused, done: done, current: running.first,
                                  enginePaused: await IdeaExecutor.enginePaused(),
                                  projectPauses: heldProjects)
     }
@@ -55,6 +56,7 @@ struct IdeaHandler: Sendable {
         try await setState(req: req, .idle)
     }
 
+    /// TODO: refuse the ILLEGAL moves with 409 — resume on `running`, pause on `done`; the UI never offers them, the API does.
     private func setState(req: Request, _ state: IdeaState) async throws -> Response {
         let instancePath = try await req.validatedInstancePath()
         let ideaId = try req.routeParam("iid")
@@ -64,6 +66,7 @@ struct IdeaHandler: Sendable {
             throw Abort(.notFound, reason: "No idea `\(ideaId)` at this instance")
         }
         fresh.state = state
+        fresh.doneAt = nil // leaving `done` (a resume, or a pause) retires the stamp — the state is the fact
         try await FileLoader.saveIdea(fresh, at: fp)
         return Response(status: .ok)
     }
@@ -105,6 +108,15 @@ struct IdeaHandler: Sendable {
 
     // MARK: - The queue contract
 
+    /// The global share is a library, never a run target — ONE owner of that rule for the engine and the UI.
+    func rotationIdeas(_ ideas: [IdeaInfo]) -> [IdeaInfo] {
+        ideas.filter { !Self.isShareIdea($0) }
+    }
+
+    static func isShareIdea(_ idea: IdeaInfo) -> Bool {
+        FilePath(idea.instanceId) == Paths.globalShareRoot
+    }
+
     func queueOrder(_ ideas: [IdeaInfo]) -> [IdeaInfo] {
         ideas.filter { inRotation($0.state) }
             .sorted { (queueKey($0), $0.id) < (queueKey($1), $1.id) }
@@ -115,6 +127,18 @@ struct IdeaHandler: Sendable {
             .sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
     }
 
+    /// The finished shelf, newest-finished first. Internal, not private: the executor's sanity suite pins its order.
+    func doneIdeas(_ ideas: [IdeaInfo]) -> [IdeaInfo] {
+        ideas.filter { $0.state == .done }
+            .sorted { (doneKey($0), $0.id) > (doneKey($1), $1.id) }
+    }
+
+    /// The retirement moment, else creation — an idea retired before the stamp existed has only that moment.
+    private func doneKey(_ idea: IdeaInfo) -> Int64 {
+        idea.doneAt ?? idea.createdAt
+    }
+
+    /// The rotation's order: least recently served first — an idea that never ran is served by its creation time.
     private func queueKey(_ idea: IdeaInfo) -> Int64 {
         idea.lastExecutedAt ?? idea.createdAt
     }
@@ -158,10 +182,12 @@ struct IdeaHandler: Sendable {
     }
 
     private func info(file: String, idea: Idea, wfNames: [String: String], at instancePath: String) -> IdeaInfo {
-        IdeaInfo(id: String(file.dropLast(".\(json)".count)), text: idea.text,
+        assert(idea.state == .done || idea.doneAt == nil, "done_at rides only on a done idea — the wire promises it")
+        return IdeaInfo(id: String(file.dropLast(".\(json)".count)), text: idea.text,
                  workflowId: idea.workflowId, workflowName: wfNames[idea.workflowId],
                  createdAt: idea.createdAt.refToUnixMs, instanceId: instancePath,
                  state: idea.state, lastExecutedAt: idea.lastExecutedAt.map { $0.refToUnixMs },
+                 doneAt: idea.doneAt.map { $0.refToUnixMs },
                  steps: idea.miniSubtasks.count,
                  miniSubtasks: idea.miniSubtasks.isEmpty ? nil : idea.miniSubtasks)
     }
@@ -202,7 +228,7 @@ struct IdeaHandler: Sendable {
 private func inRotation(_ state: IdeaState) -> Bool {
     switch state {
     case .idle: return true
-    case .running, .paused: return false
+    case .running, .paused, .done: return false
     }
 }
 
@@ -216,8 +242,16 @@ extension IdeaHandler {
         var instanceId: String
         var state: IdeaState
         var lastExecutedAt: Int64?
+        /// When the done check retired the idea (unix ms) — present on a `done` idea only.
+        var doneAt: Int64?
         var steps: Int
         var miniSubtasks: [MiniSubtask]?
+
+        /// The idea's micro-task ledger: nil on the wire means "none recorded yet", never "unknown".
+        var ledger: [MiniSubtask] {
+            guard let miniSubtasks else { return [] }
+            return miniSubtasks
+        }
 
         enum CodingKeys: String, CodingKey {
             case id, text, state, steps
@@ -226,6 +260,7 @@ extension IdeaHandler {
             case createdAt = "created_at"
             case instanceId = "instance_id"
             case lastExecutedAt = "last_executed_at"
+            case doneAt = "done_at"
             case miniSubtasks = "mini_subtasks"
         }
     }
@@ -243,12 +278,13 @@ extension IdeaHandler {
     struct IdeaQueueResponse: Content, Sendable {
         var ideas: [IdeaInfo]
         var paused: [IdeaInfo]
+        var done: [IdeaInfo]
         var current: IdeaInfo?
         var enginePaused: Bool
         var projectPauses: [String: Bool]
 
         enum CodingKeys: String, CodingKey {
-            case ideas, paused, current
+            case ideas, paused, done, current
             case enginePaused = "engine_paused"
             case projectPauses = "project_pauses"
         }
@@ -287,6 +323,9 @@ extension IdeaHandler {
 
 #if ISOLATED_RUN_IDEAS
 // Isolated sanity run — enable via the ISOLATED_RUN_IDEAS + ISOLATED_RUN defines in Package.swift.
+#if !DEBUG
+#error("assert() compiles out under -O: this suite would print `completed` while checking nothing. Build debug (or drop the define for release).")
+#endif
 private let unixMsAtReferenceDate: Int64 = 978_307_200_000
 
 private func isolatedSanitySeedWorkflow(at dir: String) {
@@ -325,13 +364,15 @@ private func isolatedSanityCheckModelRoundtrip(dir: String) async throws {
         .write(toFile: active.string, atomically: true, encoding: .utf8)
     let migrated = try await FileLoader.loadIdeaAtPath(active)
     assert(migrated.state == .idle, "the legacy value `active` decodes idle")
-    for state in [IdeaState.paused, .running] {
+    for state in [IdeaState.paused, .running, .done] {
         let fresh = FilePath(dir).appending("fresh-\(state.rawValue).\(json)")
         try await FileLoader.saveIdea(
-            Idea(text: "t", workflowId: "w", createdAt: 1, state: state, lastExecutedAt: 2), at: fresh
+            Idea(text: "t", workflowId: "w", createdAt: 1, state: state, lastExecutedAt: 2,
+                 doneAt: state == .done ? 3 : nil), at: fresh
         )
         let back = try await FileLoader.loadIdeaAtPath(fresh)
         assert(back.state == state && back.lastExecutedAt == 2, "\(state.rawValue) survives the save/load trip")
+        assert(back.doneAt == (state == .done ? 3 : nil), "done_at rides only on a done idea — got \(String(describing: back.doneAt))")
     }
     assert(old.miniSubtasks.isEmpty, "a legacy idea has no micro-tasks yet")
     let failed = FilePath(dir).appending("failed.\(json)")
@@ -373,7 +414,7 @@ private func isolatedSanityCheckModelRoundtrip(dir: String) async throws {
     } catch { /* desired: entries without ids cannot pair with their run rows */ }
     let wire = try JSONEncoder().encode(IdeaInfo(
         id: "i", text: "t", workflowId: "w", workflowName: nil, createdAt: 1,
-        instanceId: "/p", state: .idle, lastExecutedAt: nil,
+        instanceId: "/p", state: .idle, lastExecutedAt: nil, doneAt: nil,
         steps: 2, miniSubtasks: [MiniSubtask(id: "w1", task: "did one", result: .ok, output: "all done"),
                                  MiniSubtask(id: "w2", task: "boom", result: .failed)]))
     guard let json = String(data: wire, encoding: .utf8) else {
@@ -416,22 +457,32 @@ private func isolatedSanityAssertScheduledRejected(_ h: IdeaHandler, dir: String
     catch { assertionFailure("wrong error for scheduled workflow: \(error)") }
 }
 
-private func sanityInfo(_ id: String, _ created: Int64, _ last: Int64?, _ state: IdeaState = .idle) -> IdeaInfo {
+private func sanityInfo(_ id: String, _ created: Int64, _ last: Int64?, _ state: IdeaState = .idle,
+                        doneAt: Int64? = nil) -> IdeaInfo {
     IdeaInfo(id: id, text: "t", workflowId: "w", workflowName: nil, createdAt: created,
-             instanceId: "/p", state: state, lastExecutedAt: last, steps: 0, miniSubtasks: nil)
+             instanceId: "/p", state: state, lastExecutedAt: last, doneAt: doneAt,
+             steps: 0, miniSubtasks: nil)
 }
 
 private func isolatedSanityCheckQueueOrder(_ h: IdeaHandler) {
     let a = sanityInfo("a", 100, nil), b = sanityInfo("b", 200, 500), c = sanityInfo("c", 300, 400)
     let p = sanityInfo("p", 50, nil, .paused)
     let r = sanityInfo("r", 60, nil, .running)
-    let all = [b, p, a, c, r]
-    assert(h.queueOrder(all).map(\.id) == ["a", "c", "b"], "ascending (last ?? created), paused/running excluded")
+    let d = sanityInfo("d", 70, nil, .done, doneAt: 900)
+    let all = [b, p, a, c, r, d]
+    assert(h.queueOrder(all).map(\.id) == ["a", "c", "b"], "ascending (last ?? created), paused/done/running excluded")
     assert(h.pausedIdeas(all).map(\.id) == ["p"], "paused ideas land in their own list")
-    let done = sanityInfo("a", 100, 999)
-    let rotated = h.queueOrder([done, b, c])
+    assert(h.doneIdeas(all).map(\.id) == ["d"], "a DONE idea lands on the finished shelf, never in the rotation")
+    let finished = sanityInfo("a", 100, 999)
+    let rotated = h.queueOrder([finished, b, c])
     assert(rotated.map(\.id) == ["c", "b", "a"], "fresh completion drops to the rotation's top")
     assert(rotated[0].id == "c" && rotated[2].id == "a", "rendered [2] = just-finished, [3] = ran before it")
-    print("OK. ISOLATED_RUN_IDEAS (api) C3: queue order contract (rotation + paused).")
+    let share = IdeaInfo(id: "lib", text: "t", workflowId: "w", workflowName: nil, createdAt: 1,
+                         instanceId: Paths.globalShareRoot.string, state: .idle, lastExecutedAt: nil,
+                         doneAt: nil, steps: 0, miniSubtasks: nil)
+    assert(h.rotationIdeas([share, b]).map(\.id) == ["b"],
+           "a share idea never enters the rotation — the UI must not paint an unclaimable UP NEXT")
+    assert(IdeaHandler.isShareIdea(share) && !IdeaHandler.isShareIdea(b), "one predicate owns the share rule")
+    print("OK. ISOLATED_RUN_IDEAS (api) C3: queue order contract (rotation + paused + done + the share gate).")
 }
 #endif

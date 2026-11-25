@@ -14,6 +14,7 @@ private enum NotificationKind: String {
     case workflow
     case nodeRun = "node_run"
     case sessionRun = "session_run"
+    case ideaDone = "idea_done"
 }
 
 // Per-instance: everything derives from the instance's own logs.db.
@@ -25,7 +26,7 @@ struct NotificationHandler: Sendable {
     func list(req: Request) async throws -> NotificationsResponse {
         let instancePath = try req.routeParam("id")
         let limit = min(req.query[Int.self, at: "limit"] ?? defaultNotificationLimit, maxNotificationLimit)
-        let items = try Notifications.list(limit: limit, at: instancePath)
+        let items = try await Notifications.list(limit: limit, at: instancePath)
         return NotificationsResponse(
             items: try await contents(for: items, at: instancePath),
             unreadCount: items.filter { !$0.read }.count
@@ -44,7 +45,7 @@ struct NotificationHandler: Sendable {
     }
 
     func markAllRead(req: Request) async throws -> Response {
-        try Notifications.markAllRead(at: try req.routeParam("id"))
+        try await Notifications.markAllRead(at: try req.routeParam("id"))
         return Response(status: .ok)
     }
 
@@ -72,7 +73,7 @@ private extension NotificationHandler {
             prompt: n.prompt,
             success: n.success,
             took: n.took,
-            endedAt: unixMs(n.endedAt),
+            endedAt: n.endedAt.refToUnixMs,
             read: n.read
         )
     }
@@ -85,7 +86,7 @@ private extension NotificationHandler {
         switch kind {
         case .workflow: return n.refId
         case .sessionRun: return n.nodeId
-        case .nodeRun: return nil
+        case .nodeRun, .ideaDone: return nil
         }
     }
 
@@ -96,6 +97,8 @@ private extension NotificationHandler {
             return try nodeAgent(n.nodeId, at: instancePath) ?? "node"
         case .workflow, .sessionRun:
             return await workflowName(n.workflowId, at: instancePath) ?? n.workflowId ?? "workflow"
+        case .ideaDone:
+            return "Idea finished" // the headline names the event; the idea's own text rides the prompt slot
         }
     }
 
@@ -115,9 +118,6 @@ private extension NotificationHandler {
         return (try? await FileLoader.loadWorkflowAtPath(fp))?.name
     }
 
-    func unixMs(_ refInterval: Double) -> Int64 {
-        Int64(Date(timeIntervalSinceReferenceDate: refInterval).timeIntervalSince1970 * 1000)
-    }
 }
 
 extension NotificationHandler {

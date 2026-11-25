@@ -13,6 +13,18 @@
     let personaIndex     = new Map();
     const ZOOM_STEPS    = [0.25, 0.50, 0.75, 1.00, 1.25, 1.50];
     const ISOLATED_RUN  = false;
+    const sanityRequested = new URLSearchParams(window.location.search).has('sanity');
+    /** @typedef {{ COPY: { retry: string, turnDel: { rest: string, armed: string, busy: string }, hint: { progress: string, summarizing: string, failed: string, noSummary: string } },
+     * panelCloseHtml: () => string, threadCloseHtml: () => string, composerHtml: (prefix: string) => string, hintHtml: (text: string) => string,
+     * failedHtml: (prefix: string) => string, seedHtml: (prefix: string) => string,
+     * footerPose: (prefix: string, state: { tip?: { id: string, status: string, summary?: string | null } | null, busy?: string | null,
+     *     seed?: boolean, seedInFlight?: boolean }) => { key: string, html: string },
+     * summaryEditHtml: (runId: string, hasSummary: boolean) => string,
+     * summaryUpdateHtml: (prefix: string) => string, turnDelHtml: (runId: string, title: string, busy: boolean) => string,
+     * dockHtml: (inner: string) => string, runSanityChecks: () => void }} SeatsKit */
+    const SEAT_PREFIX = 'thread';
+    const seats = /** @type {Window & { OpenLoopSeats: SeatsKit }} */ (/** @type {unknown} */ (window)).OpenLoopSeats;
+    if (!seats) throw new Error('workflow-log: seats.js failed to load — the shared seats are required wiring, not an optional skin');
     // Panel physics (clamp, drag, mobile sheet) live in panel.js,
     // shared with graph.html via window.OpenLoopPanel.
     /** @typedef {{ ago: (unixMs: number) => string, fmtDur: (seconds: number | null | undefined) => string }} OpenLoopAgeKit */
@@ -24,6 +36,9 @@
     /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number }} RunTimerKit */
     const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
     if (!runTimerKit) throw new Error('workflow-log: runtimer.js failed to load — the run timer is required wiring, not an optional skin');
+    /** @typedef {{ run: Function, checkViewport: Function, mode: Function, faceProps: Function, mustFind: Function, FACE_PROPS: string[] }} SanityKit */
+    const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
+    if (!sanityKit) throw new Error('workflow-log: sanity.js failed to load — the mirror is required wiring, not an optional skin');
 
     // ── Follow-up thread state (the panel's second, exclusive mode) ─────────
     let instanceParam     = null;   // set in init, threads POST against it
@@ -34,6 +49,7 @@
     let threadAutoSeeded  = false;  // auto-seed fires once per page load (page open is the only trigger)
     let seedInFlight      = false;  // a seed POST is airborne — the dock waits, never a CTA
     const SEED_RACE_STATUS = 409;   // another tab seeded first — benign on the auto path
+    const PAGE_SEEDS_EMPTY_THREAD = true;
     let threadRows        = [];     // graph run logs anchored on the session
     let threadJson        = '';     // change guard for polling re-renders
     let threadFooterKey   = null;   // footer re-render guard (draft preserve)
@@ -81,7 +97,7 @@
             else if (e.key === '-')             { e.preventDefault(); stepZoom(-1); }
             else if (e.key === '0')             { e.preventDefault(); applyZoom(1.0); }
         });
-        if (ISOLATED_RUN) { runSanityChecks(); return; }
+        if (ISOLATED_RUN || sanityRequested) { runSanityChecks(); return; }
         if (!instance || !session) { showError('Missing instance or session parameter in URL.'); return; }
         instanceParam = instance;
         sessionParam  = session;
@@ -308,6 +324,8 @@
     }
 
     function renderDetailHeader(log) {
+        console.assert(log.took == null || typeof log.took === 'number',
+            'renderDetailHeader: took is wire seconds or absent — fmtDur owns the wording');
         const name = esc(log.personaId || 'unknown');
         return `<div class="detail-panel-header">` +
                `<div class="detail-panel-accent"></div>` +
@@ -316,7 +334,7 @@
                `<div class="detail-panel-name">${name}</div>` +
                `<div class="detail-panel-meta">took ${ageKit.fmtDur(log.took)}</div>` +
                `</div>` +
-               `<button class="detail-panel-close" aria-label="Close details">\u2715</button>` +
+               seats.panelCloseHtml() +
                `</div>`;
     }
 
@@ -470,8 +488,12 @@
 
     function wireMinimapToggle(map) {
         map.querySelector('.mm-toggle-btn').addEventListener('click', toggleMinimap);
-        // Phones start collapsed: the map is a pill, not a wall (UX spec §4.3)
-        if (OpenLoopPanel.isMobileWidth() && !minimapCollapsed) toggleMinimap();
+        if (shouldCollapseMinimap()) toggleMinimap();
+    }
+
+    // Phones start collapsed: the map is a pill, not a wall (UX spec §4.3)
+    function shouldCollapseMinimap() {
+        return OpenLoopPanel.isMobileWidth() && !minimapCollapsed;
     }
 
     function toggleMinimap() {
@@ -608,15 +630,12 @@
             `<div class="detail-panel-meta" id="thread-meta">loading…</div>` +
             `</div>` +
             OpenLoopSqueeze.btnHtml([]) + // hidden until the rows say otherwise — this header renders once
-            `<button class="detail-panel-close labeled" aria-label="Close details">✕<span class="header-btn-label">close</span></button>` +
+            seats.threadCloseHtml() +
             `</div>` +
             `<div class="detail-panel-body">` +
             `<div id="thread-messages"><div class="summary-missing">loading…</div></div>` +
             `</div>` +
-            `<div class="detail-panel-footer" role="region" aria-label="Follow-up composer">` +
-            `<div class="detail-panel-accent"></div>` +
-            `<div id="thread-footer" aria-live="polite"></div>` +
-            `</div>`;
+            seats.dockHtml('');
     }
 
     function startThreadPoll() {
@@ -795,9 +814,7 @@
             : '<div class="summary-missing">No summary yet — write one to allow follow-ups.</div>';
         const editing = OpenLoopSqueeze.held(l, thread); // the merge rewrites this summary — hands off
         const actions = editing ? '' :
-            `<span class="summary-actions">` +
-            `<button class="btn summary-edit-btn" data-size="sm" data-run-id="${esc(l.id)}">${l.summary ? 'Edit' : 'Add'}</button>` +
-            `</span>`;
+            `<span class="summary-actions">${seats.summaryEditHtml(l.id, Boolean(l.summary))}</span>`;
         return `<div class="summary-head">` +
             auditTitleHtml(l) + OpenLoopSqueeze.titleHtml(l, thread) + OpenLoopSqueeze.staleHtml(l, thread) +
             `${actions}</div>${body}`;
@@ -836,7 +853,7 @@
         return `<div class="summary-head">` +
             `<div class="detail-section-label summary">SUMMARY</div></div>` +
             `<textarea id="thread-summary-input" class="field" rows="7" aria-label="Edit summary" placeholder="Write a summary to allow follow-ups…" spellcheck="false" autocomplete="off">${esc(l.summary || '')}</textarea>` +
-            `<button class="btn regen-submit" data-tone="accent" data-size="sm" id="thread-summary-update" disabled>Update</button>`;
+            seats.summaryUpdateHtml(SEAT_PREFIX);
     }
 
     function startThreadSummaryEdit(runId) {
@@ -881,18 +898,33 @@
         }
     }
 
-    // Footer variants mirror graph.js's thread footer: empty → seed,
-    // progress/summarizing → wait, failed → retry, success w/o summary →
-    // hint, success + summary → composer.
+    function threadFooterPose(tip) {
+        if (OpenLoopSqueeze.isMode()) return { key: OpenLoopSqueeze.dockKey(), html: OpenLoopSqueeze.dockHtml() };
+        console.assert(Array.isArray(threadRows), 'threadFooterPose: threadRows is an array — the tip is its newest row');
+        console.assert(typeof seedInFlight === 'boolean', 'threadFooterPose: seedInFlight is a flag — an absent value is false, never truthy');
+        // rows exist ⇒ tip exists (threadTip) — the ladder's empty pose owns the empty case
+        console.assert(tip || !threadRows.length, 'threadFooter: a non-empty thread always names its tip');
+        return seats.footerPose(SEAT_PREFIX, {
+            tip: tip,
+            busy: mergeBusySentence(threadRows),
+            seed: PAGE_SEEDS_EMPTY_THREAD,
+            seedInFlight: seedInFlight,
+        });
+    }
+
+    function mergeBusySentence(/** @type {any[]} */ thread) {
+        return OpenLoopSqueeze.threadSqueezing(thread) ? OpenLoopSqueeze.COPY.busy : null;
+    }
+
     function renderThreadFooter() {
         const footer = document.getElementById('thread-footer');
         if (!footer) return;
-        const tip = threadTip();
-        const key = threadFooterKeyOf(tip);
-        if (key === threadFooterKey) return; // preserve the composer draft
+        const pose = threadFooterPose(threadTip());
+        if (pose.key === threadFooterKey) return; // preserve the composer draft
+        console.assert(typeof pose.html === 'string', 'renderThreadFooter: the pose paints one html string');
         const draft = footerComposerDraft();
-        threadFooterKey = key;
-        footer.innerHTML = threadFooterHtml(tip);
+        threadFooterKey = pose.key;
+        footer.innerHTML = pose.html;
         bindThreadFooter();
         restoreFooterDraft(draft);
         // the dock is pinned — every state change is already in view; the
@@ -900,49 +932,11 @@
     }
 
     function threadFooterKeyOf(tip) {
-        if (OpenLoopSqueeze.isMode()) return OpenLoopSqueeze.dockKey();
-        if (!threadRows.length) return seedInFlight ? 'seeding' : 'empty';
-        if (!tip) return 'empty';
-        // the squeezing bit flips the footer even while the tip row itself never changes
-        return `${tip.id}:${tip.status}:${tip.summary ? 1 : 0}:${OpenLoopSqueeze.threadSqueezing(threadRows) ? 1 : 0}`;
+        return threadFooterPose(tip).key;
     }
 
     function threadFooterHtml(tip) {
-        if (OpenLoopSqueeze.isMode()) return OpenLoopSqueeze.dockHtml();
-        if (!threadRows.length) {
-            if (seedInFlight) return `<div class="run-followup-hint">Summarizing the answer…</div>`;
-            return `<div class="run-followup-hint">Seed the original answer to start the follow-up thread.` +
-                `<button class="btn regen-submit run-seed" data-tone="accent" data-size="sm" id="thread-seed-btn">Seed original answer</button></div>`;
-        }
-        // rows exist ⇒ tip exists (threadTip) — the seed pose above owns the empty case
-        console.assert(tip, 'threadFooter: a non-empty thread always names its tip');
-        // The squeeze is blocking and visible: no follow-up while the merge runs (twin of graph.js's footer).
-        if (OpenLoopSqueeze.threadSqueezing(threadRows)) {
-            return `<div class="run-followup-hint">${esc(OpenLoopSqueeze.COPY.busy)}</div>`;
-        }
-        if (tip.status === 'progress') {
-            return `<div class="run-followup-hint">Run in progress — the panel refreshes while it works.</div>`;
-        }
-        if (tip.status === 'summarizing') {
-            return `<div class="run-followup-hint">Summarizing the answer…</div>`;
-        }
-        if (tip.status === 'failed') {
-            return `<div class="run-followup-hint">This run failed — restart it to try again.` +
-                `<button class="btn regen-submit run-retry" data-tone="accent" data-size="sm" id="thread-retry-btn">Retry</button></div>`;
-        }
-        if (!tip.summary) {
-            return `<div class="run-followup-hint">Write a summary above to continue this conversation.</div>`;
-        }
-        // The composer capsule: field + send circle in one row (the skin
-        // lives in field.css's .field-capsule + panel.css's geometry).
-        // rows=3, not the editors' 7 — a pinned dock must not eat the
-        // stream; resize + the 40vh cap bound it. The mention hint rides
-        // above the capsule (suggest.js single-sources it).
-        return `<div class="mcp-hint suggest-hint">${esc(OpenLoopSuggest.HINT)}</div>` +
-            `<div class="run-composer field-capsule">` +
-            `<textarea id="thread-followup-text" rows="3" aria-label="Continue conversation" placeholder="Continue this conversation…" autocomplete="off" spellcheck="false"></textarea>` +
-            `<button class="composer-send" id="thread-followup-send" aria-label="Send follow-up (⌘↵)" title="Send follow-up (⌘↵)" aria-keyshortcuts="Meta+Enter Control+Enter" disabled>${sendIcon()}</button>` +
-            `</div>`;
+        return threadFooterPose(tip).html;
     }
 
     // Both seats hold text the user typed: the follow-up composer and the squeeze steer note.
@@ -975,7 +969,10 @@
         if (retry) retry.addEventListener('click', submitThreadRetry);
         const send = document.getElementById('thread-followup-send');
         const text = document.getElementById('thread-followup-text');
+        console.assert(Boolean(send) === Boolean(text),
+            `bindThreadFooter: the kit spells #${SEAT_PREFIX}-followup-send and its field as a pair — one without the other is a drifted prefix`);
         if (send && text) {
+            console.assert(send.disabled, 'bindThreadFooter: the send seat is born disabled — an empty field has nothing to send');
             const sync = () => { send.disabled = !text.value.trim(); };
             text.addEventListener('input', sync);
             // One grammar with graph.html (panel.js) — the drift between the
@@ -1020,24 +1017,17 @@
         }
     }
 
-    // per-turn delete (the shared RUN contract, session-anchored) — copy pinned character-identical to graph.js's THREAD_DEL_COPY
-    const THREAD_DEL_COPY = {
-        rest: 'Delete this turn. Follow-ups move up to this run’s parent — nothing else changes.',
-        armed: 'Confirm — delete this turn',
-        busy: 'This turn is running — deletion unlocks when it finishes.',
-    };
-
+    // per-turn delete (the shared RUN contract, session-anchored)
     function threadDelBtn(l, thread) {
         const squeezing = OpenLoopSqueeze.held(l, thread);
         const busy = l.status === 'progress' || l.status === 'summarizing' || squeezing;
-        const title = squeezing ? OpenLoopSqueeze.COPY.lock : (busy ? THREAD_DEL_COPY.busy : THREAD_DEL_COPY.rest);
-        return `<button class="btn run-del-btn" data-tone="danger" data-size="xs" data-run-id="${esc(l.id)}"${busy ? ' disabled' : ''}` +
-            ` aria-label="${esc(title)}" title="${esc(title)}">${trashIcon()}</button>`;
+        const title = squeezing ? OpenLoopSqueeze.COPY.lock : (busy ? seats.COPY.turnDel.busy : seats.COPY.turnDel.rest);
+        return seats.turnDelHtml(l.id, title, busy);
     }
 
     function bindThreadDelete(scope) {
         scope.querySelectorAll('.run-del-btn:not(:disabled)').forEach(btn =>
-            OpenLoopPanel.armedButton(btn, THREAD_DEL_COPY.rest, THREAD_DEL_COPY.armed, commitThreadDelete));
+            OpenLoopPanel.armedButton(btn, seats.COPY.turnDel.rest, seats.COPY.turnDel.armed, commitThreadDelete));
     }
 
     function commitThreadDelete(btn) {
@@ -1106,13 +1096,6 @@
     function focusSeedButton() {
         const seed = document.getElementById('thread-seed-btn');
         if (seed) seed.focus();
-    }
-
-    // Mirrors graph.js's trashIcon — the same 14px glyph the node delete uses.
-    function trashIcon() {
-        return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">` +
-            `<path d="M3 6h18"/><path d="M8 6V4h8v2"/>` +
-            `<path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>`;
     }
 
     async function submitFollowupTurn() {
@@ -1242,34 +1225,38 @@
         });
     }
 
-
-    function sendIcon() {
-        return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
+    // ── Sanity checks (flip ISOLATED_RUN=true in DevTools, or open ?sanity=1 — the live gate's door) ────────────
+    async function runSanityChecks() {
+        describeSanityPose();
+        await sanityKit.run(sanityCheckList, hermeticFetch);
     }
 
-    // ── Sanity checks (flip ISOLATED_RUN=true to run in DevTools) ────────────
-    async function runSanityChecks() {
-        checkNodeCardBodyEmpty();
-        checkBuildLogMap();
-        checkRunTimerSeat();
-        checkFmtDur();
-        checkRenderDetailHeader();
-        checkRenderDetailBubbles();
-        checkInnerPersonaFilter();
-        checkThreadTip();
-        checkThreadFooterStates();
-        await checkThreadAutoSeed();
-        checkThreadEditFields();
-        checkThreadDelete();
-        checkKitSeatMarkup();
-        checkSqueezeRenderSupport();
-        checkSqueezeStarter();
-        checkAuditBand();
-        checkThreadFoldDepths();
-        checkDeepLinkBeacon();
-        checkDockStructure();
-        checkSuggestWiring();
-        console.log('All sanity checks passed.');
+    // TODO: mount the placeholder kit's loading pose in #graph-canvas so a screenshot of the door reads "running the self-check".
+    // TODO: the human report surface (chip + drawer + Copy report, UX spec §3) — the transcript lives only in the mirror.
+    function describeSanityPose() {
+        sanityKit.mustFind(document, '#wl-workflow-name', 'sanityPose').textContent = 'Self-check';
+        sanityKit.mustFind(document, '#wl-session-id', 'sanityPose').textContent = `sanity · ${window.innerWidth}px`;
+    }
+
+    function hermeticFetch() {
+        return () => Promise.resolve({ ok: true, status: 200, json: async () => ({ logs: [] }) });
+    }
+
+    const SANITY_CHECKS = [
+        checkNodeCardBodyEmpty, checkBuildLogMap, checkRunTimerSeat, checkFmtDur,
+        checkRenderDetailHeader, checkRenderDetailBubbles, checkInnerPersonaFilter,
+        checkThreadTip, checkThreadFooterStates, checkThreadAutoSeed,
+        checkThreadEditFields, checkThreadDelete, checkKitSeatMarkup,
+        checkKitSeatFaces, checkNoPageFaces, checkKitFloor, checkPageDiet, checkPageChrome,
+        checkMinimapCollapse, checkSqueezeRenderSupport, checkSqueezeStarter, checkAuditBand,
+        checkThreadFoldDepths, checkDeepLinkBeacon, checkDockStructure, checkSuggestWiring,
+    ];
+
+    async function sanityCheckList() {
+        sanityKit.checkViewport();
+        for (const check of SANITY_CHECKS) await check();
+        seats.runSanityChecks();
+        OpenLoopPanel.runPanelSanityChecks();
     }
 
     // the session dock carries the shared hint line — the dropdown itself is pinned by suggest.js's suite
@@ -1381,7 +1368,7 @@
         console.assert(mk('progress').includes('Run in progress'), 'footer: progress waits');
         console.assert(mk('summarizing').includes('Summarizing'), 'footer: summarizing waits');
         const failed = mk('failed');
-        console.assert(failed.includes('Retry') && failed.includes('failed'), 'footer: failed retries');
+        console.assert(failed.includes(seats.COPY.retry) && failed.includes('failed'), 'footer: failed retries');
         console.assert(mk('success').includes('Write a summary'), 'footer: success w/o summary hints');
         console.assert(mk('success', 'sum').includes('thread-followup-text'), 'footer: success + summary composes');
         const savedRows = threadRows, savedKey = threadFooterKey;
@@ -1545,40 +1532,45 @@
         threadRows = saved;
         console.assert(composer.includes('rows="3"'), 'editFields: dock composer stays compact rows=3');
         console.assert(composer.includes('aria-label="Continue conversation"'), 'editFields: composer self-describes');
-        console.assert(composer.includes('composer-send'), 'editFields: composer sends via the icon circle');
+        console.assert(composer.includes('class="btn round composer-send"'), 'editFields: composer sends via the kit\'s accent circle');
         console.log('OK: thread edit fields (7-row editors, 3-row dock composer)');
     }
 
     // Per-turn delete: a quiet icon in every thread row's meta, disabled
-    // while the turn is in flight, copy character-identical to graph.js's
-    // THREAD_DEL_COPY — the cross-page single source this check enforces.
-    // Deleting the last row falls to the seed footer (already pinned by
-    // checkThreadFooterStates).
+    // while the turn is in flight; the copy is seats.js's COPY.turnDel — the
+    // cross-page single source both page suites read. Deleting the last row
+    // falls to the seed footer (already pinned by checkThreadFooterStates).
     function checkThreadDelete() {
         const ok = { id: 'sr1', root_run_id: 'sr1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o' };
         const html = threadEntryHtml(ok, []);
         console.assert(html.includes('btn run-del-btn" data-tone="danger" data-size="xs" data-run-id="sr1"'),
             'threadDel: every turn row carries the kit delete button (danger·xs)');
-        console.assert(html.includes(`title="${esc(THREAD_DEL_COPY.rest)}"`), 'threadDel: rest title teaches the splice');
+        console.assert(html.includes(`title="${esc(seats.COPY.turnDel.rest)}"`), 'threadDel: rest title teaches the splice');
         console.assert(html.indexOf('<span>') < html.indexOf('run-del-btn'), 'threadDel: caption leads, button follows it inline');
         for (const status of ['progress', 'summarizing']) {
             const busy = threadEntryHtml({ ...ok, id: 'sr9', status }, []);
-            console.assert(busy.includes('disabled') && busy.includes(`title="${esc(THREAD_DEL_COPY.busy)}"`),
+            console.assert(busy.includes('disabled') && busy.includes(`title="${esc(seats.COPY.turnDel.busy)}"`),
                 `threadDel: ${status} renders disabled with the busy title`);
         }
-        console.assert(THREAD_DEL_COPY.armed === 'Confirm — delete this turn', 'threadDel: armed copy pinned');
-        console.assert(THREAD_DEL_COPY.rest.includes('Follow-ups move up to this run’s parent — nothing else changes'),
+        console.assert(seats.COPY.turnDel.armed === 'Confirm — delete this turn', 'threadDel: armed copy pinned');
+        console.assert(seats.COPY.turnDel.rest.includes('Follow-ups move up to this run’s parent — nothing else changes'),
             'threadDel: teaching hint pinned');
         console.log('OK: per-turn delete markup');
     }
 
     // ── Sanity: the button-kit seat flip is paint-only — tone/size ride the kit (app.js precedent) ──
+    const SEAT_ROW = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' };
+    const ELIGIBLE_SEAT_ROWS = [SEAT_ROW, { ...SEAT_ROW, id: 'r2', created_at: 2 }];
+
     function checkKitSeatMarkup() {
-        const seats = ['#wl-close-btn', '#wl-zoom-out', '#wl-zoom-in', '#followup-open-btn'].map(s => document.querySelector(s));
-        console.assert(seats.every(el => el && el.classList.contains('btn')),
+        const [close, zoomOut, zoomIn, followUp] = ['#wl-close-btn', '#wl-zoom-out', '#wl-zoom-in', '#followup-open-btn']
+            .map(sel => sanityKit.mustFind(document, sel, 'kitSeats'));
+        console.assert([close, zoomOut, zoomIn, followUp].every(el => el.classList.contains('btn')),
             'kit seats: close/zoom±/follow-up all wear .btn');
-        console.assert(seats[0].dataset.size === 'sm' && seats[1].dataset.size === 'xs' && seats[3].dataset.tone === 'accent',
-            'kit seats: close=calm sm, zoom=calm xs, follow-up=accent sm — the reading room\'s one raised door');
+        console.assert(close.dataset.size === 'sm' && zoomOut.dataset.size === 'xs' && zoomIn.dataset.size === 'xs',
+            'kit seats: close is calm sm, both zoom seats are calm xs');
+        console.assert(followUp.dataset.tone === 'accent' && followUp.dataset.size === 'sm',
+            'kit seats: follow-up is accent sm — the reading room\'s one raised door');
         console.assert(minimapHtml('w', '').includes('class="btn wl-icon-btn mm-toggle-btn" data-size="xs"'),
             'kit seats: the minimap caret rides the kit (calm xs)');
         checkKitSeatEmitters();
@@ -1586,18 +1578,384 @@
     }
 
     function checkKitSeatEmitters() {
-        const ok = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' };
-        console.assert(threadSummaryInner(ok, []).includes('class="btn summary-edit-btn" data-size="sm"') &&
-            threadSummaryEditHtml(ok).includes('class="btn regen-submit" data-tone="accent" data-size="sm"'),
-            'kit seats: Edit/Add is calm sm; summary Update wears the accent');
-        const saved = threadRows;
-        threadRows = [];
-        const seed = threadFooterHtml(threadTip());
-        threadRows = [{ ...ok, status: 'failed' }];
-        const retry = threadFooterHtml(threadRows[0]);
-        threadRows = saved;
-        console.assert(seed.includes('btn regen-submit run-seed" data-tone="accent"') && retry.includes('btn regen-submit run-retry" data-tone="accent"'),
-            'kit seats: Seed/Retry wear the room\'s one raised accent');
+        withSeatState(() => {
+            console.assert(threadSummaryInner(SEAT_ROW, []).includes('class="btn summary-edit-btn" data-size="sm"') &&
+                threadSummaryEditHtml(SEAT_ROW).includes('class="btn regen-submit" data-tone="accent" data-size="sm"'),
+                'kit seats: Edit/Add is calm sm; summary Update wears the accent');
+            threadRows = [];
+            const seed = threadFooterHtml(threadTip());
+            threadRows = [{ ...SEAT_ROW, status: 'failed' }];
+            const retry = threadFooterHtml(threadRows[0]);
+            console.assert(seed.includes('btn regen-submit run-seed" data-tone="accent"') && retry.includes('btn regen-submit run-retry" data-tone="accent"'),
+                'kit seats: Seed/Retry wear the room\'s one raised accent');
+        });
+    }
+
+    // ── Sanity: the kit seats' computed faces, the page sheet, and the width diet ──
+    const KIT_SEATS = [
+        { name: 'panel close', sel: '.detail-panel-close', html: () => renderDetailHeader({ personaId: 'Alice', took: 1 }) },
+        { name: 'thread close', sel: '.detail-panel-close', html: () => threadShellHtml() },
+        { name: 'squeeze toggle', sel: '.squeeze-btn', html: () => threadShellHtml() },
+        { name: 'squeeze tail', sel: '.squeeze-tail', html: () => OpenLoopSqueeze.tailHtml(ELIGIBLE_SEAT_ROWS) },
+        { name: 'composer send', sel: '.composer-send', html: () => withSeatState(() => threadFooterHtml(SEAT_ROW)) },
+        pageSeat('wl close', '#wl-close-btn'),
+        pageSeat('zoom out', '#wl-zoom-out'),
+        pageSeat('zoom in', '#wl-zoom-in'),
+        pageSeat('follow-up open', '#followup-open-btn'),
+        { name: 'minimap caret', sel: '.mm-toggle-btn', html: () => minimapHtml('w', '') },
+        { name: 'summary edit', sel: '.summary-edit-btn', html: () => threadSummaryInner(SEAT_ROW, []) },
+        { name: 'summary update', sel: '#thread-summary-update', html: () => threadSummaryEditHtml(SEAT_ROW) },
+        { name: 'turn delete', sel: '.run-del-btn', html: () => threadEntryHtml(SEAT_ROW, []) },
+    ];
+
+    // a seat lifted verbatim from the page's own static markup
+    function pageSeat(name, sel) {
+        return { name, sel, html: () => sanityKit.mustFind(document, sel, 'kitSeats').outerHTML };
+    }
+
+    const PAGE_GEOMETRY = [
+        { sel: '#wl-close-btn', keep: 'id', props: ['width', 'height'], want: { width: 32, height: 32 } },
+        { sel: '.btn.wl-icon-btn', keep: 'class', props: ['width', 'height'],
+          want: { width: { desktop: 28, phone: 32 }, height: { desktop: 28, phone: 32 } } },
+    ];
+    const STATE_SKINS = [
+        { sel: '#minimap.collapsed .mm-toggle-btn', props: ['width', 'height', 'border-radius', 'color'] },
+    ];
+    const KIT_FLOOR = { md: { desktop: 36, phone: 44 }, xs: { desktop: 24, phone: 32 }, sm: { desktop: 28, phone: 32 } };
+    const KIT_SIZES = Object.keys(KIT_FLOOR);
+    const HIT_INSET_FLOOR = 44;
+    const PROBE_STYLE_IDS = ['seat-faces-style', 'pseudo-probe-style'];
+
+    const FACE_PROPS = sanityKit.FACE_PROPS;
+
+    function floorWant(size) {
+        const mode = sanityKit.mode();
+        const want = KIT_FLOOR[size][mode];
+        console.assert(Number.isFinite(want), `kitFloor: ${size} declares a ${mode} floor — read ${want}`);
+        return want;
+    }
+
+    function declaredWant(entry, prop) {
+        const mode = sanityKit.mode();
+        const want = entry.want[prop];
+        const declared = typeof want === 'number' ? want : want[mode];
+        console.assert(Number.isFinite(declared), `pageDiet: ${entry.sel} declares ${prop} for ${mode} — read ${declared}`);
+        return declared;
+    }
+
+    // ── the seat face probe ──
+    function checkKitSeatFaces() {
+        if (!pseudoStylesWork()) { console.log('SKIP: kit seat faces — no pseudo styles (jsdom): skip, never fake'); return; }
+        const host = seatFaceHost();
+        const dark = roomFaces(host, 'dark');
+        host.classList.add('room-light');
+        assertRoomReInk(dark, roomFaces(host, 'light'));
+        dropFaceHost(host);
+        console.log(`OK: kit seat faces (${KIT_SEATS.length} seats · both rooms — every seat is the bare kit)`);
+    }
+
+    function assertRoomReInk(dark, light) {
+        console.assert(dark.length === light.length && light.length === KIT_SEATS.length,
+            `faces: both rooms measured ${KIT_SEATS.length} seats — dark ${dark.length}, light ${light.length}`);
+        console.assert(dark.every((hue, i) => hue !== light[i]),
+            'faces: the light room re-inks every seat — same seat, a different hue');
+    }
+
+    // every kit probe renders into the page's own panel: the page's CSS context, so the sheet under test styles it
+    function panelInner(check) {
+        const inner = sanityKit.mustFind(document, '#detail-panel-inner', check);
+        inner.innerHTML = '';
+        return inner;
+    }
+
+    function seatFaceHost() {
+        const inner = panelInner('seat faces');
+        document.head.appendChild(seatFaceStyle());
+        const host = document.createElement('div');
+        host.id = 'seat-faces';
+        host.innerHTML = KIT_SEATS.map(seat => `<div data-seat="${seat.name}">${seat.html()}</div>`).join('');
+        inner.appendChild(host);
+        return host;
+    }
+
+    function seatFaceStyle() {
+        const style = document.createElement('style');
+        style.id = 'seat-faces-style';
+        style.textContent = '#seat-faces .btn { transition: none !important; animation: none !important; }';
+        return style;
+    }
+
+    function dropFaceHost(host) {
+        host.remove();
+        sanityKit.mustFind(document, '#seat-faces-style', 'seat faces').remove();
+    }
+
+    function roomFaces(host, room) {
+        return KIT_SEATS.map(seat => assertSeatFace(host, seat, room));
+    }
+
+    // the reference lands in the seat's OWN parent, never the host: a container-sized seat must not read its container's geometry as a face
+    function assertSeatFace(host, seat, room) {
+        const mine = sanityKit.mustFind(host, `[data-seat="${seat.name}"] ${seat.sel}`, `faces(${room})`);
+        const ref = bareKitClone(mine);
+        mine.after(ref);
+        console.assert(ref.parentElement === mine.parentElement,
+            `faces(${room}): ${seat.name}'s reference shares its parent — a clone in another container reads that container's face`);
+        const mineCs = getComputedStyle(mine), refCs = getComputedStyle(ref);
+        const diff = FACE_PROPS.filter(prop => mineCs[prop] !== refCs[prop]);
+        console.assert(diff.length === 0, `faces(${room}): ${seat.name} is the bare kit — differs on: ${diff.join(', ')}`);
+        ref.remove();
+        return mineCs.backgroundColor;
+    }
+
+    const CLONE_KEEP = {
+        'id':    { id: true,  cls: false },
+        'class': { id: false, cls: true  },
+    };
+    const BARE_KEEP = { id: false, cls: false };
+
+    function bareKitClone(node) {
+        if (!node.classList.contains('btn')) {
+            throw new Error(`faces: ${node.className || '(no class)'} is not a .btn seat — the emitter dropped the kit class`);
+        }
+        const keep = cloneKeep(node);
+        const clone = node.cloneNode(true);
+        clone.className = keep.cls ? node.className : bareKitClass(node);
+        if (!keep.id) clone.removeAttribute('id');
+        clone.removeAttribute('style');
+        return clone;
+    }
+
+    // .round is button.css's own shape, not a seat skin — stripping it would read the shape as a face difference
+    function bareKitClass(node) { return node.classList.contains('round') ? 'btn round' : 'btn'; }
+
+    function cloneKeep(node) {
+        const geo = geometryOf(node);
+        const keep = geo ? CLONE_KEEP[geo.keep] : BARE_KEEP;
+        if (!keep) throw new Error(`faces: PAGE_GEOMETRY declares keep="${geo.keep}" — add its row to CLONE_KEEP`);
+        return keep;
+    }
+
+    function geometryOf(node) {
+        const matches = PAGE_GEOMETRY.filter(entry => node.matches(entry.sel));
+        console.assert(matches.length <= 1, `faces: at most one PAGE_GEOMETRY row claims a seat — read ${matches.length}`);
+        return matches[0];
+    }
+
+    // the pose every seat probe renders in: one successful turn of a successful session, nothing in flight
+    const SEAT_POSE = {
+        threadRows: [SEAT_ROW], threadFooterKey: null, threadSummaryEditing: false, threadMode: false,
+        seedInFlight: false, threadAutoSeeded: false, sessionSuccess: true,
+    };
+
+    // the bracket: a probe renders in SEAT_POSE and hands the module back exactly what it borrowed
+    function withSeatState(fn) {
+        const saved = readSeatState();
+        writeSeatState(SEAT_POSE);
+        try { return fn(); } finally {
+            writeSeatState(saved);
+            const now = readSeatState();
+            console.assert(Object.keys(saved).every(key => now[key] === saved[key]),
+                'seatProbes: the bracket restored the module state it borrowed');
+        }
+    }
+
+    function readSeatState() {
+        return { threadRows, threadFooterKey, threadSummaryEditing, threadMode, seedInFlight, threadAutoSeeded, sessionSuccess };
+    }
+
+    function writeSeatState(s) {
+        threadRows = s.threadRows; threadFooterKey = s.threadFooterKey; threadSummaryEditing = s.threadSummaryEditing;
+        threadMode = s.threadMode; seedInFlight = s.seedInFlight; threadAutoSeeded = s.threadAutoSeeded; sessionSuccess = s.sessionSuccess;
+    }
+
+    // ── no page face: the page's own inline sheet, read computed ──
+    function checkNoPageFaces() {
+        const rules = pageStyleRules();
+        const host = seatFaceHost();
+        assertNoSeatFace(rules, host);
+        noteExemptions(rules);
+        checkStateSkins(rules);
+        assertNoHoverTransform(rules);
+        dropFaceHost(host);
+        console.log('OK: no page face (the page sheet is geometry only, nothing lifts on hover)');
+    }
+
+    function assertNoSeatFace(rules, host) {
+        const strays = rules.flatMap(rule => {
+            const props = strayFaceProps(rule, host);
+            return props.length ? [`${rule.selectorText} { ${props.join(', ')} }`] : [];
+        });
+        console.assert(strays.length === 0, `noPageFaces: the page sheet paints no face on a .btn seat — ${strays.join(', ')}`);
+    }
+
+    function strayFaceProps(rule, host) {
+        if (!rule.selectorText) return [];
+        if (rule.selectorText.includes('::')) return []; // a pseudo paints nothing an element can read
+        if (!matchesASeat(rule.selectorText, host)) return [];
+        return sanityKit.faceProps(rule).filter(prop => !isExempt(rule.selectorText, prop));
+    }
+
+    function isExempt(selector, prop) {
+        return PAGE_GEOMETRY.some(entry => entry.sel === selector && entry.props.includes(prop));
+    }
+
+    function noteExemptions(rules) {
+        PAGE_GEOMETRY.forEach(entry => {
+            const live = rules.filter(rule => rule.selectorText === entry.sel && exemptProps(rule, entry).length);
+            console.assert(live.length > 0,
+                `noPageFaces: the ${entry.sel} exemption still matches a rule painting ${entry.props.join(', ')} — a stale exemption is a hole`);
+            live.forEach(rule => console.log(`NOTE: page geometry exempt — ${entry.sel} { ${exemptProps(rule, entry).join(', ')} }`));
+        });
+    }
+
+    function exemptProps(rule, entry) {
+        return sanityKit.faceProps(rule).filter(prop => entry.props.includes(prop));
+    }
+
+    function checkStateSkins(rules) {
+        STATE_SKINS.forEach(entry => {
+            const rule = rules.find(r => r.selectorText === entry.sel);
+            console.assert(Boolean(rule), `stateSkin: ${entry.sel} still exists — a retired exemption is a hole`);
+            if (!rule) return;
+            const stray = sanityKit.faceProps(rule).filter(prop => !entry.props.includes(prop));
+            console.assert(stray.length === 0,
+                `stateSkin: ${entry.sel} paints only ${entry.props.join(', ')} — ${stray.join(', ')}`);
+            console.log(`NOTE: state skin exempt — ${entry.sel} { ${sanityKit.faceProps(rule).join(', ')} }`);
+        });
+    }
+
+    function assertNoHoverTransform(rules) {
+        const lifts = rules.filter(rule => rule.selectorText && rule.selectorText.includes(':hover')
+            && rule.style && [...rule.style].includes('transform'));
+        console.assert(lifts.length === 0,
+            `noPageFaces: no transform inside a :hover rule — ${lifts.map(r => r.selectorText).join(', ')}`);
+    }
+
+    // file:// refuses cssRules for every LINKED sheet — only the page's own inline <style> is readable
+    function pageStyleRules() {
+        const sheet = [...document.styleSheets].find(s => s.ownerNode instanceof HTMLElement
+            && s.ownerNode.tagName === 'STYLE' && !PROBE_STYLE_IDS.includes(s.ownerNode.id));
+        if (!sheet) throw new Error('noPageFaces: workflow-log.html\'s inline <style> was not found — the scan would read nothing and pass green');
+        return flatRules(sheet.cssRules);
+    }
+
+    // a nesting-capable engine exposes an empty cssRules on every style rule — length, not presence, names a group
+    function flatRules(rules) {
+        return [...rules].flatMap(rule => (rule.cssRules && rule.cssRules.length ? [rule, ...flatRules(rule.cssRules)] : [rule]));
+    }
+
+    function matchesASeat(selector, host) {
+        return [...host.querySelectorAll(selector)].some(el => el.classList.contains('btn'));
+    }
+
+    // ── the width diet ──
+    function checkKitFloor() {
+        if (!pseudoStylesWork()) { console.log('SKIP: kit floor — no pseudo styles (jsdom): skip, never fake'); return; }
+        const host = floorHost();
+        KIT_SIZES.forEach(size => assertFloorHeight(host, size));
+        assertHitInset(host);
+        host.remove();
+        const floors = KIT_SIZES.map(size => `${size} ${floorWant(size)}px`).join(' · ');
+        console.log(`OK: kit floor (${sanityKit.mode()}: ${floors} · the ${HIT_INSET_FLOOR}px hit inset)`);
+    }
+
+    function floorHost() {
+        const host = document.createElement('div');
+        host.innerHTML = KIT_SIZES.map(size =>
+            `<button class="btn"${size === 'md' ? '' : ` data-size="${size}"`} data-floor="${size}">probe</button>`).join('');
+        panelInner('kit floor').appendChild(host);
+        return host;
+    }
+
+    function assertFloorHeight(host, size) {
+        const read = parseFloat(getComputedStyle(floorProbe(host, size)).height);
+        console.assert(read === floorWant(size),
+            `kitFloor: ${size} reads ${read}px at ${window.innerWidth}px — the kit's ${sanityKit.mode()} floor is ${floorWant(size)}px`);
+    }
+
+    function assertHitInset(host) {
+        const inset = getComputedStyle(floorProbe(host, 'xs'), '::after').content !== 'none';
+        console.assert(inset === (sanityKit.mode() === 'phone'),
+            `kitFloor: the xs ::after hit inset is a phone-only reservation — read ${inset} at ${window.innerWidth}px`);
+    }
+
+    function floorProbe(host, size) {
+        return sanityKit.mustFind(host, `[data-floor="${size}"]`, 'kitFloor');
+    }
+
+    function checkPageDiet() {
+        PAGE_GEOMETRY.forEach(assertDeclaredGeometry);
+        assertKitSizedSeat('#followup-open-btn', 'sm');
+        console.log(`OK: page diet (${sanityKit.mode()} — the declared geometry is exact, the rest wears the kit height)`);
+    }
+
+    function assertDeclaredGeometry(entry) {
+        entry.props.forEach(prop => {
+            const read = parseFloat(computed(entry.sel)[prop]);
+            console.assert(read === declaredWant(entry, prop),
+                `pageDiet: ${entry.sel} ${prop} reads ${read}px — the declaration is ${declaredWant(entry, prop)}px`);
+        });
+    }
+
+    function assertKitSizedSeat(sel, size) {
+        const read = parseFloat(computed(sel).height);
+        console.assert(read === floorWant(size), `pageDiet: ${sel} wears the kit's ${size} height — read ${read}px, want ${floorWant(size)}px`);
+    }
+
+    function checkPageChrome() {
+        const phone = sanityKit.mode() === 'phone';
+        assertChromeDisplay('#wl-time-range', phone);
+        assertChromeDisplay('.panel-resize', phone);
+        assertPanelWidth(phone);
+        console.log(`OK: page chrome (${sanityKit.mode()} — the toolbar diet, the resize handle, the panel width)`);
+    }
+
+    function assertChromeDisplay(sel, hidden) {
+        const gone = computed(sel).display === 'none';
+        console.assert(gone === hidden,
+            `chrome: ${sel} is ${gone ? 'hidden' : 'shown'} at ${window.innerWidth}px — the ${sanityKit.mode()} diet ${hidden ? 'hides' : 'shows'} it`);
+    }
+
+    function assertPanelWidth(phone) {
+        const width = parseFloat(computed('#detail-panel').width);
+        console.assert(Number.isFinite(width), `chrome: #detail-panel paints a width — read ${width}px at ${window.innerWidth}px`);
+        console.assert(phone ? width === window.innerWidth : width < window.innerWidth,
+            `chrome: the panel is ${phone ? 'a 100vw sheet' : 'a sidebar'} — read ${width}px at ${window.innerWidth}px`);
+    }
+
+    function computed(sel) {
+        return getComputedStyle(sanityKit.mustFind(document, sel, 'pageDiet'));
+    }
+
+    function checkMinimapCollapse() {
+        const saved = minimapCollapsed;
+        console.assert(shouldCollapseMinimap() === (sanityKit.mode() === 'phone'),
+            'minimap: a phone starts collapsed and a desktop starts expanded — one verdict, read off panel.js');
+        minimapCollapsed = true;
+        console.assert(!shouldCollapseMinimap(), 'minimap: an already-collapsed map is never collapsed twice');
+        minimapCollapsed = saved;
+        console.log('OK: minimap collapse (a phone starts as the 88px pill)');
+    }
+
+    // jsdom answers a pseudo probe with the ELEMENT's style — skip, never fake
+    function pseudoStylesWork() {
+        const probe = pseudoProbe();
+        const works = getComputedStyle(probe.el, '::after').display === 'table';
+        probe.el.remove();
+        probe.style.remove();
+        return works;
+    }
+
+    function pseudoProbe() {
+        const el = document.createElement('div');
+        const style = document.createElement('style');
+        el.id = 'pseudo-probe';
+        style.id = 'pseudo-probe-style';
+        style.textContent = '#pseudo-probe::after { display: table; }';
+        document.head.appendChild(style);
+        document.body.appendChild(el);
+        return { el, style };
     }
 
     // The squeeze renders + blocks through the shared module — pinned here for this page's seats (copy is pinned in squeeze.js's own suite).
@@ -1635,7 +1993,7 @@
         inner.innerHTML = threadShellHtml();
         console.assert(inner.innerHTML.indexOf('squeeze-btn') > -1 && inner.innerHTML.indexOf('squeeze-btn') < inner.innerHTML.indexOf('detail-panel-close'),
             'squeeze: the toggle sits in the shell header before the close ✕');
-        console.assert(inner.innerHTML.includes('>close</span>'), 'squeeze: the close pair carries its under-label');
+        console.assert(inner.innerHTML.includes('>close</span>'), 'squeeze: the close pair carries its label');
         console.assert(inner.querySelector('.squeeze-btn').hidden, 'squeeze: the shell seat starts hidden — the rows decide');
         threadRows = [
             { id: 'sr1', root_run_id: 'sr1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' },
@@ -1654,8 +2012,8 @@
         threadRows.push({ id: 'sr3', root_run_id: 'sr1', status: 'progress', took: 1, created_at: 3, prompt: 'p', output: '' });
         renderThreadMessages();
         console.assert(!inner.querySelector('.squeeze-btn').hidden && inner.querySelector('.squeeze-btn').disabled &&
-            inner.querySelector('.squeeze-btn').classList.contains('waiting'),
-            'squeeze: a working tip beyond two settled turns holds the toggle on its ring face');
+            inner.querySelector('.squeeze-btn').classList.contains('busy'),
+            'squeeze: a working tip beyond two settled turns holds the toggle on the kit\'s busy face');
         console.assert(!inner.querySelector('.squeeze-tail'), 'squeeze: the tail renders nothing while the thread works');
         threadRows.pop();
         toggleSqueezeMode();
@@ -1781,16 +2139,7 @@
         // Strict in every browser; engines without pseudo-element computed
         // styles (jsdom in the offline harness) return the ELEMENT's style —
         // probe with a sentinel and skip the fade assert rather than fake it.
-        const probe = document.createElement('div');
-        const probeStyle = document.createElement('style');
-        probe.id = 'pseudo-probe';
-        probeStyle.textContent = '#pseudo-probe::after { display: table; }';
-        document.head.appendChild(probeStyle);
-        document.body.appendChild(probe);
-        const pseudoWork = getComputedStyle(probe, '::after').display === 'table';
-        probe.remove();
-        probeStyle.remove();
-        console.assert(!pseudoWork || getComputedStyle(body, '::after').display === 'none',
+        console.assert(!pseudoStylesWork() || getComputedStyle(body, '::after').display === 'none',
             'dock: bottom fade suppressed while the dock exists');
         const cap = parseFloat(getComputedStyle(text).maxHeight);
         console.assert(cap > 0 && cap <= window.innerHeight * 0.45, 'dock: composer max-height ≤ 45% of the viewport');

@@ -10,6 +10,8 @@
             href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
             rel="stylesheet"
         />
+        <!-- button.css BEFORE styles.css: the light room's --btn-* re-ink must beat the kit's dark defaults -->
+        <link rel="stylesheet" href="button.css" />
         <link rel="stylesheet" href="styles.css" />
         <script src="lang.js"></script>
         <script src="esc.js"></script>
@@ -21,8 +23,8 @@
             <aside class="docs-sidebar">
                 <div class="docs-sidebar-header">
                     <div class="lang-switcher" role="group" aria-label="Language selection">
-                        <button class="lang-btn active" data-lang="en" aria-label="Switch to English" aria-pressed="true">🇬🇧</button>
-                        <button class="lang-btn" data-lang="fr" aria-label="Passer au français" aria-pressed="false">🇫🇷</button>
+                        <button type="button" class="btn lang-btn" data-size="sm" data-lang="en" aria-label="Switch to English" aria-pressed="false" title="English"><span class="btn-glyph">🇬🇧</span></button>
+                        <button type="button" class="btn lang-btn" data-size="sm" data-lang="fr" aria-label="Passer au français" aria-pressed="false" title="Français"><span class="btn-glyph">🇫🇷</span></button>
                     </div>
                 </div>
                 <nav class="docs-nav" id="docs-nav" aria-label="Documentation contents">

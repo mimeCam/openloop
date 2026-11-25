@@ -340,10 +340,15 @@
     function metaHtml(n) {
         return `<div class="notif-meta">
             <span class="notif-kind">${kindLabel(n)}</span>
-            <span class="notif-status ${n.success ? 'ok' : 'fail'}">${n.success ? '✓ succeeded' : '✗ failed'}</span>
+            <span class="notif-status ${n.success ? 'ok' : 'fail'}">${n.success ? '✓ ' + okWord(n) : '✗ failed'}</span>
             ${runTimerKit.html({ took: n.took })}
             <span>${ageKit.ago(n.ended_at)}</span>
         </div>`;
+    }
+
+    // A run succeeded; an idea FINISHED — the status word belongs to the kind, never to a global ternary.
+    function okWord(n) {
+        return kindOf(n).okWord ?? 'succeeded';
     }
 
     // kind/ref/inst — the mark payload every consuming gesture carries: "open ↗", the title deep link, "show more" and the mark button all speak it.
@@ -373,8 +378,9 @@
             <button class="notif-more" data-key="${esc(expandKey(n))}" ${openPayload(n)}>show more</button>`;
     }
 
-    // the wire's closed kind set — one table feeds label, icon and deep link; an unknown kind renders as a node run.
+    // the wire's closed kind set — one table feeds label, icon, status word and deep link; an unknown kind renders as a node run.
     // workflow → workflow-log.html?session=<uuid> · session_run → +&run=<run id> (the follow-up thread) · node_run → graph.html?node=<id>&run=<run id> — n.id IS the run id (NotificationHandler refId = graph_run_log id).
+    // idea_done → /ideas.html?instance=<path> (n.id = the idea id; the finished shelf on the queue page)
     const KINDS = {
         workflow: {
             label: 'workflow',
@@ -402,6 +408,15 @@
                 return `/graph.html?instance=${inst}&node=${encodeURIComponent(n.node_id || '')}` +
                     `&run=${encodeURIComponent(n.id)}`;
             }
+        },
+        idea_done: {
+            label: 'idea',
+            okWord: 'finished',
+            // TODO(frontend): n.id is "<idea id>@<done_at unix ms>" (one receipt per RETIREMENT, so a re-done idea
+            // re-dings). When this link grows the planned &idea=<id> deep link, split on '@' and take [0] — the
+            // bare idea id. Today the row links by instance only, so nothing here depends on the id's shape.
+            icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg>',
+            link: n => `/ideas.html?instance=${encodeURIComponent(n.instance_path)}`
         }
     };
     const kindOf = n => Object.hasOwn(KINDS, n.kind) ? KINDS[n.kind] : KINDS.node_run;
@@ -637,6 +652,17 @@ Press / to focus · Esc to clear`;
             'deepLink: session_run falls back to node_id when session missing');
         console.assert(kindLabel(su) === 'follow-up' && kindLabel(nodeRun) === 'node run' &&
             kindLabel(wf) === 'workflow', 'kindLabel: all three kinds labeled');
+        const idea = { kind: 'idea_done', id: 'idea-uuid', instance_path: '/tmp/demo', prompt: 'nightly dark-mode' };
+        console.assert(deepLink(idea) === `/ideas.html?instance=${inst}`,
+            'deepLink: a finished idea opens its project\'s queue page — the finished shelf lives there');
+        console.assert(kindLabel(idea) === 'idea' && okWord(idea) === 'finished',
+            'idea: the kind is labeled and its status word is finished, not succeeded');
+        console.assert(okWord(wf) === 'succeeded' && okWord(nodeRun) === 'succeeded',
+            'idea: the run kinds keep their own status word');
+        console.assert(metaHtml({ ...idea, success: true, ended_at: Date.now() }).includes('✓ finished'),
+            'idea: the row reads "✓ finished"');
+        console.assert(!metaHtml({ ...idea, success: true, ended_at: Date.now() }).includes('succeeded'),
+            'idea: an idea row never claims a run verdict');
         console.log('OK: deepLink');
     }
 

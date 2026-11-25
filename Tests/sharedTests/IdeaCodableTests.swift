@@ -222,4 +222,44 @@ final class IdeaCodableTests: XCTestCase {
             XCTFail("an entry missing its `id` must throw — the id is the pairing key, never optional")
         } catch { /* desired — an id-less entry cannot pair with its run row */ }
     }
+
+    // MARK: - stamps must be real dates (JSON5 decodes NaN/Infinity; Int64(refToUnixMs) would trap the api)
+
+    /// A hand-edited `created_at: NaN` DECODES (the file dialect is JSON5) and the first poll then traps in
+    /// `Int64(refToUnixMs)` — the whole api down on every `/api/ideas`, until someone edits the file by hand.
+    /// A stamp that is not a real date must throw HERE, where "unreadable" still means "skipped with a warning",
+    /// exactly like an unknown state VALUE.
+    func testStampsThatAreNotRealDatesAreRejected() async throws {
+        let notDates = ["NaN", "Infinity", "-Infinity", "1e300"]
+        for field in ["created_at", "last_executed_at", "done_at"] {
+            for (i, bad) in notDates.enumerated() {
+                let fp = FilePath(tmp).appending("not-a-date-\(i).\(json)")
+                // no second `created_at` when it IS the field under test — a duplicate key would shadow the bad one
+                let rest = field == "created_at" ? "" : "created_at: 1.0, "
+                try "{ text: \"x\", workflow_id: \"w\", \(rest)state: \"done\", \(field): \(bad) }"
+                    .write(toFile: fp.string, atomically: true, encoding: .utf8)
+                do {
+                    _ = try await FileLoader.loadIdeaAtPath(fp)
+                    XCTFail("`\(field): \(bad)` must throw, never decode — it is not a date")
+                } catch { /* desired — the file reads as unreadable, not as a time bomb */ }
+            }
+        }
+    }
+
+    /// The rejection is about real dates, not about old or negative ones: Foundation's own outer bounds still
+    /// decode, and the API-edge conversion on them never traps.
+    func testEveryRealDateStillDecodesAndConverts() async throws {
+        let real = [Date.distantPast.timeIntervalSinceReferenceDate, -1, 0, Date.distantFuture.timeIntervalSinceReferenceDate]
+        for stamp in real {
+            let fp = FilePath(tmp).appending("real-date-\(Int(stamp)).\(json)")
+            try await FileLoader.saveIdea(
+                Idea(text: "t", workflowId: "w", createdAt: stamp, state: .done, lastExecutedAt: stamp, doneAt: stamp),
+                at: fp)
+            let back = try await FileLoader.loadIdeaAtPath(fp)
+            XCTAssertEqual(back.createdAt, stamp, accuracy: 0.0001)
+            XCTAssertEqual(back.lastExecutedAt, stamp)
+            XCTAssertEqual(back.doneAt, stamp)
+            _ = back.createdAt.refToUnixMs // the API-edge conversion — it would TRAP on a stamp that slipped through
+        }
+    }
 }

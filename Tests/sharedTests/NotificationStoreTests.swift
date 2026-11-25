@@ -1,4 +1,5 @@
 import XCTest
+import SystemPackage
 import shared
 
 final class NotificationStoreTests: XCTestCase {
@@ -29,37 +30,42 @@ final class NotificationStoreTests: XCTestCase {
         )
     }
 
-    func testEmptyInstanceHasNoNotifications() throws {
-        XCTAssertEqual(try Notifications.list(at: instanceDir), [])
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 0)
+    func testEmptyInstanceHasNoNotifications() async throws {
+        let items = try await Notifications.list(at: instanceDir)
+        let unread = await Notifications.unreadCount(at: instanceDir)
+        XCTAssertEqual(items, [])
+        XCTAssertEqual(unread, 0)
     }
 
-    func testMissingDbIsEmpty() throws {
+    func testMissingDbIsEmpty() async throws {
         let ghost = instanceDir + "/ghost"
-        XCTAssertEqual(try Notifications.list(at: ghost), [])
-        XCTAssertEqual(Notifications.unreadCount(at: ghost), 0)
+        let items = try await Notifications.list(at: ghost)
+        let unread = await Notifications.unreadCount(at: ghost)
+        XCTAssertEqual(items, [])
+        XCTAssertEqual(unread, 0)
     }
 
-    func testRunEndsAppearAsUnreadWorkflowNotifications() throws {
+    func testRunEndsAppearAsUnreadWorkflowNotifications() async throws {
         try runEnd("s1", endedAt: 100)
         try runEnd("s2", endedAt: 200)
-        let items = try Notifications.list(at: instanceDir)
+        let items = try await Notifications.list(at: instanceDir)
+        let unread = await Notifications.unreadCount(at: instanceDir)
         XCTAssertEqual(items.map(\.refId), ["s2", "s1"])
         XCTAssertTrue(items.allSatisfy { !$0.read && $0.kind == "workflow" })
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 2)
+        XCTAssertEqual(unread, 2)
     }
 
-    func testWorkflowItemCarriesOriginalAsk() throws {
+    func testWorkflowItemCarriesOriginalAsk() async throws {
         try seedMessage(session: "s1", input: "fix the bug", startedAt: 90)
         try seedMessage(session: "s1", input: "follow-up ask", startedAt: 95)
         try runEnd("s1", endedAt: 100)
-        let items = try Notifications.list(at: instanceDir)
+        let items = try await Notifications.list(at: instanceDir)
         XCTAssertEqual(items.first?.prompt, "fix the bug")
     }
 
-    func testWorkflowItemWithoutSavedAskHasNilPrompt() throws {
+    func testWorkflowItemWithoutSavedAskHasNilPrompt() async throws {
         try runEnd("s1", endedAt: 100)
-        let items = try Notifications.list(at: instanceDir)
+        let items = try await Notifications.list(at: instanceDir)
         XCTAssertEqual(items.first?.prompt, nil)
     }
 
@@ -75,27 +81,31 @@ final class NotificationStoreTests: XCTestCase {
         )
     }
 
-    func testMarkReadHidesFromUnreadButKeepsInList() throws {
+    func testMarkReadHidesFromUnreadButKeepsInList() async throws {
         try runEnd("s1", endedAt: 100)
         try Notifications.markRead(kind: "workflow", refId: "s1", at: instanceDir)
-        let items = try Notifications.list(at: instanceDir)
+        let items = try await Notifications.list(at: instanceDir)
+        let unread = await Notifications.unreadCount(at: instanceDir)
         XCTAssertEqual(items.count, 1)
         XCTAssertTrue(items[0].read)
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 0)
+        XCTAssertEqual(unread, 0)
     }
 
-    func testMarkAllReadCoversWorkflowAndNodeRuns() throws {
+    func testMarkAllReadCoversWorkflowAndNodeRuns() async throws {
         try runEnd("s1", endedAt: 100)
         try completedNodeRun(id: "rl1")
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 2)
-        try Notifications.markAllRead(at: instanceDir)
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 0)
-        XCTAssertEqual(try Notifications.list(at: instanceDir).count, 2)
+        let before = await Notifications.unreadCount(at: instanceDir)
+        XCTAssertEqual(before, 2)
+        try await Notifications.markAllRead(at: instanceDir)
+        let after = await Notifications.unreadCount(at: instanceDir)
+        XCTAssertEqual(after, 0)
+        let kept = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(kept.count, 2)
     }
 
-    func testNodeRunItemShape() throws {
+    func testNodeRunItemShape() async throws {
         try completedNodeRun(id: "rl1", status: "failed")
-        let items = try Notifications.list(at: instanceDir)
+        let items = try await Notifications.list(at: instanceDir)
         XCTAssertEqual(items.count, 1)
         XCTAssertEqual(items[0].kind, "node_run")
         XCTAssertEqual(items[0].nodeId, "n1")
@@ -137,11 +147,11 @@ final class NotificationStoreTests: XCTestCase {
         )
     }
 
-    func testSessionRunMarkerChangesKindAndCarriesWorkflow() throws {
+    func testSessionRunMarkerChangesKindAndCarriesWorkflow() async throws {
         try runEnd("s1", endedAt: 100)
         try completedNodeRun(id: "rl1")
         try completedSessionRun(id: "sr1", session: "s1")
-        let items = try Notifications.list(at: instanceDir)
+        let items = try await Notifications.list(at: instanceDir)
         XCTAssertEqual(items.count, 3)
         let sessionItem = items.first { $0.refId == "sr1" }
         XCTAssertEqual(sessionItem?.kind, "session_run")
@@ -152,7 +162,7 @@ final class NotificationStoreTests: XCTestCase {
         XCTAssertEqual(items.first { $0.refId == "rl1" }?.kind, "node_run")
     }
 
-    func testSeededRunStaysInvisibleWhileSummarizing() throws {
+    func testSeededRunStaysInvisibleWhileSummarizing() async throws {
         // Run 0 is born with completed_at set but status "summarizing" —
         // the status filter keeps it out of notifications until terminal.
         try GraphStore.createTables(at: instanceDir)
@@ -163,28 +173,33 @@ final class NotificationStoreTests: XCTestCase {
             ),
             session: "s1", workflowId: "wf", at: instanceDir
         )
-        XCTAssertEqual(try Notifications.list(at: instanceDir).count, 0)
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.count, 0)
     }
 
-    func testMarkAllReadCoversSessionRuns() throws {
+    func testMarkAllReadCoversSessionRuns() async throws {
         try runEnd("s1", endedAt: 100)
         try completedSessionRun(id: "sr1", session: "s1")
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 2)
-        try Notifications.markAllRead(at: instanceDir)
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 0)
+        let before = await Notifications.unreadCount(at: instanceDir)
+        XCTAssertEqual(before, 2)
+        try await Notifications.markAllRead(at: instanceDir)
+        let after = await Notifications.unreadCount(at: instanceDir)
+        XCTAssertEqual(after, 0)
         // read back under its OWN kind — the COALESCE join must not fold
         // session rows into node_run markers
-        XCTAssertEqual(try Notifications.list(at: instanceDir).count, 2)
-        XCTAssertTrue(try Notifications.list(at: instanceDir).allSatisfy { $0.read })
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.count, 2)
+        XCTAssertTrue(items.allSatisfy { $0.read })
     }
 
-    func testMarkReadAcceptsSessionRunKind() throws {
+    func testMarkReadAcceptsSessionRunKind() async throws {
         try completedSessionRun(id: "sr1", session: "s1")
         try Notifications.markRead(kind: "session_run", refId: "sr1", at: instanceDir)
-        let items = try Notifications.list(at: instanceDir)
+        let items = try await Notifications.list(at: instanceDir)
+        let unread = await Notifications.unreadCount(at: instanceDir)
         XCTAssertEqual(items.count, 1)
         XCTAssertTrue(items[0].read)
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 0)
+        XCTAssertEqual(unread, 0)
     }
 
     // MARK: "Latest wins" collapse — one card per conversation / per Run
@@ -203,45 +218,50 @@ final class NotificationStoreTests: XCTestCase {
         )
     }
 
-    func testSessionTurnsCollapseToOneLatestWins() throws {
+    func testSessionTurnsCollapseToOneLatestWins() async throws {
         try sessionTurn("t1", session: "s1", createdAt: 10, completedAt: 11)
         try sessionTurn("t2", session: "s1", createdAt: 20, completedAt: 21)
         try sessionTurn("t3", session: "s1", createdAt: 30, completedAt: 31)
-        let items = try Notifications.list(at: instanceDir)
+        let items = try await Notifications.list(at: instanceDir)
+        let unread = await Notifications.unreadCount(at: instanceDir)
         XCTAssertEqual(items.map(\.refId), ["t3"])
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 1)
+        XCTAssertEqual(unread, 1)
     }
 
-    func testCollapseWinnerIsMaxEndedAtNotLastRow() throws {
+    func testCollapseWinnerIsMaxEndedAtNotLastRow() async throws {
         // out-of-order completion: t2 inserted last, t1 ended later — t1 wins
         try sessionTurn("t1", session: "s1", createdAt: 100, completedAt: 500)
         try sessionTurn("t2", session: "s1", createdAt: 200, completedAt: 300)
-        XCTAssertEqual(try Notifications.list(at: instanceDir).map(\.refId), ["t1"])
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.map(\.refId), ["t1"])
     }
 
     // Node-run seeds use the production seam — insertRunLog does not persist completed_at.
 
-    func testDistinctRunsOfOneNodeStaySeparate() throws {
+    func testDistinctRunsOfOneNodeStaySeparate() async throws {
         try completedNodeRun(id: "r1", root: "r1")
         try completedNodeRun(id: "r2", root: "r2")
-        XCTAssertEqual(try Notifications.list(at: instanceDir).map(\.refId), ["r2", "r1"])
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.map(\.refId), ["r2", "r1"])
     }
 
-    func testTurnsWithinOneRunCollapseToOnePerRun() throws {
+    func testTurnsWithinOneRunCollapseToOnePerRun() async throws {
         try completedNodeRun(id: "r1", root: "r1")
         try completedNodeRun(id: "r1a", root: "r1")
         try completedNodeRun(id: "r1b", root: "r1")
-        XCTAssertEqual(try Notifications.list(at: instanceDir).map(\.refId), ["r1b"])
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.map(\.refId), ["r1b"])
     }
 
-    func testLegacyNullRootRunsDoNotMerge() throws {
+    func testLegacyNullRootRunsDoNotMerge() async throws {
         // pre-root-era rows: NULL root keys alone — never an accidental merge
         try completedNodeRun(id: "r1")
         try completedNodeRun(id: "r2")
-        XCTAssertEqual(try Notifications.list(at: instanceDir).map(\.refId), ["r2", "r1"])
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.map(\.refId), ["r2", "r1"])
     }
 
-    func testLimitAppliesAfterCollapse() throws {
+    func testLimitAppliesAfterCollapse() async throws {
         for s in 1...3 {
             for t in 1...4 {
                 try sessionTurn(
@@ -250,12 +270,12 @@ final class NotificationStoreTests: XCTestCase {
                 )
             }
         }
-        let items = try Notifications.list(limit: 2, at: instanceDir)
+        let items = try await Notifications.list(limit: 2, at: instanceDir)
         XCTAssertEqual(items.count, 2)
         XCTAssertEqual(Set(items.map(\.nodeId)).count, 2) // 2 conversations, not 2 turns
     }
 
-    func testSeededRunZeroFoldsIntoConversation() throws {
+    func testSeededRunZeroFoldsIntoConversation() async throws {
         try GraphStore.createTables(at: instanceDir)
         try GraphStore.insertSessionRunLog( // run-0: born completed, still summarizing
             GraphRunLog(
@@ -266,17 +286,86 @@ final class NotificationStoreTests: XCTestCase {
         )
         try sessionTurn("t1", session: "s1", createdAt: 10, completedAt: 11)
         try sessionTurn("t2", session: "s1", createdAt: 20, completedAt: 21)
-        XCTAssertEqual(try Notifications.list(at: instanceDir).map(\.refId), ["t2"])
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.map(\.refId), ["t2"])
     }
 
-    func testNewTurnReDingsAndMarkAllHolds() throws {
+    func testNewTurnReDingsAndMarkAllHolds() async throws {
         try sessionTurn("t1", session: "s1", createdAt: 10, completedAt: 11)
         try Notifications.markRead(kind: "session_run", refId: "t1", at: instanceDir)
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 0)
+        let read = await Notifications.unreadCount(at: instanceDir)
+        XCTAssertEqual(read, 0)
         try sessionTurn("t2", session: "s1", createdAt: 20, completedAt: 21)
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 1) // re-ding
-        try Notifications.markAllRead(at: instanceDir)
-        XCTAssertEqual(Notifications.unreadCount(at: instanceDir), 0)
-        XCTAssertEqual(try Notifications.list(at: instanceDir).map(\.refId), ["t2"])
+        let reDinged = await Notifications.unreadCount(at: instanceDir)
+        XCTAssertEqual(reDinged, 1) // re-ding
+        try await Notifications.markAllRead(at: instanceDir)
+        let cleared = await Notifications.unreadCount(at: instanceDir)
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(cleared, 0)
+        XCTAssertEqual(items.map(\.refId), ["t2"])
+    }
+
+    // MARK: - the finished shelf (kind "idea_done") — the DONE feature's receipt
+
+    private func seedIdea(_ id: String, state: IdeaState, doneAt: Double?) async throws {
+        let dir = FilePath(instanceDir).appending(".openloop/ideas")
+        try FileManager.default.createDirectory(atPath: dir.string, withIntermediateDirectories: true)
+        try await FileLoader.saveIdea(
+            Idea(text: "nightly dark-mode", workflowId: "wf", createdAt: 1, state: state, doneAt: doneAt),
+            at: dir.appending("\(id).\(json)"))
+    }
+
+    /// A `done` idea IS the event: unread, keyed on its retirement moment, marked read through the same POST.
+    func testFinishedIdeaIsANotificationKeyedOnItsMoment() async throws {
+        try await seedIdea("retired", state: .done, doneAt: 100)
+        try await seedIdea("live", state: .idle, doneAt: nil)
+        let items = try await Notifications.list(at: instanceDir).filter { $0.kind == "idea_done" }
+        XCTAssertEqual(items.map(\.refId), [ideaMarkerKey(id: "retired", endedAt: 100)])
+        XCTAssertEqual(items.first?.prompt, "nightly dark-mode")
+        let unread = await Notifications.unreadCount(at: instanceDir)
+        XCTAssertEqual(unread, 1, "only the DONE idea dings")
+        try Notifications.markRead(kind: "idea_done", refId: items[0].refId, at: instanceDir)
+        let read = try await Notifications.list(at: instanceDir).filter { $0.kind == "idea_done" }
+        XCTAssertTrue(read[0].read, "the marker lands on the composite key")
+    }
+
+    /// "Mark all read" must clear the shelf too — the button says ALL.
+    func testMarkAllReadClearsFinishedIdeas() async throws {
+        try await seedIdea("retired", state: .done, doneAt: 100)
+        try await Notifications.markAllRead(at: instanceDir)
+        let unread = await Notifications.unreadCount(at: instanceDir)
+        XCTAssertEqual(unread, 0, "an idea_done row the bulk statement never sees")
+        try await seedIdea("later", state: .done, doneAt: 200)
+        let reDinged = await Notifications.unreadCount(at: instanceDir)
+        XCTAssertEqual(reDinged, 1, "a retirement after mark-all is still news")
+    }
+
+    /// `resume` clears `done_at`; a second retirement must ding again (a marker keyed on the id alone would
+    /// swallow it for good).
+    func testRedoneIdeaDingsAgain() async throws {
+        try await seedIdea("retired", state: .done, doneAt: 100)
+        try await Notifications.markAllRead(at: instanceDir)
+        try await seedIdea("retired", state: .idle, doneAt: nil) // what POST .../resume writes
+        try await seedIdea("retired", state: .done, doneAt: 300) // retired a second time
+        let unread = try await Notifications.list(at: instanceDir).filter { $0.kind == "idea_done" && !$0.read }
+        XCTAssertEqual(unread.map(\.refId), [ideaMarkerKey(id: "retired", endedAt: 300)])
+    }
+
+    /// A project can hold a finished idea and no logs.db at all — the ack provisions the markers' home
+    /// instead of silently no-opping (a pill that never clears).
+    func testAckWithoutDbProvisionsIt() async throws {
+        let dir = NSTemporaryDirectory() + "openloop-notif-nodb-\(UUID().uuidString)/proj"
+        try FileManager.default.createDirectory(
+            atPath: dir + "/.openloop/ideas", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: (dir as NSString).deletingLastPathComponent) }
+        try await FileLoader.saveIdea(
+            Idea(text: "no runs here", workflowId: "wf", createdAt: 1, state: .done, doneAt: 100),
+            at: FilePath(dir).appending(".openloop/ideas/lonely.\(json)"))
+        let before = await Notifications.unreadCount(at: dir)
+        XCTAssertEqual(before, 1)
+        try await Notifications.markAllRead(at: dir)
+        XCTAssertTrue(PathIO.isFileExistent(atPath: try LogManager.logsDbPath(at: dir)), "the ack provisioned the db")
+        let after = await Notifications.unreadCount(at: dir)
+        XCTAssertEqual(after, 0)
     }
 }

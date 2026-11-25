@@ -1,28 +1,41 @@
-// idealever.js — the one ideas pause/play lever: one glyph pair, one held amber, one wording (countdown.js/esc.js/beacon.js/runningbadge.js precedent).
 (function() {
     'use strict';
 
-    const ISOLATED_RUN = false; // flip to true to run sanity checks in DevTools
+    const ISOLATED_RUN = false;
 
-    // JSDoc tags are load-bearing: tsc --strict --checkJs (./_check_js.sh) consumes them; countdown.js is the reference.
+    const QUEUE_PAGE = '/ideas.html';
+    const GLYPH_GRID = 24;
+    const GLYPH_VIEWBOX = `viewBox="0 0 ${GLYPH_GRID} ${GLYPH_GRID}"`;
+    const DOOR_TARGET = '_blank';
+    const DOOR_REL = 'noopener noreferrer';
+    const HELD_INK = 'rgb(180, 83, 9)';
+    const SETTLE = '0.15s';
+    const REDUCED_SETTLE = '0s';
+    const BULB_PX = '14px';
+
     /** @typedef {'machine'|'project'|'idea'} Scope */
-    /** A turn is `live` while the executor holds it; `finishing` = held + that live claim (data, never a fourth wording). @typedef {{ held: boolean, live?: boolean, finishing?: boolean }} LeverState */
-    /** @typedef {{ held: boolean, live: boolean, finishing: boolean }} PaintState */
-    /** label: '' = glyph-only (the grammar then rides in aria-label + title) — required: a seat states the decision, never omits it. identity: trusted page chrome (a bulb svg), never user data. @typedef {{ scope: Scope, label: string, identity?: string, cls?: string, held?: boolean, live?: boolean, finishing?: boolean, data?: Record<string, string> }} LeverOpts */
-    /** @typedef {{ update: (state: LeverState) => void }} LeverHandle */
-    /**
-     * @typedef {object} OpenLoopIdeaLeverGlobal
-     * @property {(opts: LeverOpts) => string} html the markup string — for innerHTML-painted seats
-     * @property {(el: HTMLElement, opts: LeverOpts) => LeverHandle} mount the live handle — for static seats; idempotent on html()-painted buttons
-     * @property {(action: 'pause'|'resume', scope: Scope, reason: string) => string} alertText the one failure sentence — "Nothing changed." is mandatory
-     */
+    /** @typedef {'pause'|'resume'} Action */
+    /** @typedef {'rotating'|'held'|'finishing'} Phase */
+    /** @typedef {'pause'|'play'} GlyphName */
+    /** @typedef {{ held: boolean, live?: boolean, finishing?: boolean }} LeverState */
+    /** @typedef {{ phase: Phase, live: boolean }} PaintState */
+    /** @typedef {{ scope: Scope, label: string, queue?: string|true, held?: boolean, live?: boolean, finishing?: boolean, data?: Record<string, string> }} LeverOpts */
+    /** @typedef {{ scope: Scope, label: string, queue: string, data: Record<string, string> | undefined }} LeverChrome */
+    /** @typedef {{ update: (state: LeverState) => void, button: HTMLButtonElement }} LeverHandle */
+    /** @typedef {object} OpenLoopIdeaLeverGlobal
+     * @property {(opts: LeverOpts) => string} html
+     * @property {(el: HTMLElement, opts: LeverOpts) => LeverHandle} mount
+     * @property {(btn: HTMLButtonElement) => Action} nextAction
+     * @property {(action: Action, scope: Scope, reason: string) => string} alertText */
 
-    // MARK: the grammar — finalized once here; pages never string-build lever text again
-    /** scope nouns — the shared wording slots (failure alerts + glyph-only accessible names) */
+    const SCOPES = new Set(['machine', 'project', 'idea']);
+    const ACTION_PAUSE = 'pause';
+    const ACTION_RESUME = 'resume';
+    const ACTIONS = new Set([ACTION_PAUSE, ACTION_RESUME]);
+    /** @type {Record<Scope, string>} */
     const SCOPE_NOUN = { machine: 'the ideas engine', project: "this project's ideas", idea: 'this idea' };
-    /** state adjectives are scope-locked: paused agrees with the PAUSED lane, held with the HELD chip */
+    /** @type {Record<Scope, string>} */
     const SCOPE_STATE = { machine: 'paused', project: 'held', idea: 'paused' };
-
     /** @type {Record<Scope, { run: string, live?: string, held: string, finishing?: string }>} */
     const TITLES = {
         machine: {
@@ -41,145 +54,320 @@
             finishing: 'This idea is paused — its last turn is finishing; after it ends the idea stays out of the rotation. Click to resume.'
         }
     };
+    const ARROW_TITLES = {
+        machine: 'Open the ideas queue (opens in a new tab)',
+        project: "Open this project's ideas in the machine-wide queue (opens in a new tab)",
+        idea: 'Open the ideas queue (opens in a new tab)'
+    };
+    const OPTS = new Set(['scope', 'label', 'queue', 'held', 'live', 'finishing', 'data']);
+    /** @type {PaintState} */
+    const AT_REST = Object.freeze({ phase: 'rotating', live: false });
+    /** the phases that wear the held skin */
+    const PHASE_HELD = { rotating: false, held: true, finishing: true };
+    /** the glyph a phase shows is the action it offers */
+    const PHASE_GLYPH = { rotating: 'pause', held: 'play', finishing: 'play' };
+    /** @type {Record<GlyphName, { attrs: string, body: string }>} */
+    const GLYPHS = {
+        pause: {
+            attrs: 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"',
+            body: '<path d="M9.5 6v12"/><path d="M14.5 6v12"/>'
+        },
+        play: {
+            attrs: 'fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"',
+            body: '<path d="M9.75 6l10 6-10 6z"/>'
+        }
+    };
+    const GLYPH_NAMES = /** @type {GlyphName[]} */ (['pause', 'play']);
+    const PAGE_CLASSES = ['ideas-control', 'ideas-toggle', 'ideas-queue-link', 'icon-btn', 'idea-engine-btn', 'idea-state-btn'];
+
+    const w = /** @type {Window & { esc?: (s: unknown) => string, OpenLoopIdeaLever?: OpenLoopIdeaLeverGlobal }} */ (/** @type {unknown} */ (window));
+
+    /** @param {unknown} condition @param {string} message @returns {asserts condition} */
+    function assert(condition, message) {
+        if (!condition) throw new Error(`idealever: ${message}`);
+    }
+
+    /** @param {unknown} s @returns {string} */
+    function esc(s) {
+        const escFn = /** @type {(s: unknown) => string} */ (w.esc);
+        assert(typeof escFn === 'function', 'esc.js must load first — lever strings escape their inputs');
+        return escFn(s);
+    }
 
     /** @param {*} scope @returns {Scope} */
     function assertScope(scope) {
-        if (scope !== 'machine' && scope !== 'project' && scope !== 'idea') {
-            throw new Error('idealever: scope must be machine | project | idea');
-        }
+        assert(SCOPES.has(scope), 'scope must be machine | project | idea');
         return scope;
     }
 
-    // MARK: the opts gate — the one place a seat's decisions are enforced and its optional chrome defaults
-    /** @typedef {{ scope: Scope, label: string, identity: string, cls: string, data: Record<string, string> }} LeverChrome */
+    /** @param {*} opts @returns {LeverOpts} */
+    function assertOpts(opts) {
+        assert(typeof opts === 'object' && opts !== null && !Array.isArray(opts),
+            'mount()/html() need an options object — scope and label are required');
+        return /** @type {LeverOpts} */ (opts);
+    }
+
+    /** @param {LeverOpts} opts */
+    function assertKnownKeys(opts) {
+        for (const key of Object.keys(opts)) {
+            assert(OPTS.has(key), `unknown opt "${key}" — a seat passes data only; identity and cls retired with the fold`);
+        }
+    }
+
+    /** @param {string} queue */
+    function assertQueuePath(queue) {
+        assert(queue !== '' && queue.startsWith('/') && !queue.startsWith('//'),
+            'queue is a project path ("/project"), never a URL — pass true for the machine queue');
+    }
+
+    /** @param {string | true | undefined} queue @returns {string} */
+    function queueHref(queue) {
+        if (queue === undefined) return '';
+        if (queue === true) return QUEUE_PAGE;
+        assert(typeof queue === 'string', 'queue is a project path ("/project") or true for the machine queue — never a number, false, or null');
+        assertQueuePath(queue);
+        return `${QUEUE_PAGE}?instance=${encodeURIComponent(queue)}`;
+    }
 
     /** @param {LeverOpts} opts @returns {LeverChrome} */
     function norm(opts) {
-        assertScope(opts?.scope);
-        if (typeof opts.label !== 'string') {
-            throw new Error("idealever: label is required — pass '' for a glyph-only seat; omitting it is an unmade decision");
-        }
-        return { scope: opts.scope, label: opts.label, identity: opts.identity ?? '', cls: opts.cls ?? '', data: opts.data ?? {} };
+        const o = assertOpts(opts);
+        assertScope(o.scope);
+        assertKnownKeys(o);
+        assert(typeof o.label === 'string', "label is required — pass '' for a glyph-only seat; omitting it is an unmade decision");
+        return { scope: o.scope, label: o.label, queue: queueHref(o.queue), data: o.data };
+    }
+
+    /** @param {LeverState} state @returns {Phase} */
+    function phaseOf(state) {
+        if (!state.held) return 'rotating';
+        return state.finishing ? 'finishing' : 'held';
     }
 
     /** @param {LeverState} state @returns {PaintState} */
     function stateOf(state) {
-        if (!state || typeof state.held !== 'boolean') {
-            throw new Error('idealever: state.held must be a boolean — the lever paints only from payload, never guesses');
-        }
-        return { held: state.held, live: state.live === true, finishing: state.finishing === true };
+        assert(state && typeof state.held === 'boolean', 'state.held must be a boolean — the lever paints only from payload, never guesses');
+        return { phase: phaseOf(state), live: state.live === true };
     }
 
-    /** @param {LeverOpts} opts @returns {PaintState} html()'s first paint — held is required on the string path */
+    /** @param {LeverOpts} opts @returns {PaintState} */
     function initState(opts) { return stateOf(/** @type {LeverState} */ (opts)); }
 
-    // MARK: the words — every consumer below receives LeverChrome (already gated by norm())
     /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
     function titleFor(state, opts) {
         const rows = TITLES[opts.scope];
-        if (!state.held) return state.live && rows.live ? rows.live : rows.run;
-        return state.finishing && rows.finishing ? rows.finishing : rows.held;
+        if (state.phase === 'rotating') {
+            const midTurn = state.live ? rows.live : undefined;
+            return midTurn ?? rows.run;
+        }
+        if (state.phase === 'finishing' && rows.finishing) return rows.finishing;
+        return rows.held;
     }
 
-    /** @param {PaintState} state @param {LeverChrome} opts @returns {string} the head noun, then " · state" once held */
-    function labelFor(state, opts) {
-        if (opts.label === '' || !state.held) return opts.label;
-        const stateWord = state.finishing ? 'finishing…' : SCOPE_STATE[opts.scope];
-        return `${opts.label} · ${stateWord}`;
+    /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
+    function stateWordFor(state, opts) {
+        if (state.phase === 'rotating') return '';
+        if (state.phase === 'finishing') return 'finishing…';
+        return SCOPE_STATE[opts.scope];
     }
 
-    /** @param {PaintState} state @param {LeverChrome} opts @returns {string} the glyph-only seat's accessible name ('' when the label is the name) */
+    /** @param {string} word @returns {string} */
+    function stateSuffix(word) { return word ? ` · ${word}` : ''; }
+
+    /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
+    function labelFor(state, opts) { return opts.label + stateSuffix(stateWordFor(state, opts)); }
+
+    /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
     function ariaFor(state, opts) {
         if (opts.label !== '') return '';
-        const verb = state.held ? 'Resume' : 'Pause';
+        const verb = PHASE_HELD[state.phase] ? 'Resume' : 'Pause';
         return `${verb} ${SCOPE_NOUN[opts.scope]}`;
     }
 
-    /** @param {string} action @param {Scope} scope @param {string} reason @returns {string} */
+    /** @param {Scope} scope @returns {string} */
+    function arrowTitleFor(scope) {
+        return ARROW_TITLES[assertScope(scope)];
+    }
+
+    /** @param {Action} action @param {Scope} scope @param {string} reason @returns {string} */
     function alertText(action, scope, reason) {
-        if (action !== 'pause' && action !== 'resume') throw new Error('idealever: alertText action must be pause | resume');
+        assert(ACTIONS.has(action), 'alertText action must be pause | resume');
+        assert(typeof reason === 'string', 'alertText reason must be a string');
         return `Couldn't ${action} ${SCOPE_NOUN[assertScope(scope)]} — ${reason}. Nothing changed.`;
     }
 
-    // MARK: the glyphs — one pair, action-meaning (⏸ at rest = click to pause; ▶ when held = click to resume), 24-grid, kit stroke vocabulary
-    /** @param {boolean} hidden @returns {string} */
-    function pauseGlyph(hidden) {
-        return `<svg class="idea-lever-glyph idea-lever-glyph--pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"${hidden ? ' hidden' : ''}><path d="M9.5 6v12"/><path d="M14.5 6v12"/></svg>`;
+    /** the seat asks the control what its next POST is — the control owns aria-pressed, so it owns the answer
+     * @param {HTMLButtonElement} btn
+     * @returns {Action} */
+    function nextAction(btn) {
+        return btn.getAttribute('aria-pressed') === 'true' ? ACTION_RESUME : ACTION_PAUSE;
     }
 
-    /** @param {boolean} hidden @returns {string} the filled triangle, round-joined, nudged +0.75px for optical centering */
-    function playGlyph(hidden) {
-        return `<svg class="idea-lever-glyph idea-lever-glyph--play" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"${hidden ? ' hidden' : ''}><path d="M9.75 6l10 6-10 6z"/></svg>`;
+    /** @returns {string} */
+    function bulbHtml() {
+        return `<svg class="idea-lever-bulb" ${GLYPH_VIEWBOX} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg>`;
     }
 
-    /** @param {boolean} held @returns {string} */
-    function glyphsHtml(held) { return pauseGlyph(held) + playGlyph(!held); }
-
-    /** @param {string} label @returns {string} */
-    function labelHtml(label) { return label ? `<span class="idea-lever-label">${esc(label)}</span>` : ''; }
-
-    /** @param {LeverChrome} opts @param {boolean} held @returns {string} [identity?][glyph][label] — one order everywhere; identity is state-dressed never */
-    function innerHtml(opts, held) {
-        return opts.identity + glyphsHtml(held) + labelHtml(opts.label);
+    /** @param {GlyphName} name @param {boolean} shown @returns {string} */
+    function glyphHtml(name, shown) {
+        const glyph = GLYPHS[name];
+        const hidden = shown ? '' : ' hidden';
+        return `<svg class="idea-lever-glyph idea-lever-glyph--${name}" ${GLYPH_VIEWBOX} ${glyph.attrs} aria-hidden="true"${hidden}>${glyph.body}</svg>`;
     }
 
-    // MARK: the string seat
-    /** @param {LeverChrome} opts @returns {string} */
-    function seatClass(opts) { return 'idea-lever' + (opts.cls ? ' ' + opts.cls : ''); }
+    /** @param {Phase} phase @returns {string} */
+    function glyphsHtml(phase) {
+        return GLYPH_NAMES.map(name => glyphHtml(name, PHASE_GLYPH[phase] === name)).join('');
+    }
 
-    /** @param {Record<string, string>} data @returns {string} data-* attrs — user paths ride this road, values are escaped here */
+    /** @returns {string} */
+    function arrowGlyph() {
+        return `<svg ${GLYPH_VIEWBOX} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>`;
+    }
+
+    /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
+    function labelHtml(state, opts) {
+        if (opts.label === '') return '';
+        const noun = esc(opts.label);
+        const suffix = esc(stateSuffix(stateWordFor(state, opts)));
+        return `<span class="idea-lever-label"><span class="idea-lever-noun">${noun}</span><span class="idea-lever-state">${suffix}</span></span>`;
+    }
+
+    /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
+    function innerHtml(state, opts) {
+        return bulbHtml() + glyphsHtml(state.phase) + labelHtml(state, opts);
+    }
+
+    /** @param {Record<string, string> | undefined} data @returns {string} */
     function dataAttrs(data) {
-        let out = '';
-        for (const key of Object.keys(data)) out += ` data-${esc(key)}="${esc(data[key])}"`;
-        return out;
+        if (data === undefined) return '';
+        return Object.entries(data).map(([key, value]) => {
+            assert(typeof value === 'string', `data.${key} must be a string`);
+            return ` data-${esc(key)}="${esc(value)}"`;
+        }).join('');
     }
 
-    /** @param {LeverChrome} opts @param {PaintState} state @returns {string} */
-    function buttonAttrs(opts, state) {
-        let out = ` aria-pressed="${state.held}" title="${esc(titleFor(state, opts))}"`;
+    /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
+    function buttonAttrs(state, opts) {
         const name = ariaFor(state, opts);
-        if (name) out += ` aria-label="${esc(name)}"`;
-        return out + dataAttrs(opts.data);
+        const ariaLabel = name ? ` aria-label="${esc(name)}"` : '';
+        return ` aria-pressed="${PHASE_HELD[state.phase]}" title="${esc(titleFor(state, opts))}"${ariaLabel}${dataAttrs(opts.data)}`;
     }
 
-    /** @param {LeverOpts} opts @returns {string} the whole button — paint-only; the POST routes stay page-side */
+    /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
+    function buttonHtml(state, opts) {
+        return `<button type="button" class="idea-lever-btn"${buttonAttrs(state, opts)}>${innerHtml(state, opts)}</button>`;
+    }
+
+    /** @param {LeverChrome} opts @returns {string} */
+    function arrowHtml(opts) {
+        if (!opts.queue) return '';
+        const name = esc(arrowTitleFor(opts.scope));
+        return `<a class="idea-lever-arrow" href="${esc(opts.queue)}" target="${DOOR_TARGET}" rel="${DOOR_REL}" title="${name}" aria-label="${name}">${arrowGlyph()}</a>`;
+    }
+
+    /** @param {PaintState} state @returns {string} */
+    function rootClass(state) { return PHASE_HELD[state.phase] ? 'idea-lever idea-lever--held' : 'idea-lever'; }
+
+    /** @param {LeverOpts} opts @returns {string} */
     function html(opts) {
         const chrome = norm(opts);
         const state = initState(opts);
-        return `<button type="button" class="${esc(seatClass(chrome))}"${buttonAttrs(chrome, state)}>${innerHtml(chrome, state.held)}</button>`;
+        return `<span class="${rootClass(state)}" data-scope="${chrome.scope}">${buttonHtml(state, chrome)}${arrowHtml(chrome)}</span>`;
     }
 
-    // MARK: the live seat
     /** @param {HTMLElement} el */
     function sheetCheck(el) {
         const ink = getComputedStyle(el).getPropertyValue('--lever-held-ink').trim();
-        if (!ink) throw new Error('idealever: --lever-held-ink unreadable — link idealever.css before the page styles, then this script');
+        assert(ink, '--lever-held-ink unreadable — link idealever.css before the page styles, then this script');
     }
 
-    /** @param {HTMLElement} el @param {string} mod @returns {SVGSVGElement} */
-    function glyphOf(el, mod) {
-        const g = el.querySelector('.idea-lever-glyph' + mod);
-        if (!(g instanceof SVGSVGElement)) throw new Error('idealever: the glyph pair is required markup, not an optional skin — missing ' + mod);
+    /** @param {HTMLElement} el @returns {HTMLElement} */
+    function adopt(el) {
+        assert(el instanceof HTMLElement, 'mount needs the lever root or its button');
+        if (!(el instanceof HTMLButtonElement)) return el;
+        const root = document.createElement('span');
+        if (el.parentElement) el.before(root);
+        if (el.hidden) { el.hidden = false; root.hidden = true; }
+        el.classList.remove('idea-lever');
+        el.classList.add('idea-lever-btn');
+        root.append(el);
+        return root;
+    }
+
+    /** @param {HTMLElement} root @param {{ scope: Scope }} opts */
+    function claim(root, opts) {
+        root.classList.add('idea-lever');
+        root.dataset.scope = opts.scope;
+        sheetCheck(root);
+    }
+
+    /** @param {HTMLElement} root @returns {HTMLButtonElement} */
+    function seatButton(root) {
+        const btn = root.querySelector('.idea-lever-btn');
+        assert(btn instanceof HTMLButtonElement, '.idea-lever-btn missing — mount() builds it; a hand-written seat must wear the control');
+        return btn;
+    }
+
+    /** the toggle half a bare seat (a page's own <span class="idea-lever">) is missing */
+    /** @param {HTMLElement} root @returns {HTMLButtonElement} */
+    function bareButton(root) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'idea-lever-btn';
+        root.append(btn);
+        return btn;
+    }
+
+    /** @param {HTMLElement} root @param {LeverChrome} opts */
+    function fillSeat(root, opts) {
+        const found = root.querySelector('.idea-lever-btn');
+        const btn = found instanceof HTMLButtonElement ? found : bareButton(root);
+        if (btn.querySelector('.idea-lever-bulb')) return;
+        btn.insertAdjacentHTML('beforeend', bulbHtml() + glyphsHtml('rotating') + labelHtml(AT_REST, opts));
+    }
+
+    /** @param {HTMLElement} root @param {LeverChrome} opts */
+    function seatArrow(root, opts) {
+        if (!opts.queue || root.querySelector('.idea-lever-arrow')) return;
+        root.insertAdjacentHTML('beforeend', arrowHtml(opts));
+    }
+
+    /** the door opens a tab — it must never also toggle the row it sits in */
+    /** @param {HTMLElement} root */
+    function guardArrow(root) {
+        root.querySelector('.idea-lever-arrow')?.addEventListener('click', e => e.stopPropagation());
+    }
+
+    /** @param {HTMLElement} el @param {GlyphName} name @returns {SVGSVGElement} */
+    function glyphOf(el, name) {
+        const g = el.querySelector(`.idea-lever-glyph--${name}`);
+        assert(g instanceof SVGSVGElement, `the ${name} glyph is required markup, not an optional skin`);
         return g;
     }
 
-    /** @param {SVGSVGElement} svg @param {boolean} hidden hidden is an attribute, not a property, on SVG — author `display` would out-rank the UA rule */
+    /** @param {SVGSVGElement} svg @param {boolean} hidden */
     function setHidden(svg, hidden) {
         if (hidden) svg.setAttribute('hidden', '');
         else svg.removeAttribute('hidden');
     }
 
-    /** @param {HTMLElement} el @param {boolean} held */
-    function swapGlyphs(el, held) {
-        setHidden(glyphOf(el, '--pause'), held);
-        setHidden(glyphOf(el, '--play'), !held);
+    /** @param {HTMLElement} el @param {Phase} phase */
+    function swapGlyphs(el, phase) {
+        for (const name of GLYPH_NAMES) setHidden(glyphOf(el, name), PHASE_GLYPH[phase] !== name);
     }
 
-    /** @param {HTMLElement} el @param {string} text */
-    function setLabel(el, text) {
-        const span = el.querySelector('.idea-lever-label');
-        if (!span) { if (text) throw new Error('idealever: .idea-lever-label missing for a labeled seat'); return; }
-        if (span.textContent !== text) span.textContent = text;
+    /** @param {Element} el @param {string} text */
+    function write(el, text) { if (el.textContent !== text) el.textContent = text; }
+
+    /** @param {HTMLElement} el @param {string} noun @param {string} word */
+    function setLabel(el, noun, word) {
+        const nounEl = el.querySelector('.idea-lever-noun');
+        const stateEl = el.querySelector('.idea-lever-state');
+        assert(nounEl instanceof HTMLElement && stateEl instanceof HTMLElement,
+            "the label pair is required markup for a labeled seat — mount() builds it; a glyph-only seat passes label ''");
+        write(nounEl, noun);
+        write(stateEl, stateSuffix(word));
     }
 
     /** @param {HTMLElement} el @param {string} name */
@@ -188,58 +376,65 @@
         else el.removeAttribute('aria-label');
     }
 
-    /** @param {HTMLElement} el @param {PaintState} state @param {LeverChrome} opts one carrier: aria-pressed, glyph pair and held class flip as one unit */
-    function paint(el, state, opts) {
-        el.setAttribute('aria-pressed', String(state.held));
-        el.classList.toggle('idea-lever--held', state.held);
-        swapGlyphs(el, state.held);
-        setLabel(el, labelFor(state, opts));
-        el.title = titleFor(state, opts);
-        setAriaName(el, ariaFor(state, opts));
+    /** @param {HTMLElement} root @param {PaintState} state @param {LeverChrome} opts */
+    function paint(root, state, opts) {
+        const held = PHASE_HELD[state.phase];
+        root.classList.toggle('idea-lever--held', held);
+        const btn = seatButton(root);
+        btn.setAttribute('aria-pressed', String(held));
+        swapGlyphs(btn, state.phase);
+        if (opts.label !== '') setLabel(btn, opts.label, stateWordFor(state, opts));
+        btn.title = titleFor(state, opts);
+        setAriaName(btn, ariaFor(state, opts));
     }
 
-    /** @param {HTMLElement} el @param {LeverOpts} opts @returns {LeverHandle} identity chrome stays page-side (static SVG before the mount point) */
+    /** @param {HTMLElement} el @param {LeverOpts} opts @returns {LeverHandle} */
     function mount(el, opts) {
-        if (!(el instanceof HTMLElement)) throw new Error('idealever: mount needs the button element');
         const chrome = norm(opts);
-        el.classList.add('idea-lever');
-        sheetCheck(el);
-        if (!el.querySelector('.idea-lever-glyph')) {
-            el.insertAdjacentHTML('beforeend', glyphsHtml(false) + labelHtml(chrome.label));
-        }
-        return { update: update };
+        const root = adopt(el);
+        claim(root, chrome);
+        fillSeat(root, chrome);
+        seatArrow(root, chrome);
+        guardArrow(root);
+        return { update: update, button: seatButton(root) };
         /** @param {LeverState} state */
-        function update(state) { paint(el, stateOf(state), chrome); }
+        function update(state) { paint(root, stateOf(state), chrome); }
     }
 
-    // MARK: esc seam — esc.js must load first; every lever string interpolation is escaped here
-    const w = /** @type {Window & { esc?: (s: unknown) => string, OpenLoopIdeaLever?: OpenLoopIdeaLeverGlobal }} */ (/** @type {unknown} */ (window));
-    /** @param {unknown} s @returns {string} */
-    function esc(s) {
-        if (typeof w.esc !== 'function') throw new Error('idealever: esc.js must load first — lever strings escape their inputs');
-        return w.esc(s);
-    }
+    w.OpenLoopIdeaLever = { html: html, mount: mount, nextAction: nextAction, alertText: alertText };
 
-    w.OpenLoopIdeaLever = { html: html, mount: mount, alertText: alertText };
-
-    // MARK: sanity checks — flip ISOLATED_RUN to true in DevTools, read the OK: lines, flip back; comment out, never delete
     /** @param {boolean} cond @param {string} msg */
-    function ok(cond, msg) { console.assert(cond, 'idealever: ' + msg); }
+    function ok(cond, msg) { console.assert(cond, `idealever: ${msg}`); }
 
-    /** @param {() => void} fn @returns {string} the thrown message — '' when nothing threw */
+    /** @param {() => void} fn @returns {string} */
     function caught(fn) { try { fn(); return ''; } catch (e) { return String(e); } }
 
-    /** @returns {{ host: HTMLElement, btn: HTMLElement, lever: LeverHandle }} a mounted machine lever, off the live DOM */
-    function scratch() {
-        const host = document.createElement('div');
-        document.body.append(host);
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        host.append(btn);
-        return { host: host, btn: btn, lever: mount(btn, { scope: 'machine', label: 'Engine' }) };
+    /** @param {Element | null} el @param {string} what @returns {HTMLElement} */
+    function need(el, what) {
+        assert(el instanceof HTMLElement, `sanity: missing ${what}`);
+        return el;
     }
 
-    /** @param {string} source @returns {HTMLElement} parsed + attached, so sheets and queries behave like the page */
+    /** the three seats of the state machine, by name */
+    /** @type {PaintState} */
+    const ROTATING = { phase: 'rotating', live: false };
+    /** @type {PaintState} */
+    const MID_TURN = { phase: 'rotating', live: true };
+    /** @type {PaintState} */
+    const HELD = { phase: 'held', live: false };
+    /** @type {PaintState} */
+    const FINISHING = { phase: 'finishing', live: false };
+
+    /** @typedef {{ host: HTMLElement, root: HTMLElement, btn: HTMLButtonElement, arrow: Element | null, lever: LeverHandle }} Scratch */
+
+    /** @param {LeverOpts} opts @returns {Scratch} */
+    function scratch(opts) {
+        const host = parsed(html({ held: false, ...opts }));
+        const root = need(host.querySelector('.idea-lever'), 'the lever root');
+        return { host: host, root: root, btn: seatButton(root), arrow: root.querySelector('.idea-lever-arrow'), lever: mount(root, opts) };
+    }
+
+    /** @param {string} source @returns {HTMLElement} */
     function parsed(source) {
         const host = document.createElement('div');
         host.innerHTML = source;
@@ -248,25 +443,25 @@
     }
 
     function checkGrammar() {
-        const m = norm({ scope: 'machine', label: 'Engine' });
-        ok(labelFor({ held: false, live: false, finishing: false }, m) === 'Engine', 'grammar: rotating wears the plain head noun');
-        ok(labelFor({ held: true, live: false, finishing: false }, m) === 'Engine · paused', 'grammar: machine held appends · paused');
-        ok(labelFor({ held: true, live: true, finishing: true }, m) === 'Engine · finishing…', 'grammar: a live claim on a held machine appends · finishing…');
-        ok(labelFor({ held: true, live: false, finishing: false }, norm({ scope: 'project', label: 'Ideas' })) === 'Ideas · held', 'grammar: the project adjective is scope-locked to held');
-        ok(labelFor({ held: false, live: false, finishing: false }, norm({ scope: 'idea', label: '' })) === '', 'grammar: glyph-only seats carry no label text');
+        const m = norm({ scope: 'machine', label: 'Ideas' });
+        ok(labelFor(ROTATING, m) === 'Ideas', 'grammar: rotating wears the plain head noun');
+        ok(labelFor(HELD, m) === 'Ideas · paused', 'grammar: machine held appends · paused');
+        ok(labelFor(FINISHING, m) === 'Ideas · finishing…', 'grammar: a live claim on a held machine appends · finishing…');
+        ok(labelFor(HELD, norm({ scope: 'project', label: 'Ideas' })) === 'Ideas · held', 'grammar: the project adjective is scope-locked to held');
+        ok(labelFor(ROTATING, norm({ scope: 'idea', label: '' })) === '', 'grammar: glyph-only seats carry no label text');
         console.log('OK: checkGrammar');
     }
 
     function checkTitles() {
-        const m = norm({ scope: 'machine', label: 'Engine' });
-        ok(titleFor({ held: false, live: false, finishing: false }, m).startsWith('Pause the ideas engine — '), 'titles: machine rotating leads with the verb');
-        ok(titleFor({ held: true, live: false, finishing: false }, m).includes('ideas keep collecting.'), 'titles: machine held keeps the capture reassurance');
-        ok(titleFor({ held: true, live: true, finishing: true }, m).includes('finishing first'), 'titles: machine held + live claim says the turn runs out the clock');
+        const m = norm({ scope: 'machine', label: 'Ideas' });
+        ok(titleFor(ROTATING, m).startsWith('Pause the ideas engine — '), 'titles: machine rotating leads with the verb');
+        ok(titleFor(HELD, m).includes('ideas keep collecting.'), 'titles: machine held keeps the capture reassurance');
+        ok(titleFor(FINISHING, m).includes('finishing first'), 'titles: machine held + live claim says the turn runs out the clock');
         const i = norm({ scope: 'idea', label: '' });
-        ok(titleFor({ held: false, live: true, finishing: false }, i).includes('finishes first'), 'titles: a live idea says its turn finishes first');
-        ok(titleFor({ held: true, live: true, finishing: true }, i).includes('stays out of the rotation'), 'titles: a paused idea with its last turn running promises it stays out');
-        ok(ariaFor({ held: false, live: false, finishing: false }, i) === 'Pause this idea', 'aria: glyph-only seats get the grammar name');
-        ok(ariaFor({ held: true, live: false, finishing: false }, i) === 'Resume this idea', 'aria: held swaps the grammar name');
+        ok(titleFor(MID_TURN, i).includes('finishes first'), 'titles: a live idea says its turn finishes first');
+        ok(titleFor(FINISHING, i).includes('stays out of the rotation'), 'titles: a paused idea with its last turn running promises it stays out');
+        ok(ariaFor(ROTATING, i) === 'Pause this idea', 'aria: glyph-only seats get the grammar name');
+        ok(ariaFor(HELD, i) === 'Resume this idea', 'aria: held swaps the grammar name');
         console.log('OK: checkTitles');
     }
 
@@ -291,44 +486,43 @@
         const heldPlay = held.querySelector('.idea-lever-glyph--play');
         ok(heldPlay instanceof SVGSVGElement && !heldPlay.hasAttribute('hidden') && heldPause instanceof SVGSVGElement && heldPause.hasAttribute('hidden'),
             'glyphs: held swaps the pair');
-        ok(rest.querySelector('.idea-lever[aria-pressed="false"]') instanceof HTMLButtonElement, 'glyphs: aria-pressed rides the string seat too');
+        ok(rest.querySelector('.idea-lever-btn[aria-pressed="false"]') instanceof HTMLButtonElement, 'glyphs: aria-pressed rides the toggle half of the string seat too');
         rest.remove(); held.remove();
         console.log('OK: checkGlyphPair');
     }
 
     function checkFlip() {
-        const s = scratch();
+        const s = scratch({ scope: 'machine', label: 'Ideas' });
         s.lever.update({ held: false });
-        ok(s.btn.getAttribute('aria-pressed') === 'false' && !s.btn.classList.contains('idea-lever--held'), 'flip: rest clears the carrier + the held class');
+        ok(s.btn.getAttribute('aria-pressed') === 'false' && !s.root.classList.contains('idea-lever--held'), 'flip: rest clears the carrier + the held class');
         s.lever.update({ held: true });
-        ok(s.btn.getAttribute('aria-pressed') === 'true' && s.btn.classList.contains('idea-lever--held'), 'flip: aria-pressed and the held class flip as one unit');
-        ok(s.btn.title.startsWith('Ideas engine paused') && s.btn.textContent === 'Engine · paused', 'flip: title and label follow the grammar');
+        ok(s.btn.getAttribute('aria-pressed') === 'true' && s.root.classList.contains('idea-lever--held'), 'flip: aria-pressed and the held class flip as one unit');
+        ok(s.btn.title.startsWith('Ideas engine paused') && s.btn.textContent === 'Ideas · paused', 'flip: title and label follow the grammar');
         s.lever.update({ held: false });
-        ok(s.btn.textContent === 'Engine' && !s.btn.classList.contains('idea-lever--held'), 'flip: releasing paints back');
+        ok(s.btn.textContent === 'Ideas' && !s.root.classList.contains('idea-lever--held'), 'flip: releasing paints back');
         s.host.remove();
         console.log('OK: checkFlip');
     }
 
     function checkFinishing() {
-        const s = scratch();
+        const s = scratch({ scope: 'machine', label: 'Ideas' });
         s.lever.update({ held: true, finishing: true });
-        ok(s.btn.textContent === 'Engine · finishing…', 'finishing: the label tells it, data not a fourth wording');
+        ok(s.btn.textContent === 'Ideas · finishing…', 'finishing: the label tells it, data not a fourth wording');
         ok(s.btn.title.includes('the current turn is finishing first'), 'finishing: the tooltip tells the running-out-the-clock story');
         s.lever.update({ held: true });
-        ok(s.btn.textContent === 'Engine · paused', 'finishing: the claim ending falls back to plain paused');
+        ok(s.btn.textContent === 'Ideas · paused', 'finishing: the claim ending falls back to plain paused');
         s.host.remove();
         console.log('OK: checkFinishing');
     }
 
-    // sheetCheck's own throw needs a scratch page with the sheet deliberately unlinked — asserted there, not here (runningbadge precedent)
     function checkMountThrows() {
         const noEl = /** @type {HTMLElement} */ (/** @type {unknown} */ (null));
         const bare = /** @type {LeverOpts} */ (/** @type {unknown} */ ({ scope: 'idea' }));
-        ok(caught(() => mount(noEl, bare)).includes('button element'), 'mount: throws on a missing element');
+        ok(caught(() => mount(noEl, { scope: 'idea', label: '' })).includes('root or its button'), 'mount: throws on a missing element');
         const farm = /** @type {LeverOpts} */ (/** @type {unknown} */ ({ scope: 'farm' }));
         ok(caught(() => mount(document.createElement('button'), farm)).includes('machine | project | idea'), 'mount: throws on an unknown scope');
         ok(caught(() => mount(document.createElement('button'), bare)).includes('label is required'), 'mount: throws when a seat omits its label decision');
-        const s = scratch();
+        const s = scratch({ scope: 'machine', label: 'Ideas' });
         const noState = /** @type {LeverState} */ (/** @type {unknown} */ (undefined));
         ok(caught(() => s.lever.update(noState)).includes('never guesses'), 'update: throws without state.held');
         s.host.remove();
@@ -342,21 +536,120 @@
         ok(btn instanceof HTMLButtonElement && btn.dataset.instance === evil, 'esc: data-* round-trips the raw value');
         ok(!host.querySelector('img'), 'esc: markup in a data value never becomes an element');
         const labeled = parsed(html({ scope: 'project', label: '<b>Ideas</b>', held: false }));
-        ok(labeled.querySelector('.idea-lever-label')?.textContent === '<b>Ideas</b>', 'esc: a label with markup stays literal text');
+        const label = labeled.querySelector('.idea-lever-label');
+        ok(label instanceof HTMLElement && label.textContent === '<b>Ideas</b>', 'esc: a label with markup stays literal text');
         host.remove(); labeled.remove();
         console.log('OK: checkEscapes');
     }
 
     function checkIdempotentMount() {
-        const host = parsed(html({ scope: 'project', label: 'Ideas', held: false, cls: 'ideas-toggle', data: { 'instance-path': '/p' } }));
-        const found = host.querySelector('button');
-        if (!(found instanceof HTMLButtonElement)) throw new Error('idealever sanity: missing lever button');
-        const lever = mount(found, { scope: 'project', label: 'Ideas' });
-        ok(host.querySelectorAll('.idea-lever-glyph').length === 2, 'mount: re-mounting a string seat injects nothing');
+        const host = parsed(html({ scope: 'project', label: 'Ideas', queue: '/p', held: false, data: { 'instance-path': '/p' } }));
+        const lever = mount(need(host.querySelector('.idea-lever'), 'the lever root'), { scope: 'project', label: 'Ideas', queue: '/p' });
+        ok(host.querySelectorAll('.idea-lever-glyph').length === 2 && host.querySelectorAll('.idea-lever-arrow').length === 1,
+            'mount: re-mounting a string seat injects no second glyph pair and no second door');
+        ok(lever.button === host.querySelector('.idea-lever-btn'), 'mount: the handle carries the toggle half — a page never re-queries the DOM for it');
         lever.update({ held: true });
-        ok(found.textContent === 'Ideas · held', 'mount: the handle drives string-painted seats');
+        ok(host.textContent === 'Ideas · held', 'mount: the handle drives string-painted seats');
         host.remove();
         console.log('OK: checkIdempotentMount');
+    }
+
+    function checkAnatomy() {
+        const plain = parsed(html({ scope: 'machine', label: 'Ideas', held: false }));
+        const root = need(plain.querySelector('.idea-lever'), 'the lever root');
+        ok(root.tagName === 'SPAN' && root.querySelectorAll('.idea-lever-bulb').length === 1, 'anatomy: the root is the pill and it carries exactly one bulb');
+        ok(plain.querySelectorAll('.idea-lever-glyph--pause, .idea-lever-glyph--play').length === 2, 'anatomy: one glyph pair');
+        ok(plain.querySelectorAll('.idea-lever-label').length === 1 && plain.querySelectorAll('.idea-lever-arrow').length === 0, 'anatomy: one label, no door unless asked');
+        const doored = parsed(html({ scope: 'project', label: 'Ideas', queue: '/p', held: false }));
+        ok(doored.querySelectorAll('.idea-lever-arrow').length === 1, 'anatomy: the queue opt earns exactly one door');
+        ok(!PAGE_CLASSES.some(cls => (plain.innerHTML + doored.innerHTML).includes(cls)), 'anatomy: no page-owned class rides the control');
+        plain.remove(); doored.remove();
+        console.log('OK: checkAnatomy');
+    }
+
+    function checkArrow() {
+        const s = scratch({ scope: 'project', label: 'Ideas', queue: '/p "<x>' });
+        const arrow = need(s.arrow, 'the door');
+        const name = arrow.getAttribute('aria-label');
+        ok(arrow.getAttribute('href') === `${QUEUE_PAGE}?instance=${encodeURIComponent('/p "<x>')}`, 'arrow: one href template, the path encoded');
+        ok(arrow.getAttribute('target') === DOOR_TARGET && String(arrow.getAttribute('rel')).includes('noopener')
+            && name !== null && name.startsWith('Open this project'), 'arrow: a door opens a tab and carries its own name');
+        ok(arrow.querySelector('svg[aria-hidden="true"]') !== null, 'arrow: the glyph is decorative — its name is never "Ideas"');
+        ok(caught(() => html(/** @type {LeverOpts} */ (/** @type {unknown} */ ({ scope: 'project', label: 'Ideas', queue: 'https://evil.test' })))).includes('never a URL'), 'arrow: a URL is refused — the control is no open-redirect helper');
+        ok(caught(() => html(/** @type {LeverOpts} */ (/** @type {unknown} */ ({ scope: 'project', label: 'Ideas', queue: '//' })))).includes('never a URL'), 'arrow: a protocol-relative URL is refused');
+        ok(caught(() => html(/** @type {LeverOpts} */ (/** @type {unknown} */ ({ scope: 'project', label: 'Ideas', queue: '' })))).includes('never a URL'), 'arrow: an empty queue is an unmade decision');
+        ok(caught(() => html(/** @type {LeverOpts} */ (/** @type {unknown} */ ({ scope: 'project', label: 'Ideas', queue: false })))).includes('never a number'), 'arrow: false is refused — an unmade decision, never a missing door');
+        ok(caught(() => html(/** @type {LeverOpts} */ (/** @type {unknown} */ ({ scope: 'project', label: 'Ideas', queue: 42 })))).includes('never a number'), 'arrow: a number is refused — the queue is a path or true');
+        const machine = scratch({ scope: 'machine', label: 'Ideas', queue: true });
+        ok(need(machine.arrow, 'the machine door').getAttribute('href') === QUEUE_PAGE, 'arrow: true is the machine queue');
+        machine.host.remove();
+        s.host.remove();
+        console.log('OK: checkArrow');
+    }
+
+    function checkStrictOpts() {
+        const retired = /** @type {LeverOpts} */ (/** @type {unknown} */ ({ scope: 'machine', label: 'Ideas', identity: '<svg/>' }));
+        ok(caught(() => html(retired)).includes('unknown opt "identity"'), 'opts: the retired identity opt throws, naming itself');
+        const cls = /** @type {LeverOpts} */ (/** @type {unknown} */ ({ scope: 'machine', label: 'Ideas', cls: 'ideas-toggle' }));
+        ok(caught(() => html(cls)).includes('unknown opt "cls"'), 'opts: the retired cls opt throws — the control owns every class');
+        const typo = /** @type {LeverOpts} */ (/** @type {unknown} */ ({ scope: 'machine', label: 'Ideas', queued: '/p' }));
+        ok(caught(() => html(typo)).includes('unknown opt "queued"'), 'opts: a typo throws instead of silently painting no door');
+        ok(caught(() => html(/** @type {LeverOpts} */ (/** @type {unknown} */ (null)))).includes('options object'),
+            'opts: a null opts is a broken seat, never a scope error');
+        ok(norm({ scope: 'machine', label: 'Ideas', queue: true, held: false, live: false, finishing: false, data: {} }).queue === QUEUE_PAGE,
+            'opts: the allowed set passes the gate');
+        console.log('OK: checkStrictOpts');
+    }
+
+    function checkHeldCarrier() {
+        const live = scratch({ scope: 'project', label: 'Ideas', queue: '/p' });
+        live.lever.update({ held: true });
+        ok(live.root.classList.contains('idea-lever--held') && live.btn.getAttribute('aria-pressed') === 'true',
+            'carrier: one class carries the flip — no page wrapper is toggled any more');
+        live.lever.update({ held: false });
+        ok(!live.root.classList.contains('idea-lever--held') && live.btn.getAttribute('aria-pressed') === 'false', 'carrier: releasing flips both back');
+        live.host.remove();
+        const held = scratch({ scope: 'project', label: 'Ideas', queue: '/p', held: true });
+        /** @param {Element} el @returns {string} */
+        const ink = el => getComputedStyle(el).color;
+        ok(ink(held.root) === HELD_INK && ink(held.btn) === ink(held.root) && ink(need(held.arrow, 'the door')) === ink(held.root),
+            'carrier: held tints the root and BOTH halves from one class — a wrapper toggle could not');
+        held.host.remove();
+        console.log('OK: checkHeldCarrier');
+    }
+
+    function checkBulbSlot() {
+        const s = scratch({ scope: 'project', label: 'Ideas' });
+        const bulb = s.root.querySelector('.idea-lever-bulb');
+        assert(bulb instanceof SVGSVGElement, 'sanity: missing the bulb');
+        const box = bulb.getBoundingClientRect();
+        const pill = s.root.getBoundingClientRect();
+        ok(getComputedStyle(bulb).position === 'static', 'bulb: the control owns its box — the composer\'s absolute .idea-bulb never enters it');
+        ok(getComputedStyle(bulb).width === BULB_PX && getComputedStyle(bulb).height === BULB_PX, 'bulb: one size token, 14px, at every seat');
+        ok(box.left >= pill.left && box.right <= pill.right, 'bulb: the identity sits INSIDE the pill, never floating over the cell');
+        mount(s.root, { scope: 'project', label: 'Ideas' });
+        ok(s.root.querySelectorAll('.idea-lever-bulb').length === 1, 'bulb: a second mount injects nothing');
+        s.host.remove();
+        console.log('OK: checkBulbSlot');
+    }
+
+    function checkReducedMotion() {
+        const s = scratch({ scope: 'project', label: 'Ideas', queue: '/p' });
+        const want = matchMedia('(prefers-reduced-motion: reduce)').matches ? REDUCED_SETTLE : SETTLE;
+        /** @param {Element} el @returns {boolean} */
+        const settles = el => getComputedStyle(el).transitionDuration.split(',').every(d => d.trim() === want);
+        ok(settles(s.root) && settles(s.btn) && settles(need(s.arrow, 'the door')), `motion: the root and both halves settle at ${want} — never a fourth duration`);
+        s.host.remove();
+        console.log('OK: checkReducedMotion');
+    }
+
+    function checkHeadNoun() {
+        const m = norm({ scope: 'machine', label: 'Ideas' });
+        ok(labelFor(ROTATING, m) === 'Ideas', 'noun: one head noun — Ideas');
+        ok(labelFor(HELD, m) === 'Ideas · paused', 'noun: the suffix is grammar, not a second wording');
+        ok(!JSON.stringify([SCOPE_NOUN, SCOPE_STATE, TITLES]).includes('Engine'), 'noun: Engine appears nowhere in the grammar — it retired with the fold');
+        ok(arrowTitleFor('machine').startsWith('Open the ideas queue'), 'noun: the door leads with its own verb');
+        console.log('OK: checkHeadNoun');
     }
 
     function runSanityChecks() {
@@ -369,6 +662,13 @@
         checkMountThrows();
         checkEscapes();
         checkIdempotentMount();
+        checkAnatomy();
+        checkArrow();
+        checkStrictOpts();
+        checkHeldCarrier();
+        checkBulbSlot();
+        checkReducedMotion();
+        checkHeadNoun();
         console.log('All idealever sanity checks passed.');
     }
 

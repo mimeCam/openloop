@@ -34,7 +34,7 @@ enum AgentBridge {
         return (owner ?? FilePath(instancePath)).string
     }
 
-    /// Tolerant by design but throwing — a caller that records turns must know WHY the agent produced nothing; nil = no usable reply; `env` rides the run (the minimizer mounts GRAPH_RUN_DIR at /context).
+    /// Tolerant by design but throwing — a caller that records turns must know WHY the agent produced nothing; nil = no usable reply; `env` rides the run (IdeaExecutor's staged files mount GRAPH_RUN_DIR at /context).
     static func askAgent(
         _ agent: String, prompt: String, instancePath: String,
         env: [String: String]? = nil

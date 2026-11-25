@@ -3,9 +3,13 @@
 
     const highlightInstance = new URLSearchParams(window.location.search).get('instance');
     const pollSeconds = 30; // instancePollSeconds in app.js
+    const IDEAS_LABEL = 'Ideas';
+    const KIT_PILL_HEIGHT = '32px';
+    const KIT_PILL_RADIUS = '999px';
     const chipTitle = `Refresh now · auto-refreshes every ${pollSeconds}s`;
     const chipFailTitle = `Couldn't refresh — retrying every ${pollSeconds}s`;
     const listEl = document.getElementById('ideasList');
+    if (!(listEl instanceof HTMLElement)) throw new Error('ideas: #ideasList missing — the queue list is required markup');
     const tagEl = document.getElementById('queueTag');
     if (!(tagEl instanceof HTMLElement)) throw new Error('ideas: #queueTag missing — the queue tag is required markup');
     /** @typedef {{ start: () => void, reset: () => void, fail: () => void }} ChipClock */
@@ -13,7 +17,7 @@
     const chipFactory = /** @type {Window & { OpenLoopCountdown: ChipFactory }} */ (/** @type {unknown} */ (window)).OpenLoopCountdown;
     /** @typedef {{ life: () => number, ping: (el: Element) => void }} OpenLoopBeaconGlobal */
     const beacon = /** @type {Window & { OpenLoopBeacon: OpenLoopBeaconGlobal }} */ (/** @type {unknown} */ (window)).OpenLoopBeacon;
-    /** @typedef {{ html: (o: object) => string, mount: (el: HTMLElement, o: object) => { update: (s: object) => void }, alertText: (action: string, scope: string, reason: string) => string }} IdeaLeverGlobal */
+    /** @typedef {{ html: (o: object) => string, mount: (el: HTMLElement, o: object) => { update: (s: object) => void, button: HTMLButtonElement }, nextAction: (btn: HTMLButtonElement) => string, alertText: (action: string, scope: string, reason: string) => string }} IdeaLeverGlobal */
     const ideaLever = /** @type {Window & { OpenLoopIdeaLever: IdeaLeverGlobal }} */ (/** @type {unknown} */ (window)).OpenLoopIdeaLever;
     if (!ideaLever) throw new Error('ideas: idealever.js failed to load — the levers are required wiring, not an optional skin');
     /** @typedef {{ html: (o: object) => string }} PlaceholderModule */
@@ -22,8 +26,9 @@
     const esc = /** @type {Window & { esc: (s: unknown) => string }} */ (/** @type {unknown} */ (window)).esc;
     if (!esc) throw new Error('ideas: esc.js failed to load — the escape helper is required wiring, not an optional skin');
     const engineBtn = document.getElementById('engineBtn');
-    if (!(engineBtn instanceof HTMLButtonElement)) throw new Error('ideas: #engineBtn button missing — the engine lever is required markup');
-    const engineLever = ideaLever.mount(engineBtn, { scope: 'machine', label: 'Engine' });
+    if (!(engineBtn instanceof HTMLElement)) throw new Error('ideas: #engineBtn missing — the machine ideas seat is required markup');
+    const engineLever = ideaLever.mount(engineBtn, { scope: 'machine', label: IDEAS_LABEL });
+    const engineToggle = engineLever.button;
     const chipBtn = document.getElementById('refreshCountdown');
     if (!(chipBtn instanceof HTMLButtonElement)) throw new Error('ideas: #refreshCountdown button missing — the countdown chip is required markup');
     /** @type {ChipClock} */ let countdown;
@@ -32,6 +37,7 @@
     const payloadById = new Map();
     let painted = false;
     let queueSec, seatLine, hingeLine, nextHinge, waitingHinge, pausedSec, pausedCaption, pausedCards;
+    let doneSec, doneCaption, doneCards;
 
     function shortPath(path) {
         return path.split('/').pop();
@@ -55,8 +61,17 @@
         }
         assertProjectPausesShape(data.project_pauses);
         if (data.current !== undefined) assertCurrentSeat(data.current);
+        if (!Array.isArray(data.done)) {
+            throw new Error('Server sent a malformed finished list.');
+        }
         data.ideas.forEach(assertIdeaShape);
         data.paused.forEach(assertIdeaShape);
+        for (const idea of data.done) {
+            assertIdeaShape(idea);
+            if (idea.state !== 'done') {
+                throw new Error('Server sent a non-done idea in the finished lane.');
+            }
+        }
     }
 
     function assertProjectPausesShape(map) {
@@ -115,18 +130,20 @@
             current: data.current,
             ranEarlier: rest.filter(i => i.last_executed_at !== undefined),
             waiting: rest.filter(i => i.last_executed_at === undefined),
+            done: data.done,
             paused: data.paused
         };
     }
 
     // MARK: card paint — every lane maps explicitly; Record<Lane,…> flags a gap at check time, assertLane at run time
-    /** @typedef {'next'|'current'|'paused'|'rot'} Lane */
+    /** @typedef {'next'|'current'|'paused'|'done'|'rot'} Lane */
 
     /** @type {Record<Lane, string>} */
     const LANE_CLASSES = {
         next: 'idea-card idea-card--next',
         current: 'idea-card idea-card--current',
         paused: 'idea-card idea-card--paused',
+        done: 'idea-card idea-card--done',
         rot: 'idea-card'
     };
     /** @type {Record<Lane, string>} */
@@ -134,6 +151,7 @@
         next: '<span class="idea-slot-badge idea-slot-badge--next">UP NEXT</span>',
         current: '<span class="idea-slot-badge idea-slot-badge--running"><span class="status-dot online"></span>RUNNING</span>',
         paused: '<span class="idea-slot-badge idea-slot-badge--paused">⏸ PAUSED</span>',
+        done: '<span class="idea-slot-badge idea-slot-badge--done">✓ DONE</span>',
         rot: ''
     };
 
@@ -176,6 +194,11 @@
         if (lane === 'current' && idea.last_executed_at) {
             return `<span class="idea-card-date" title="the executor's claim time">since ${esc(fmtClock(idea.last_executed_at))}</span>`;
         }
+        if (lane === 'done') {
+            // done_at is the verdict's stamp; a done idea that predates the field falls back to its last claim (the server's own fallback)
+            const when = `finished ${fmtDate(idea.done_at ?? idea.last_executed_at ?? idea.created_at)}`;
+            return `<span class="idea-card-date" title="the moment the verifier retired this idea">${esc(when)}</span>`;
+        }
         const ran = idea.last_executed_at;
         const when = ran ? `ran ${fmtDate(ran)}` : `added ${fmtDate(idea.created_at)}`;
         const title = ran ? ` title="added ${esc(fmtDate(idea.created_at))}"` : '';
@@ -205,7 +228,7 @@
     function stripHtml(idea, lane) {
         const steps = subtasksOf(idea);
         if (!steps.length) return lane === 'current' ? decidingStripHtml() : '';
-        return latestStripHtml(steps[steps.length - 1], lane === 'current');
+        return latestStripHtml(steps[steps.length - 1], lane === 'current', lane);
     }
 
     function decidingStripHtml() {
@@ -219,12 +242,13 @@
         return step.output ? `<span class="${cls}">${esc(step.output)}</span>` : '';
     }
 
-    function latestStripHtml(latest, live) {
+    function latestStripHtml(latest, live, lane) {
         const failed = failedStep(latest);
         const skin = live ? ' idea-step-strip--executing' : (failed ? ' idea-step-strip--failed' : '');
         const role = live ? ' role="status"' : '';
+        const label = live ? 'Latest step' : (lane === 'done' ? 'Final step' : 'Last step');
         return `<div class="idea-step-strip${skin}"${role}>
-            <span class="idea-step-strip-label">${live ? 'Latest step' : 'Last step'}${failed ? ' ✗' : ''}</span>
+            <span class="idea-step-strip-label">${label}${failed ? ' ✗' : ''}</span>
             <span class="idea-step-strip-body">“${esc(taskOf(latest))}”</span>
             ${outcomeHtml(latest, 'idea-step-outcome')}
         </div>`;
@@ -280,20 +304,33 @@
         return cards[idea.id];
     }
 
-    // MARK: pause / resume — the levers are OpenLoopIdeaLever seats; the POST routes stay page-side
-    /** Mirrors shared.Model's IdeaState — a new case must be entered in the record before it earns a lever. @typedef {'idle'|'running'|'paused'} IdeaStateWire */
+    // MARK: pause / resume
+    /** @typedef {'idle'|'running'|'paused'|'done'} IdeaStateWire */
 
     /** @type {Record<IdeaStateWire, true>} */
-    const KNOWN_STATES = { idle: true, running: true, paused: true };
+    const KNOWN_STATES = { idle: true, running: true, paused: true, done: true };
+
+    function assertIdeas(condition, message) {
+        if (!condition) throw new Error(message);
+    }
+
+    function enginePath(action) {
+        return action === undefined ? '/api/ideas/engine' : `/api/ideas/engine/${action}`;
+    }
+
+    function ideaPath(instance, id, action) {
+        return `/api/instances/${encodeURIComponent(instance)}/ideas/${encodeURIComponent(id)}/${action}`;
+    }
 
     function assertState(state) {
-        if (!Object.hasOwn(KNOWN_STATES, state)) throw new Error(`Unknown idea state: ${state}`);
+        assertIdeas(Object.hasOwn(KNOWN_STATES, state), `Unknown idea state: ${state}`);
     }
 
     function stateBtnHtml(idea) {
         assertState(idea.state);
+        if (idea.state === 'done') return '';
         return ideaLever.html({
-            scope: 'idea', label: '', cls: 'idea-state-btn',
+            scope: 'idea', label: '',
             held: idea.state === 'paused', live: idea.state === 'running',
             data: { instance: idea.instance_id, id: idea.id }
         });
@@ -301,12 +338,14 @@
 
     /** @param {HTMLButtonElement} btn */
     async function toggleIdeaState(btn) {
-        console.assert(Boolean(btn.dataset.instance && btn.dataset.id), 'toggleIdeaState: the POST target rides as data-* (stateBtnHtml paints it)');
+        const instance = btn.dataset.instance;
+        const id = btn.dataset.id;
+        assertIdeas(instance !== undefined && id !== undefined,
+            'toggleIdeaState: the POST target rides as data-instance + data-id — stateBtnHtml paints it');
         btn.disabled = true;
         chipBusy(true);
-        const action = btn.getAttribute('aria-pressed') === 'true' ? 'resume' : 'pause';
-        const url = `/api/instances/${encodeURIComponent(btn.dataset.instance)}/ideas/${encodeURIComponent(btn.dataset.id)}/${action}`;
-        await postAndRepaint(url, reason => ideaLever.alertText(action, 'idea', reason), refresh);
+        const action = ideaLever.nextAction(btn);
+        await postAndRepaint(ideaPath(instance, id, action), reason => ideaLever.alertText(action, 'idea', reason), refresh);
         btn.disabled = false;
         chipBusy(false);
     }
@@ -315,6 +354,8 @@
     function chipBusy(busy) { chipBtn.disabled = busy; }
 
     async function postAndRepaint(url, alertFor, repaint) {
+        assertIdeas(url.startsWith('/api/'), `postAndRepaint: ${url} is not an API path`);
+        assertIdeas(typeof alertFor === 'function' && typeof repaint === 'function', 'postAndRepaint: needs an alert formatter and a repaint');
         try {
             const response = await fetch(url, { method: 'POST' });
             if (!response.ok) throw new Error(await serverReason(response));
@@ -324,25 +365,30 @@
         }
     }
 
-    // statusText is empty over HTTP/2 — carry the server's own "reason" when it sends one
     async function serverReason(response) {
-        try { const body = await response.json(); if (body && body.reason) return body.reason; } catch { /* non-JSON body */ }
-        return `Server responded ${response.status}`;
+        const fallback = `Server responded ${response.status}`;
+        try {
+            const body = await response.json();
+            return body && body.reason ? body.reason : fallback;
+        } catch {
+            return fallback;
+        }
     }
 
-    // MARK: engine pause — the machine-level lever, distinct from each idea's own
+    // MARK: engine pause
     function paintEngine(data) {
+        assertIdeas(typeof data.engine_paused === 'boolean', 'paintEngine: engine_paused must be a boolean');
         engineBtn.hidden = false;
         engineLever.update({ held: data.engine_paused, finishing: data.engine_paused && Boolean(data.current) });
     }
 
     async function toggleEngine() {
-        if (engineBtn.disabled) return;
-        engineBtn.disabled = true;
+        if (engineToggle.disabled) return;
+        engineToggle.disabled = true;
         chipBusy(true);
-        const action = engineBtn.getAttribute('aria-pressed') === 'true' ? 'resume' : 'pause';
-        await postAndRepaint(`/api/ideas/engine/${action}`, reason => ideaLever.alertText(action, 'machine', reason), refresh);
-        engineBtn.disabled = false;
+        const action = ideaLever.nextAction(engineToggle);
+        await postAndRepaint(enginePath(action), reason => ideaLever.alertText(action, 'machine', reason), refresh);
+        engineToggle.disabled = false;
         chipBusy(false);
     }
 
@@ -412,8 +458,17 @@
         hingeLine = el('div', 'idea-lane-caption', '── ran earlier · newest first ──');
         nextHinge = el('div', 'idea-lane-caption', '── up next ──');
         waitingHinge = el('div', 'idea-lane-caption', '── waiting · never ran ──');
+        buildDoneSection();
         buildPausedSection();
-        listEl.append(queueSec, pausedSec, el('p', 'ideas-stage2', 'One idea at a time · round-robin · least-recently-touched first — the runner works while you don’t.'));
+        listEl.append(queueSec, doneSec, pausedSec, el('p', 'ideas-stage2', 'One idea at a time · round-robin · least-recently-touched first — the runner works while you don’t.'));
+    }
+
+    function buildDoneSection() {
+        doneSec = el('div', 'idea-done-divider');
+        doneSec.hidden = true;
+        doneCaption = el('div', 'idea-lane-caption');
+        doneCards = el('div', 'idea-done-cards');
+        doneSec.append(doneCaption, doneCards);
     }
 
     function buildPausedSection() {
@@ -426,7 +481,11 @@
 
     function paintQueue(lanes) {
         queueSec.replaceChildren();
-        if (!lanes.next && !lanes.current) queueSec.append(el('div', 'idea-none-queued', `Nothing queued — ${lanes.paused.length} paused below.`));
+        if (!lanes.next && !lanes.current) {
+            const below = [lanes.done.length && `${lanes.done.length} finished`, lanes.paused.length && `${lanes.paused.length} paused`]
+                .filter(Boolean).join(', ');
+            queueSec.append(el('div', 'idea-none-queued', `Nothing queued${below ? ` — ${below} below.` : '.'}`));
+        }
         queueSec.append(lanes.current ? paintedCard(lanes.current, 'current') : seatLine);
         const roadHasPast = lanes.ranEarlier.length > 0;
         if (roadHasPast) {
@@ -441,6 +500,15 @@
             if (roadHasPast) queueSec.append(waitingHinge);
             lanes.waiting.forEach(i => queueSec.append(paintedCard(i, 'rot')));
         }
+    }
+
+    // MARK: the finished shelf — DONE ideas, newest-finished first; the executor never schedules them again
+    function paintDone(lanes) {
+        doneSec.hidden = !lanes.done.length;
+        if (doneSec.hidden) return;
+        doneCaption.textContent = `── done · out of the rotation (${lanes.done.length}) ──`;
+        doneCards.replaceChildren();
+        lanes.done.forEach(i => doneCards.append(paintedCard(i, 'done')));
     }
 
     function paintPaused(lanes) {
@@ -458,6 +526,7 @@
         const failed = [...data.ideas, ...data.paused, ...(data.current ? [data.current] : [])]
             .reduce((sum, idea) => sum + subtasksOf(idea).filter(failedStep).length, 0);
         if (failed) parts.push(`${failed} failed step${failed === 1 ? '' : 's'}`);
+        if (data.done.length) parts.push(`${data.done.length} done`);
         if (data.paused.length) parts.push(`${data.paused.length} paused`);
         tagEl.textContent = parts.join(' · ');
     }
@@ -466,6 +535,7 @@
         payloadById.clear();
         for (const idea of data.ideas) payloadById.set(idea.id, idea);
         for (const idea of data.paused) payloadById.set(idea.id, idea);
+        for (const idea of data.done) payloadById.set(idea.id, idea);
         if (data.current) payloadById.set(data.current.id, data.current);
     }
 
@@ -475,9 +545,10 @@
         updateTag(data);
         paintEngine(data);
         cachePayloads(data);
-        if (!lanes.next && !lanes.current && !lanes.paused.length) return renderEmptyTotal();
+        if (!lanes.next && !lanes.current && !lanes.paused.length && !lanes.done.length) return renderEmptyTotal();
         if (!painted) buildSkeleton();
         paintQueue(lanes);
+        paintDone(lanes);
         paintPaused(lanes);
         painted = true;
     }
@@ -487,6 +558,7 @@
         for (const idea of data.ideas) idea.held = held[idea.instance_id] === true;
         for (const idea of data.paused) idea.held = held[idea.instance_id] === true;
         if (data.current) data.current.held = held[data.current.instance_id] === true;
+        // DONE ideas wear no HELD chip — the hold is a rotation lever, and their rotation is over
     }
 
     function renderEmptyTotal() {
@@ -551,7 +623,7 @@
 
     /** @param {unknown} err */
     function paintError(err) {
-        if (painted || !listEl) return;
+        if (painted) return;
         listEl.innerHTML = errorStateHtml(err instanceof Error ? err.message : String(err));
     }
 
@@ -582,13 +654,12 @@
     function startPolling() {
         countdown = makeCountdown(chipBtn);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-        engineBtn.addEventListener('click', toggleEngine);
-        if (!listEl) return;
+        engineToggle.addEventListener('click', toggleEngine);
         listEl.addEventListener('click', e => {
-            const hit = e.target instanceof Element ? e.target : null;
-            const stateBtn = hit?.closest('.idea-state-btn');
+            if (!(e.target instanceof Element)) return;
+            const stateBtn = e.target.closest('.idea-lever-btn');
             if (stateBtn instanceof HTMLButtonElement) { toggleIdeaState(stateBtn); return; }
-            const btn = hit?.closest('.idea-steps-toggle');
+            const btn = e.target.closest('.idea-steps-toggle');
             if (btn instanceof HTMLButtonElement) toggleTrail(btn);
         });
     }
@@ -606,11 +677,12 @@
      * @property {string} instance_id
      * @property {IdeaStateWire} state
      * @property {number} [last_executed_at]
+     * @property {number} [done_at]
      * @property {number} steps
      * @property {{ id: string, task: string, result?: 'ok'|'failed', output?: string }[]} [mini_subtasks]
      */
 
-    /** @returns {{ ideas: FixtureIdea[], paused: FixtureIdea[], current?: FixtureIdea, engine_paused: boolean, project_pauses: Record<string, boolean> }} */
+    /** @returns {{ ideas: FixtureIdea[], paused: FixtureIdea[], done: FixtureIdea[], current?: FixtureIdea, engine_paused: boolean, project_pauses: Record<string, boolean> }} */
     function sanityFixture() {
         /** @type {{ id: string, task: string, result?: 'ok'|'failed' }[]} */
         const dozen = Array.from({ length: 12 }, (_, i) => ({
@@ -626,9 +698,21 @@
             ],
             paused: [{ id: 'p', text: 'park', workflow_id: 'w', created_at: 50, state: 'paused', instance_id: '/proj/x',
                        steps: 2, mini_subtasks: [{ id: 'p1', task: 'paused one' }, { id: 'p2', task: 'paused two' }] }],
+            done: [],
             engine_paused: false,
             project_pauses: {}
         };
+    }
+
+    function sanityDoneFixture() {
+        const f = sanityFixture();
+        f.done = [
+            { id: 'd2', text: 'finished second', workflow_id: 'w', created_at: 10, done_at: 2000, instance_id: '/proj/x',
+              state: 'done', steps: 1, mini_subtasks: [{ id: 'd21', task: 'wired it', result: 'ok', output: 'all done' }] },
+            { id: 'd1', text: 'finished first', workflow_id: 'w', created_at: 20, done_at: 1000, instance_id: '/proj/x',
+              state: 'done', steps: 2, mini_subtasks: [{ id: 'd11', task: 'one' }, { id: 'd12', task: 'two', result: 'ok' }] }
+        ];
+        return f;
     }
 
     function sanityHeldFixture() {
@@ -654,9 +738,13 @@
     function checkWireGate() {
         assertQueueShape(sanityFixture());
         assertQueueShape(sanityRunningFixture());
+        assertQueueShape(sanityDoneFixture());
         const ideas = sanityFixture().ideas;
         mustThrow('a null current seat — the wire omits the key, never null', () => assertQueueShape({ ...sanityFixture(), current: null }));
         mustThrow('an unknown state — no silent parking', () => assertQueueShape({ ...sanityFixture(), ideas: ideas.map(i => ({ ...i, state: 'archived' })) }));
+        mustThrow('a missing finished list', () => { const { done: _, ...bare } = sanityFixture(); assertQueueShape(bare); });
+        mustThrow('a non-array finished list', () => assertQueueShape({ ...sanityFixture(), done: null }));
+        mustThrow('a rotating idea in the finished lane', () => assertQueueShape({ ...sanityFixture(), done: [ideas[0]] }));
         mustThrow('a steps count that contradicts its micro-task ledger', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[1], steps: 1 }] }));
         mustThrow('a missing required key', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: undefined }] }));
         mustThrow('a missing engine flag', () => { const { engine_paused: _, ...bare } = sanityFixture(); assertQueueShape(bare); });
@@ -741,6 +829,9 @@
         console.assert(lanes.ranEarlier.map(i => i.id).join(',') === 'b,c', 'queue: ran-earlier paints newest-ran first');
         console.assert(lanes.waiting.length === 0, 'queue: ideas that ran never land in the waiting zone');
         console.assert(lanes.paused.length === 1 && lanes.paused[0].id === 'p', 'queue: paused never mix into the rotation');
+        console.assert(lanes.done.length === 0, 'queue: a fixture with no finished ideas paints no shelf');
+        const shelf = splitLanes(sanityDoneFixture());
+        console.assert(shelf.done.map(i => i.id).join(',') === 'd2,d1', 'queue: the finished lane keeps the server\'s newest-finished order');
         const after = sanityFixture();
         after.ideas = [after.ideas[1], after.ideas[2], { ...after.ideas[0], last_executed_at: 999 }];
         const reran = splitLanes(after);
@@ -806,9 +897,12 @@
         paint(sanityFixture());
         console.assert(Boolean(list.querySelector('.idea-seat-idle')) && Boolean(list.querySelector('.idea-card--next')),
             'paint: a queued-but-idle queue paints the seat + UP NEXT, not the empty pose');
-        paint({ ideas: [], paused: [], engine_paused: false, project_pauses: {} });
+        paint({ ideas: [], paused: [], done: [], engine_paused: false, project_pauses: {} });
         console.assert((list.textContent ?? '').includes('No ideas in the queue'),
             'paint: a truly empty queue paints the empty pose');
+        paint({ ...sanityDoneFixture(), ideas: [], paused: [] });
+        console.assert((list.textContent ?? '').includes('2 finished') && Boolean(list.querySelector('.idea-done-cards')),
+            'paint: a queue holding nothing but finished ideas paints the shelf, never the empty pose');
         list.innerHTML = savedHtml;
         painted = savedPainted;
         console.log('OK: checkQueuePaint');
@@ -871,15 +965,21 @@
         const host = document.createElement('div');
         document.body.appendChild(host);
         const queued = paintedCard(sanityFixture().ideas[0], 'next');
-        const pauseBtn = queued.querySelector('.idea-state-btn');
-        console.assert(pauseBtn?.classList.contains('idea-lever'), 'btn: the card lever is wired to the shared component');
-        console.assert(pauseBtn?.getAttribute('aria-pressed') === 'false', 'btn: a queued idea offers pause');
+        const pauseBtn = need(queued.querySelector('.idea-lever-btn'), 'the queued idea lever');
+        console.assert(pauseBtn.classList.contains('idea-lever-btn'), 'btn: the card lever is the shared component\'s toggle half');
+        console.assert(queued.querySelector('.idea-lever .idea-lever-bulb') !== null, 'btn: the compact seat carries the identity bulb');
+        console.assert(!queued.querySelector('.idea-lever-label'), 'btn: the compact seat wears no label — the card is the noun');
+        console.assert(!queued.querySelector('.idea-lever-arrow'), 'btn: the compact seat wears no door');
+        console.assert(pauseBtn.getAttribute('aria-label') === 'Pause this idea' && pauseBtn.getAttribute('aria-pressed') === 'false',
+            'btn: a queued idea offers pause, named by the grammar');
         console.assert(pauseBtn.title.includes('out of the rotation'), 'btn: the pause title says what it does');
         const running = paintedCard(sanityRunningFixture().current, 'current');
-        console.assert(running.querySelector('.idea-state-btn').title.includes('finishes first'), 'btn: pausing a running idea says the turn finishes first');
+        console.assert(need(running.querySelector('.idea-lever-btn'), 'the running idea lever').title.includes('finishes first'),
+            'btn: pausing a running idea says the turn finishes first');
         const paused = paintedCard(sanityFixture().paused[0], 'paused');
-        const resumeBtn = paused.querySelector('.idea-state-btn');
-        console.assert(resumeBtn?.getAttribute('aria-pressed') === 'true', 'btn: a paused idea offers resume');
+        const resumeBtn = need(paused.querySelector('.idea-lever-btn'), 'the paused idea lever');
+        console.assert(resumeBtn.getAttribute('aria-pressed') === 'true' && resumeBtn.getAttribute('aria-label') === 'Resume this idea',
+            'btn: a paused idea offers resume, named by the grammar');
         console.assert(resumeBtn.title.includes('Click to resume'), 'btn: the resume title leads back into the rotation');
         console.assert(resumeBtn.dataset.instance && resumeBtn.dataset.id, 'btn: the POST target rides as data');
         host.remove();
@@ -959,6 +1059,35 @@
         console.log('OK: checkSettledLanes');
     }
 
+    // MARK: the finished shelf — DONE cards wear the state, offer no lever, and stay out of every other lane
+    function checkDonePaint() {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const fixture = sanityDoneFixture();
+        const card = paintedCard(fixture.done[0], 'done');
+        host.append(card);
+        console.assert(card.classList.contains('idea-card--done'), 'done: the card wears the finished lane');
+        console.assert(card.querySelector('.idea-slot-badge--done')?.textContent.includes('DONE'), 'done: the chip names the verdict');
+        console.assert(!card.querySelector('.idea-lever-btn'), 'done: a finished idea offers no pause lever — there is nothing left to stop');
+        console.assert(!card.querySelector('.idea-slot-badge--held'), 'done: no HELD chip — the hold is a rotation lever');
+        console.assert(card.querySelector('.idea-card-date').textContent.startsWith('finished'), 'done: the date reads "finished"');
+        const strip = card.querySelector('.idea-step-strip');
+        console.assert(Boolean(strip) && strip.textContent.includes('Final step'), 'done: the strip is labeled as the last one');
+        console.assert(!strip.classList.contains('idea-step-strip--executing') && !strip.hasAttribute('role'),
+            'done: a finished card announces nothing — it is history');
+        const legacy = paintedCard({ ...fixture.done[1], done_at: undefined }, 'done');
+        host.append(legacy);
+        console.assert(legacy.querySelector('.idea-card-date').textContent.startsWith('finished'),
+            'done: a done idea without its stamp still reads "finished"');
+        updateTag(fixture);
+        console.assert(tagEl.textContent.includes('2 done'), `done: the header tag counts the shelf — got ${tagEl.textContent}`);
+        const held = { ...sanityDoneFixture(), project_pauses: { '/proj/x': true } };
+        markHeld(held);
+        console.assert(held.done[0].held === undefined, 'done: a held project leaves its finished ideas unmarked');
+        host.remove();
+        console.log('OK: checkDonePaint');
+    }
+
     function checkSingleStepLedger() {
         const host = document.createElement('div');
         document.body.appendChild(host);
@@ -1033,7 +1162,7 @@
         const card = paintedCard(fixture.paused[0], 'paused');
         host.append(card);
         toggleTrail(card.querySelector('.idea-steps-toggle'));
-        console.assert(Boolean(card.querySelector('.idea-state-btn')), 'toggle: the pause/resume lever survives the trail toggle');
+        console.assert(Boolean(card.querySelector('.idea-lever-btn')), 'toggle: the pause/resume lever survives the trail toggle');
         console.assert(card.querySelector('.idea-steps-toggle').getAttribute('aria-expanded') === 'true',
             'toggle: the flip lands on aria-expanded');
         expandedIdeas.delete('p');
@@ -1052,24 +1181,29 @@
 
     function checkEnginePaint() {
         paintEngine(sanityFixture());
-        console.assert(!engineBtn.hidden, 'engine: the button paints visible');
-        console.assert(engineBtn.classList.contains('idea-lever'), 'engine: the pill is wired to the shared component');
-        console.assert(engineBtn.textContent === 'Engine' && engineBtn.getAttribute('aria-pressed') === 'false',
-            `engine: running offers pause — got ${engineBtn.textContent}`);
+        console.assert(!engineBtn.hidden, 'engine: the seat paints visible');
+        console.assert(engineBtn.classList.contains('idea-lever') && engineBtn.querySelectorAll('.idea-lever-bulb').length === 1,
+            'engine: the seat is the one control, bulb included');
+        console.assert(!engineBtn.querySelector('.idea-lever-arrow'), 'engine: no door in the queue — you are already here');
+        console.assert(engineToggle.textContent === 'Ideas' && engineToggle.getAttribute('aria-pressed') === 'false',
+            `engine: running offers pause — got ${engineToggle.textContent}`);
         const pauseGlyph = engineBtn.querySelector('.idea-lever-glyph--pause');
         const playGlyph = engineBtn.querySelector('.idea-lever-glyph--play');
-        console.assert(pauseGlyph instanceof Element && !pauseGlyph.hasAttribute('hidden') && playGlyph?.hasAttribute('hidden'),
+        console.assert(pauseGlyph instanceof Element && !pauseGlyph.hasAttribute('hidden') && playGlyph instanceof Element && playGlyph.hasAttribute('hidden'),
             'engine: the glyph pair rides the one component');
+        console.assert(getComputedStyle(engineBtn).height === KIT_PILL_HEIGHT && getComputedStyle(engineBtn).borderRadius === KIT_PILL_RADIUS,
+            'engine: the computed pill face is the kit\'s — no page skin survives');
         const finishing = sanityRunningFixture();
         finishing.engine_paused = true;
         paintEngine(finishing);
-        console.assert(engineBtn.textContent === 'Engine · finishing…', `engine: paused with a live claim says finishing — got ${engineBtn.textContent}`);
-        console.assert(engineBtn.getAttribute('aria-pressed') === 'true' && engineBtn.title.includes('finishing first'),
-            'engine: paused sets aria + the grammar title');
+        console.assert(engineToggle.textContent === 'Ideas · finishing…', `engine: paused with a live claim says finishing — got ${engineToggle.textContent}`);
+        console.assert(engineToggle.getAttribute('aria-pressed') === 'true' && engineToggle.title.includes('finishing first')
+            && engineBtn.classList.contains('idea-lever--held'),
+            'engine: paused sets aria + the carrier + the grammar title');
         const parked = sanityFixture();
         parked.engine_paused = true;
         paintEngine(parked);
-        console.assert(engineBtn.textContent === 'Engine · paused', `engine: paused with no claim says paused — got ${engineBtn.textContent}`);
+        console.assert(engineToggle.textContent === 'Ideas · paused', `engine: paused with no claim says paused — got ${engineToggle.textContent}`);
         console.log('OK: checkEnginePaint');
     }
 
@@ -1126,9 +1260,9 @@
             ideaBtn.setAttribute('aria-pressed', 'false');
             await toggleIdeaState(ideaBtn);
             console.assert(!ideaBtn.disabled, 'toggle: a rejected per-idea POST re-enables the lever');
-            engineBtn.disabled = false;
+            engineToggle.disabled = false;
             await toggleEngine();
-            console.assert(!engineBtn.disabled, 'engine: a rejected engine POST re-enables the lever');
+            console.assert(!engineToggle.disabled, 'engine: a rejected engine POST re-enables the lever');
             console.assert(alerts === 2, `toggle: each failure asks for attention — got ${alerts}`);
         } finally {
             window.fetch = realFetch;
@@ -1149,6 +1283,7 @@
         checkRunningPaint();
         checkStateButtons();
         checkHeldPaint();
+        checkDonePaint();
         checkTrail();
         checkSettledLanes();
         checkSingleStepLedger();
@@ -1164,7 +1299,7 @@
     }
 
     startPolling();
-    if (listEl) paintLoading();
+    paintLoading();
     refresh();
     if (ISOLATED_RUN) runSanityChecks();
 })();

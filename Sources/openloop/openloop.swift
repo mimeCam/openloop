@@ -26,7 +26,7 @@ struct openloop: ParsableCommand {
         try testDbSizeFeature()
 #endif
 #if ISOLATED_RUN_NOTIF
-        try testNotificationCollapseFeature()
+        testNotificationCollapseFeatureSync()
 #endif
 #if ISOLATED_RUN_IDEAS
         testIdeasFeature()
@@ -360,6 +360,19 @@ private func readWorkflows() async throws -> [String: Workflow] {
 
     return result
 }
+
+#if ISOLATED_RUN_NOTIF
+// The notification suite is async (the idea-file read is an awaited flock'd read) — same sync bridge as the ideas one.
+private func testNotificationCollapseFeatureSync() {
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+        do { try await testNotificationCollapseFeature() }
+        catch { assertionFailure("ISOLATED_RUN_NOTIF failed: \(error)") }
+        done.signal()
+    }
+    done.wait()
+}
+#endif
 
 #if ISOLATED_RUN_IDEAS
 // Isolated sanity run — enable via the ISOLATED_RUN_IDEAS + ISOLATED_RUN defines in Package.swift.

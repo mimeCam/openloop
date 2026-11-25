@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="runtimer.css">
     <link rel="stylesheet" href="button.css">
     <style>
-        /* TODO(button-kit round C): flip the remaining hand-drawn seats — toolbar/canvas chrome, cards + panel furniture (split/focus/back/new-run/summary family), the danger zone + its countdown keyframes; the thread bins already ride the kit */
+        /* geometry only — every face is button.css, and graph.js's checkKitSeatFaces proves it in both rooms */
         :root {
             --bg-canvas:      #0f1117;
             --bg-card:        #16181f;
@@ -113,8 +113,9 @@
            few tabs on one workspace, each with its own open panel. Anchor
            reset: the crumb's green ink stays the identity, so the borrowed
            affordances are pointer + hover underline + the page's green focus
-           ring. The ::after hit extension is the run-focus-btn convention —
-           12px text in a 34px lane would otherwise be a needle to tap. */
+           ring. The ::after hit extension is the kit's mobile floor convention
+           (button.css) — 12px text in a 34px lane would otherwise be a needle
+           to tap. */
         .crumb.cur .crumb-name {
             flex-shrink: 0;
             color: inherit;
@@ -148,6 +149,7 @@
             flex-shrink: 0;
         }
         .countdown-chip {
+            /* countdown.css's readout re-inked into the dark room — a value readout, not a push button */
             --chip-ink: var(--text-muted);
             --chip-border: var(--border-card);
             --chip-track: rgba(255,255,255,0.10);
@@ -161,19 +163,15 @@
             --chip-hover-border: rgba(52,199,89,0.30);
         }
 
-        /* — MCP key warning, toolbar: the graph's answer to "which cells
-           need auth?" before any cell is tapped. Amber + dashed = the
-           page-wide "configured, missing on this computer" voice; the count
-           is the answer, the tap is the fix (jumps to the first cell's
-           panel, where the key input lives). [hidden] must win over the
-           flex display or an empty graph would carry a ghost chip. */
+        /* MCP key warning, toolbar: a warning LABEL that is a door — the CHIP family with .countdown-chip
+           (999px pill, uppercase), never a push button; the count is the answer, the tap the fix */
         #mcp-auth-warn {
             display: flex;
             align-items: center;
             gap: 6px;
             background: rgba(255,159,10,0.10);
             border: 1px dashed rgba(255,159,10,0.45);
-            border-radius: 6px;
+            border-radius: 999px;
             color: #ffb340;
             font-size: 10px;
             font-weight: 700;
@@ -195,18 +193,11 @@
             padding: 0 5px;
         }
 
+        /* twin of styles.css's .lang-switcher — change both */
         .lang-switcher { display: flex; gap: 4px; }
-        .lang-btn {
-            background: transparent;
-            border: 1px solid transparent;
-            border-radius: 6px;
-            padding: 6px 10px;
-            font-size: 16px;
-            cursor: pointer;
-            transition: all 0.15s ease;
-        }
-        .lang-btn:hover { background: rgba(255,255,255,0.06); transform: translateY(-1px); }
-        .lang-btn.active { background: rgba(52,199,89,0.12); border-color: rgba(52,199,89,0.30); }
+        /* phone: each seat's 44px hit inset bleeds 6px past its own box — a 4px gap opens FR's hit box inside EN */
+        @media (max-width: 768px) { .lang-switcher { gap: 12px; } }
+        /* the flag rides the kit's text-glyph slot (.btn-glyph below); the seat's pressed face is aria-pressed, which lang.js already sets */
 
         /* Canvas right-edge transition + .panel-open live in panel.css */
         #graph-canvas {
@@ -253,41 +244,18 @@
             z-index: 1;
         }
 
-        /* pinned chrome, not grid content: fixed top-left, so it survives the
-           scroll and the 5s renderGrid() innerHTML rewrite (the element itself
-           lives in the static body next to #birds-eye-float — a left control
-           rail). Dashed ring = the .be-trail grammar: "a slot not yet filled".
-           Solid canvas fill + float shadow: cards scroll beneath it. */
+        /* pinned chrome: static body-level DOM, fixed top-left so it survives the 5s renderGrid() rewrite */
         #add-root {
             position: fixed;
             top: calc(var(--content-top) + 12px);
             left: 16px;
-            width: 48px; height: 48px;
-            border-radius: 50%;
-            border: 1.5px dashed rgba(255,255,255,0.22);
-            background: var(--bg-canvas);
-            color: var(--text-muted);
-            display: flex; align-items: center; justify-content: center;
-            cursor: pointer;
-            box-shadow: 0 4px 16px rgba(0,0,0,0.45);
-            transition: all 0.15s ease;
             z-index: 300;
-            padding: 0;
         }
-        #add-root:hover {
-            border-color: var(--accent-green);
-            color: var(--accent-green);
-            background: rgba(52,199,89,0.08);
-            transform: translateY(-1px);
-            box-shadow: 0 6px 24px rgba(0,0,0,0.55), 0 0 0 1px rgba(52,199,89,0.22);
-        }
-        #add-root:active { transform: scale(0.94); }
-        #add-root:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
-        /* empty-graph attract: the beacon keyframe grammar on the button — 2 beats, once per empty period (syncAddRootAttract) */
+        /* the attract pulse is page-side animation, never a face: it repaints the kit's own float shadow */
         #add-root.attract { animation: attract 1.2s ease-out 2; }
         @keyframes attract {
-            0%   { box-shadow: 0 4px 16px rgba(0,0,0,0.45), 0 0 0 0 rgba(52,199,89,0.40); }
-            100% { box-shadow: 0 4px 16px rgba(0,0,0,0.45), 0 0 0 14px rgba(52,199,89,0); }
+            0%   { box-shadow: var(--btn-shadow-float), 0 0 0 0 rgba(52,199,89,0.40); }
+            100% { box-shadow: var(--btn-shadow-float), 0 0 0 14px rgba(52,199,89,0); }
         }
 
         #empty-hint {
@@ -325,28 +293,15 @@
         .node-cell { position: relative; }
         .node-slot { position: relative; }
 
-        .node-run-btn {
-            width: 100%;
-            box-sizing: border-box;
-            margin-top: 5px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 1px;
-            padding: 5px 0 4px;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid rgba(255,255,255,0.10);
-            border-radius: 8px;
-            color: var(--text-primary);
-            font-size: 12px;
-            font-weight: 600;
-            font-family: inherit;
-            cursor: pointer;
-        }
-        .node-run-btn:hover { background: rgba(52,199,89,0.10); border-color: rgba(52,199,89,0.30); }
-        .node-run-btn:disabled { opacity: 0.35; cursor: default; }
-        .node-run-btn:disabled:hover { background: rgba(255,255,255,0.04); border-color: rgba(255,255,255,0.10); }
+        /* the text twin of the kit's 15px icon slot: the glyph carries its own font-size, never the seat (twin of styles.css's .btn-glyph — change both) */
+        .btn-glyph { font-size: 15px; line-height: 1; }
+        .btn-glyph-lg { font-size: 18px; line-height: 1; }
+        /* display: flex (the kit ships inline-flex): a full-width seat in a block parent rides a line-box strut */
+        .node-run-btn { display: flex; width: 100%; margin-top: 5px; }
         .run-counts {
+            margin-left: auto;
+            min-width: 5ch;
+            text-align: right;
             font-family: "SF Mono", ui-monospace, monospace;
             font-size: 9px;
             font-weight: 500;
@@ -364,26 +319,17 @@
             animation: live-breathe var(--live-breathe-duration) ease-in-out infinite;
         }
 
+        /* centered by top-minus-radius, never translateY: the kit's press owns `transform` */
         .node-insert-btn {
             position: absolute;
-            left: -13px; top: 50%;
-            transform: translateY(-50%);
-            width: 26px; height: 26px;
-            border-radius: 50%;
-            border: 2px solid var(--bg-canvas);
-            background: #ff9f0a;
-            color: #fff;
-            font-size: 15px;
-            font-weight: 600;
-            line-height: 1;
-            cursor: pointer;
-            display: flex; align-items: center; justify-content: center;
-            padding: 0;
+            --seat-diameter: 26px;
+            left: calc(var(--seat-diameter) / -2);
+            top: calc(50% - var(--seat-diameter) / 2);
             z-index: 2;
-            transition: background 0.15s ease, transform 0.15s ease;
+            outline: 2px solid var(--bg-canvas);
         }
-        .node-insert-btn:hover { background: #ffb340; transform: translateY(-50%) scale(1.12); }
 
+        /* NOT A BUTTON: the assignment pin is a badge — a 22px column cannot wear .btn's height/min-width/border */
         .node-assign-badge {
             position: absolute;
             left: -30px; top: 12px;
@@ -681,46 +627,27 @@
             min-width: 0;
             font-family: "SF Mono", ui-monospace, monospace;
         }
-        .mcp-row button {
-            background: rgba(255,159,10,0.14);
-            border: 1px solid rgba(255,159,10,0.35);
-            border-radius: 8px;
-            color: #ffb340;
-            font-size: 12px;
-            font-weight: 600;
-            font-family: inherit;
-            padding: 0 14px;
-            cursor: pointer;
-            flex-shrink: 0;
-        }
-        .mcp-row button:hover { background: rgba(255,159,10,0.24); }
-        .mcp-row button.saved {
-            background: rgba(52,199,89,0.14);
-            border-color: rgba(52,199,89,0.40);
-            color: #34c759;
-        }
-        .mcp-row button.saved:hover { background: rgba(52,199,89,0.20); }
+        /* the MCP row's seats are the kit's sm — warn Saves, a calm Clear; here only no-shrink geometry */
+        .mcp-row button { flex-shrink: 0; }
         .mcp-hint {
             font-size: 11px;
             color: var(--text-muted);
             margin-top: 6px;
         }
         /* Auth state line: the key never echoes — this line IS the display.
-           ok = green ink (calm confirmation); warn = error-tinted, the one
-           state that asks for action (set the key on this computer). */
+           ok = green ink (calm confirmation); missing = error-tinted, the one
+           state that asks for action (set the key on this computer). The class
+           is .missing, never .warn: a page class spelled like a kit tone
+           (calm|accent|warn|danger) trips assertNoToneClass, which reads every
+           class a seat's markup carries. */
         .mcp-auth-state {
             font-size: 11px;
             margin-top: 6px;
         }
         .mcp-auth-state.ok { color: var(--accent-green); }
-        .mcp-auth-state.warn { color: var(--accent-red); }
+        .mcp-auth-state.missing { color: var(--accent-red); }
 
-        /* NAME row: mcp-row geometry, the room's green accent (amber is the
-           mcp domain; the name is a human word, so Inter, not mono). A one-row
-           textarea that grows (autosizeName, graph.js): names are usually
-           descriptions, and comfort while authoring is the feature. The Save
-           button stays pinned top as the field grows. The skin is field.css's
-           (.field) — the 37px min-height pairs with that Save button. */
+        /* NAME row: a growing one-row textarea (autosizeName) beside the kit's calm sm Save; the field skin is field.css's (.field) */
         .name-row { display: flex; gap: 8px; align-items: flex-start; }
         .name-row textarea {
             flex: 1;
@@ -728,33 +655,16 @@
             resize: none;
             overflow: hidden;
         }
-        /* desktop voices — the phone wears field.css's 16px/44px diet
-           (12px mono/Inter would otherwise out-specify the kit's class rule;
-           scoping here is what lets the diet live once, in the kit) */
+        /* desktop voices — the phone wears field.css's 16px/44px diet, scoped here so it lives once in the kit */
         @media (min-width: 769px) {
             .mcp-row input, .name-row textarea,
             #prompt-section textarea, #summary-section textarea, .run-summary-section textarea { font-size: 12px; }
             #composer-text { font-size: 13px; }
-            .name-row textarea { min-height: 37px; } /* the Save pairing; the phone takes the kit's 44px floor */
+            .name-row textarea { min-height: 37px; } /* a comfortable one-row field — the Save rides the kit's sm 28px */
         }
-        .name-row button {
-            background: rgba(255,255,255,0.05);
-            border: 1px solid rgba(255,255,255,0.12);
-            border-radius: 8px;
-            color: var(--text-muted);
-            font-size: 12px;
-            font-weight: 600;
-            font-family: inherit;
-            padding: 0 14px;
-            cursor: pointer;
-            flex-shrink: 0;
-        }
-        .name-row button:hover { color: var(--text-primary); border-color: rgba(255,255,255,0.25); }
-        .name-row button.saved {
-            background: rgba(52,199,89,0.14);
-            border-color: rgba(52,199,89,0.40);
-            color: #34c759;
-        }
+        /* the name Save is the kit's calm sm seat: here only no-shrink geometry, so it stays pinned as the field grows */
+        .name-row button { flex-shrink: 0; }
+        /* ── the STATUS LAYER — not a button family: facts, not actions; a status change never TRANSFORMS ── */
         .node-status-dot {
             width: 8px; height: 8px;
             border-radius: 50%;
@@ -778,35 +688,16 @@
         .be-caption.success,     .nr-caption.success     { background: rgba(52,199,89,0.10); border-color: rgba(52,199,89,0.26); }
         .be-caption.failed,      .nr-caption.failed      { background: rgba(255,69,58,0.12); border-color: rgba(255,69,58,0.32); }
         @keyframes pulse {
-            0%, 100% { opacity: 1; transform: scale(1); }
-            50% { opacity: 0.35; transform: scale(0.75); }
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.35; }
         }
         @keyframes live-breathe {
             0%, 100% { opacity: 1; }
             50% { opacity: 0.65; }
         }
 
-        .node-add-child {
-            width: 36px;
-            border: none;
-            background: var(--accent-green);
-            color: #fff;
-            font-size: 18px;
-            font-weight: 500;
-            line-height: 1;
-            cursor: pointer;
-            flex-shrink: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0;
-            transition: background 0.15s ease;
-        }
-        .node-add-child:hover { filter: brightness(1.18); }
-        /* the + renders only on ready cells (addChildButton, graph.js) — loading
-           and errored cards carry no right rail to tint; success wears the base
-           green, so only answered re-tints it */
-        .node-card[data-status="answered"] .node-add-child { background: #ff9f0a; }
+        /* the card's right rail is the kit's accent seat, FLUSH — the card's 14px clip is its corner; here only the width */
+        .node-add-child { width: 36px; flex-shrink: 0; }
 
         /* Bubble skeleton (layout, truncation, copy button, mobile touch
            targets) lives in panel.css; this page's color variants below. */
@@ -873,70 +764,22 @@
             flex-wrap: wrap;
             gap: 6px;
         }
-        .agent-btn {
-            background: rgba(255,255,255,0.05);
-            border: 1px solid rgba(255,255,255,0.10);
-            border-radius: 8px;
-            color: var(--text-primary);
-            font-family: "SF Mono", ui-monospace, monospace;
-            font-size: 11px;
-            padding: 6px 10px;
-            cursor: pointer;
-            transition: all 0.15s ease;
-        }
-        .agent-btn:hover:not(:disabled) {
-            border-color: var(--accent-green);
-            background: rgba(52,199,89,0.10);
-        }
-        .agent-btn:disabled { opacity: 0.35; cursor: not-allowed; }
-        /* — panel AGENT picker: composer pill grammar + a "current" state.
-           Selected = the node's agent — green, inert (no re-click, no hover
-           tint: the hover rule above excludes :disabled). :disabled dims at
-           0.35, so selected restores full strength: it is the fact, not an
-           unavailable choice. A running node disables every pill. */
+        /* the agent pills are the kit's calm sm seats: Inter, not mono — mono is for values, this is a choice */
         .agent-row { display: flex; flex-wrap: wrap; gap: 6px; }
-        .agent-btn.selected {
-            border-color: var(--accent-green);
-            background: rgba(52,199,89,0.12);
-            color: var(--accent-green);
-            cursor: default;
-        }
-        .agent-btn:disabled.selected { opacity: 1; }
-        .agent-btn:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
         #composer-hint { font-size: 11px; color: var(--text-muted); }
-        #composer-mcp-toggle {
-            align-self: flex-start;
-            background: rgba(255,159,10,0.10);
-            border: 1px solid rgba(255,159,10,0.30);
-            border-radius: 6px;
-            color: #ff9f0a;
-            font-size: 10px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            padding: 4px 10px;
-            cursor: pointer;
-            font-family: inherit;
-        }
-        #composer-mcp-toggle:hover { background: rgba(255,159,10,0.20); }
+        /* the MCP toggle's open state is aria-expanded; sentence case — no push button wears the chip voice */
+        #composer-mcp-toggle { align-self: flex-start; }
         #composer-mcp {
             display: none;
             flex-direction: column;
             gap: 8px;
         }
         #composer-mcp.open { display: flex; }
+        /* the modal's ✕: the kit's round·26 xs seat. Here only the corner pin. */
         #composer-cancel {
             position: absolute;
             top: 10px; right: 10px;
-            width: 26px; height: 26px;
-            border: none;
-            background: transparent;
-            border-radius: 7px;
-            color: var(--text-muted);
-            font-size: 13px;
-            cursor: pointer;
         }
-        #composer-cancel:hover { background: rgba(255,255,255,0.08); color: var(--text-primary); }
 
         /* ── Detail panel ──
            Structure, mobile sheet pose, and reduced-motion contract live in
@@ -983,49 +826,12 @@
 
         /* page-specific section-label tints (base lives in panel.css) */
         .detail-section-label.runs { color: var(--accent-blue); }
-        /* — new run bookends: the Runs section can start things, not just
-           list them. One generator (newRunBtnHtml, graph.js), two sizes: the
-           compact pill rides the label row (.summary-head grammar — the
-           scanner's door), the wide one follows the list (the finisher's
-           door, and the empty state's call to action). Neutral at rest —
-           green arrives only as intent (hover), amber never: the label keeps
-           blue, and amber stays "time passing". Flat chrome: shadows belong
-           to floating objects. */
-        .new-run-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            flex-shrink: 0;
-            background: rgba(255,255,255,0.05);
-            border: 1px solid rgba(255,255,255,0.12);
-            border-radius: 8px;
-            color: var(--text-muted);
-            font-size: 11px;
-            font-weight: 600;
-            font-family: inherit;
-            padding: 4px 12px;
-            cursor: pointer;
-            transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-        }
-        .new-run-btn:hover:not(:disabled) {
-            background: rgba(52,199,89,0.10);
-            border-color: rgba(52,199,89,0.30);
-            color: var(--accent-green);
-        }
-        .new-run-btn:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
-        .new-run-btn:disabled { opacity: 0.35; cursor: default; }
+        /* new run bookends: one generator (newRunBtnHtml), two sizes — the pill in the label row, the wide one after the list */
+        .new-run-btn { flex-shrink: 0; }
         .new-run-btn.wide {
             width: 100%;
             box-sizing: border-box;
-            justify-content: center;
-            gap: 8px;
-            min-height: 40px;
             margin-top: 14px; /* the .run-log row rhythm after the last entry */
-            padding: 8px 12px;
-            background: rgba(255,255,255,0.04);
-            border-color: rgba(255,255,255,0.10);
-            color: var(--text-primary);
-            font-size: 12px;
         }
         .run-log { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
         .run-log:last-child { margin-bottom: 0; }
@@ -1048,85 +854,16 @@
             color: var(--accent-amber);
             animation: live-breathe var(--live-breathe-duration) ease-in-out infinite;
         }
-        /* the ONLY right-aligned controls on a run item: this post-item pair
-           owns the right edge via its own flex-end; the header's bin+arrow
-           ride inline after the caption (.run-log-meta above).
-           The pair's moat: the arrow opens (safe), the bin deletes
-           (destructive) — they never sit shoulder-to-shoulder, so a tap aimed
-           at the arrow can't drift onto the bin. Both are 2-tap anyway; the
-           moat keeps even the accidental ARM from happening. */
+        /* the post-item pair owns the right edge; bin and arrow never sit shoulder-to-shoulder — a tap can't drift from open onto delete */
         .run-log-focus-row { display: flex; justify-content: flex-end; gap: 20px; }
         /* header edition of the same moat: the caption↔bin rhythm stays 8px
            (controls hug their text), only bin↔arrow earns the gap — 8 + 12
            totals the focus row's 20px */
         .run-log-meta .run-del-btn + .run-focus-btn { margin-left: 12px; }
-        .run-split-btn {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 24px;
-            height: 24px;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid rgba(255,255,255,0.10);
-            border-radius: 6px;
-            color: var(--text-muted);
-            cursor: pointer;
-            padding: 0;
-            flex-shrink: 0;
-            position: relative;
-            transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-        }
-        .run-split-btn:hover:not(:disabled) {
-            background: rgba(52,199,89,0.10);
-            border-color: rgba(52,199,89,0.30);
-            color: var(--accent-green);
-        }
-        .run-split-btn:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
-        .run-split-btn:disabled { opacity: 0.35; cursor: default; }
-        /* this seat's own pulse copy until round C — button.css .busy owns the one-beat grammar then */
-        .run-split-btn.splitting { animation: run-split-pulse 1.2s ease-in-out infinite; }
-        @keyframes run-split-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
         /* auto margin right-pins the split+bin pair as one unit; runs-list rows render no split, so their caption+bin+arrow keep the inline pose above */
         .run-log-meta .run-split-btn { margin-left: auto; }
         .run-log-meta .run-split-btn + .run-del-btn { margin-left: 12px; }
-        .run-focus-btn {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 24px;
-            height: 24px;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid rgba(255,255,255,0.10);
-            border-radius: 6px;
-            color: var(--text-muted);
-            cursor: pointer;
-            padding: 0;
-            flex-shrink: 0;
-        }
-        .run-focus-btn:hover {
-            color: var(--accent-green);
-            border-color: rgba(52,199,89,0.30);
-            background: rgba(52,199,89,0.10);
-        }
-        .run-focus-btn:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
-        .run-back-btn {
-            width: 32px;
-            height: 32px;
-            border: none;
-            background: transparent;
-            border-radius: 8px;
-            color: var(--text-muted);
-            font-size: 18px;
-            line-height: 1;
-            cursor: pointer;
-            flex-shrink: 0;
-            padding: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .run-back-btn:hover { background: rgba(255,255,255,0.08); color: var(--text-primary); }
-        .run-back-btn:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
+        .run-back-btn { flex-shrink: 0; }
         @keyframes run-view-in { from { opacity: 0; transform: translateX(24px); } }
         .detail-panel-body.run-enter { animation: run-view-in 0.20s ease-out; }
         /* lean-out: returning to the node panel completes the in/out pair */
@@ -1154,19 +891,6 @@
         .detail-section-label.audit.busy { color: var(--accent-amber); animation: live-breathe var(--live-breathe-duration) ease-in-out infinite; }
         .detail-section-label.squeeze.busy { color: var(--accent-amber); animation: live-breathe var(--live-breathe-duration) ease-in-out infinite; }
         .detail-section-label.squeeze.stale { color: var(--accent-red); }
-        .summary-regen {
-            background: rgba(52,199,89,0.14);
-            border: 1px solid rgba(52,199,89,0.40);
-            border-radius: 8px;
-            color: #34c759;
-            font-size: 11px;
-            font-weight: 600;
-            font-family: inherit;
-            padding: 4px 12px;
-            cursor: pointer;
-        }
-        .summary-regen:hover { background: rgba(52,199,89,0.22); }
-        .summary-regen:disabled { opacity: 0.55; cursor: default; }
         /* the editors' skin is field.css's (.field) — the seats keep the
            7-row canvas, its 80px floor and the resize policy */
         #prompt-section textarea, #summary-section textarea, .run-summary-section textarea {
@@ -1180,31 +904,7 @@
            when the pinned footer landed). */
         /* The summary head's left seat belongs to the audit title word when a verdict exists; without one the lone Edit/Add still pins right. */
         .summary-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-        .summary-edit-btn {
-            background: rgba(255,255,255,0.05);
-            border: 1px solid rgba(255,255,255,0.12);
-            border-radius: 8px;
-            color: var(--text-muted);
-            font-size: 11px;
-            font-weight: 600;
-            font-family: inherit;
-            padding: 4px 12px;
-            cursor: pointer;
-        }
-        .summary-edit-btn:hover { color: var(--text-primary); border-color: rgba(255,255,255,0.25); }
-        .regen-submit {
-            margin-top: 8px;
-            background: rgba(52,199,89,0.14);
-            border: 1px solid rgba(52,199,89,0.40);
-            border-radius: 8px;
-            color: #34c759;
-            font-size: 11px;
-            font-weight: 600;
-            font-family: inherit;
-            padding: 5px 14px;
-            cursor: pointer;
-        }
-        .regen-submit:hover { background: rgba(52,199,89,0.22); }
+        .regen-submit { margin-top: 8px; }
         /* .summary-missing lives in panel.css (shared, contrast-corrected) */
 
         #error-banner {
@@ -1225,58 +925,13 @@
         /* TODO: this is a transient toast, not a page pose — a different family by design; if graph ever
            grows a full-page loading/empty/fail seat, mount the shared placeholder kit (placeholder.js) */
 
-        /* — birds-eye view: one lane per chain, dots on a line, personas after — */
-        #birds-eye-toggle {
-            width: 34px; height: 30px;
-            border-radius: 6px;
-            background: transparent;
-            border: 1px solid transparent;
-            color: var(--text-muted);
-            display: flex; align-items: center; justify-content: center;
-            cursor: pointer;
-            transition: all 0.15s ease;
-            padding: 0;
-        }
-        #birds-eye-toggle:hover {
-            background: rgba(255,255,255,0.06);
-            transform: translateY(-1px);
-            color: var(--text-primary);
-        }
-        #birds-eye-toggle.active {
-            background: rgba(52,199,89,0.12);
-            border-color: rgba(52,199,89,0.30);
-            color: var(--accent-green);
-        }
-        #birds-eye-toggle:disabled { opacity: 0.35; cursor: default; }
-        #birds-eye-toggle:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
-
+        /* — birds-eye view: one lane per chain, dots on a line, personas after — both toggles are kit seats; here only placement */
+        #birds-eye-toggle { width: 34px; }
         #birds-eye-float {
             position: fixed;
             left: 16px; bottom: 16px;
-            width: 48px; height: 48px;
-            border-radius: 50%;
-            background: var(--bg-card);
-            border: 1px solid var(--border-card);
-            color: var(--text-muted);
-            display: flex; align-items: center; justify-content: center;
-            cursor: pointer;
-            box-shadow: 0 4px 16px rgba(0,0,0,0.45);
-            transition: all 0.15s ease;
             z-index: 300;
-            padding: 0;
         }
-        #birds-eye-float:hover {
-            background: rgba(255,255,255,0.06);
-            transform: translateY(-1px);
-            box-shadow: 0 6px 24px rgba(0,0,0,0.55);
-        }
-        #birds-eye-float.active {
-            background: rgba(52,199,89,0.12);
-            border-color: rgba(52,199,89,0.30);
-            color: var(--accent-green);
-        }
-        #birds-eye-float:disabled { opacity: 0.35; cursor: default; }
-        #birds-eye-float:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
 
         body.birds-eye #graph-grid { display: none; }
         #birds-eye {
@@ -1440,20 +1095,11 @@
             overflow: hidden;
             overflow-wrap: break-word;
         }
+        /* the persona trail's "+N" is the kit's round·20 xs seat; here only the trail's stacking */
         .be-more {
             position: relative;
             z-index: 1;
-            width: 20px; height: 20px;
-            border-radius: 50%;
-            border: none;
-            background: rgba(255,255,255,0.08);
-            color: var(--text-muted);
-            font-size: 9px;
-            font-family: inherit;
-            cursor: pointer;
-            padding: 0;
         }
-        .be-more:hover { color: var(--text-primary); }
 
         .be-whisper {
             position: fixed;
@@ -1481,7 +1127,7 @@
         @media (prefers-reduced-motion: reduce) {
             body.birds-eye #birds-eye { animation: none; }
             #add-root.attract { animation: none; }
-            .be-dot, .be-toggle, .be-caption, #add-root { transition: none; }
+            .be-dot, .be-caption, #add-root { transition: none; } /* .btn seats snap via the kit's own stamp */
             .nab-dot, .nab-count { transition: none; }
         }
 
@@ -1489,28 +1135,14 @@
             .gt-subtitle, .gt-version { display: none; }
             .crumb-path { display: none; } /* a phone bar buys no full paths — the name keeps the line */
             #mcp-auth-warn .gt-warn-label { display: none; } /* the count + tooltip carry it on a phone */
-            /* agent pills (composer + panel picker): the page's 44px touch target */
-            .agent-btn { min-height: 44px; }
-            .new-run-btn { min-height: 44px; } /* both bookends — the page's touch convention */
-            .run-back-btn { width: 44px; height: 44px; }
-            .run-focus-btn { width: 32px; height: 32px; }
-            /* under-log pair owns its row: both full 44px, no inset games —
-               an overlapping hit (the inset ::after would paint above the
-               unpositioned arrow) must never land on the destructive button */
+            /* every other seat takes the kit's own 44px floor (button.css) — no page copy to keep in sync */
+            /* both full 44px, no inset games: an overlapping hit must never land on the destructive button */
             .run-log-focus-row .run-focus-btn,
             .run-log-focus-row .run-del-btn { width: 44px; height: 44px; }
             .run-log-focus-row .run-del-btn::after { content: none; }
-            /* header pair shares the caption line: 32px visual, 44px hit via ::after */
-            .run-log-meta .run-focus-btn { position: relative; }
-            .run-log-meta .run-focus-btn::after { content: ''; position: absolute; inset: -6px; }
-            /* thumb edition of the moat: both header controls carry -6px hit
-               insets, which would swallow 12px of the desktop 20px — 24px
-               total (16px margin) leaves 12px of true daylight between the
-               two hit areas. The focus row needs no bump: its 44px targets
-               have no insets, so its 20px gap is a full 20px. */
+            .run-log-focus-row .run-focus-btn::after { content: none; }
+            /* 16px margin + the kit's -6px insets = 12px of true daylight between the two hit areas */
             .run-log-meta .run-del-btn + .run-focus-btn { margin-left: 16px; }
-            .run-log-meta .run-split-btn { position: relative; width: 32px; height: 32px; }
-            .run-log-meta .run-split-btn::after { content: ''; position: absolute; inset: -6px; } /* 32px + 12px inset = 44px hit */
             .run-log-meta .run-split-btn + .run-del-btn { margin-left: 16px; }
         }
 
@@ -1519,26 +1151,11 @@
         .detail-section-label.danger { color: var(--accent-red-soft); }
 
         .delete-btn {
-            width: 100%; box-sizing: border-box;
-            display: flex; align-items: center; gap: 8px;
-            min-height: 40px; padding: 8px 12px;
-            background: rgba(255,69,58,0.10);
-            border: 1px solid rgba(255,69,58,0.35);
-            border-radius: 8px;
-            color: var(--accent-red);
-            font-size: 12px; font-weight: 600; font-family: inherit;
-            cursor: pointer;
-            position: relative; overflow: hidden;
-            transition: background .15s ease, border-color .15s ease, box-shadow .15s ease;
+            width: 100%;
+            justify-content: flex-start;
         }
         .delete-btn + .delete-btn { margin-top: 12px; } /* direct stacking */
         .delete-hint + .delete-btn { margin-top: 12px; } /* hint sits between the two buttons */
-        .delete-btn:hover:not(:disabled):not(.armed) {
-            background: rgba(255,69,58,0.18);
-            border-color: rgba(255,69,58,0.50);
-        }
-        .delete-btn:focus-visible { outline: 2px solid var(--accent-red); outline-offset: 2px; }
-        .delete-btn:disabled { opacity: 0.35; cursor: default; }
 
         .delete-count {
             margin-left: auto;
@@ -1549,22 +1166,7 @@
             border: 1px solid rgba(255,69,58,0.25);
             border-radius: 4px; padding: 1px 6px;
         }
-
-        .delete-btn.armed {
-            background: var(--accent-red-deep);
-            border-color: rgba(255,69,58,0.80);
-            color: #fff;
-            box-shadow: 0 4px 20px rgba(255,69,58,0.35), 0 0 0 1px rgba(255,69,58,0.55);
-        }
         .delete-btn.armed .delete-count { display: none; } /* magnitude restated in the label */
-        .delete-btn.armed::after {              /* the 3s heartbeat */
-            content: ''; position: absolute; left: 0; right: 0; bottom: 0;
-            height: 2px; background: rgba(255,255,255,0.40);
-            transform-origin: left;
-            animation: delete-countdown 3s linear forwards;
-        }
-        @keyframes delete-countdown { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-        .delete-btn.deleting { animation: pulse 1.2s ease-in-out infinite; }
 
         .delete-hint {
             font-size: 10.5px; line-height: 1.5;
@@ -1573,15 +1175,12 @@
         }
 
         @media (prefers-reduced-motion: reduce) {
-            .delete-btn.armed::after { animation: none; background: rgba(255,255,255,0.25); }
-            .delete-btn.deleting { animation: none; }
             .run-counts .live, .run-log-meta .live, .detail-panel-meta .live { animation: none; }
             .detail-section-label.running { animation: none; }
             .detail-section-label.audit.busy { animation: none; }
             .detail-section-label.squeeze.busy { animation: none; }
             .detail-panel-body.run-enter { animation: none; }
             .detail-panel-body.run-back { animation: none; }
-            .run-split-btn.splitting { animation: none; }
         }
     </style>
 </head>
@@ -1590,8 +1189,8 @@
     <header id="graph-toolbar">
         <div class="gt-left">
             <div class="lang-switcher" role="group" aria-label="Language selection">
-                <button class="lang-btn" data-lang="en" aria-label="Switch to English" aria-pressed="false">🇬🇧</button>
-                <button class="lang-btn" data-lang="fr" aria-label="Passer au français" aria-pressed="false">🇫🇷</button>
+                <button type="button" class="btn lang-btn" data-size="sm" data-lang="en" aria-label="Switch to English" aria-pressed="false" title="English"><span class="btn-glyph">🇬🇧</span></button>
+                <button type="button" class="btn lang-btn" data-size="sm" data-lang="fr" aria-label="Passer au français" aria-pressed="false" title="Français"><span class="btn-glyph">🇫🇷</span></button>
             </div>
         </div>
         <div class="gt-title-group">
@@ -1604,7 +1203,7 @@
             <span class="gt-warn-count">0</span>
         </button>
         <div class="gt-right">
-            <button id="birds-eye-toggle" class="be-toggle" aria-pressed="false" title="Bird's-eye view" aria-label="Bird's-eye view">
+            <button id="birds-eye-toggle" class="btn be-toggle" data-size="sm" aria-pressed="false" title="Bird's-eye view" aria-label="Bird's-eye view">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <circle cx="12" cy="12" r="8"/>
                     <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>
@@ -1625,7 +1224,7 @@
         <div id="birds-eye"></div>
     </div>
 
-    <button id="birds-eye-float" class="be-toggle" aria-pressed="false" title="Bird's-eye view" aria-label="Bird's-eye view">
+    <button id="birds-eye-float" class="btn round be-toggle" data-variant="float" data-diameter="48" aria-pressed="false" title="Bird's-eye view" aria-label="Bird's-eye view">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="8"/>
             <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>
@@ -1633,21 +1232,19 @@
         </svg>
     </button>
 
-    <!-- pinned top-left: static body-level DOM, outside the 5s renderGrid()
-         rewrite; NOT a .be-toggle — it must stay enabled on an empty graph,
-         where it is the start affordance. Bound once at module scope. -->
-    <button id="add-root" title="New root run" aria-label="New root run">
+    <!-- static body-level DOM, outside the 5s renderGrid() rewrite; NOT a .be-toggle — it stays enabled on an empty graph -->
+    <button id="add-root" class="btn round add-root" data-variant="dashed float" data-diameter="48" title="New root run" aria-label="New root run">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <path d="M12 5v14M5 12h14"/>
         </svg>
     </button>
 
     <div id="composer">
-        <button id="composer-cancel" title="Cancel (Esc)" aria-label="Cancel (Esc)">✕</button>
+        <button id="composer-cancel" class="btn round" data-size="xs" data-diameter="26" title="Cancel (Esc)" aria-label="Cancel (Esc)">✕</button>
         <!-- showComposer owns this line per mode: creation keeps this files-only copy, run mode swaps in the full "#node" line -->
         <div class="mcp-hint suggest-hint" id="composer-mention-hint">Type @file to attach</div>
         <textarea id="composer-text" class="field" placeholder="Type the prompt…" autocomplete="off" spellcheck="false"></textarea>
-        <button id="composer-mcp-toggle" type="button">add mcp</button>
+        <button id="composer-mcp-toggle" class="btn" data-tone="warn" data-size="sm" aria-expanded="false" type="button">Add MCP</button>
         <div id="composer-mcp">
             <div class="mcp-row">
                 <input id="composer-mcp-url" class="field" type="text" placeholder="https://example.com/mcp" spellcheck="false" autocomplete="off">
@@ -1668,6 +1265,9 @@
 
     <div id="error-banner"></div>
 
+    <!-- the ?sanity=1 suite's mirror — scripts/agent/_check_live.sh reads it from a --dump-dom -->
+    <pre id="sanity" hidden></pre>
+
     <script src="lang.js"></script>
     <script src="countdown.js"></script>
     <script src="esc.js"></script>
@@ -1675,9 +1275,11 @@
     <script src="agetime.js"></script>
     <script src="runtimer.js"></script>
     <script src="panel.js"></script>
+    <script src="sanity.js"></script>
     <script src="bubble.js"></script>
     <script src="mention.js"></script>
     <script src="suggest.js"></script>
+    <script src="seats.js"></script>
     <script src="squeeze.js"></script>
     <script src="ladder.js"></script>
     <script src="graph.js"></script>

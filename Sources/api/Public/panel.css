@@ -94,26 +94,8 @@ body.panel-resizing #graph-canvas { transition: none; }
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .detail-panel-meta { font-family: "SF Mono", ui-monospace, monospace; font-size: 11px; color: var(--text-muted); }
-.detail-panel-close {
-    width: 32px; height: 32px;
-    border: none; background: transparent;
-    border-radius: 8px; cursor: pointer;
-    color: var(--text-muted); font-size: 16px;
-    display: flex; align-items: center; justify-content: center;
-    flex-shrink: 0;
-}
-.detail-panel-close:hover { background: rgba(255,255,255,0.08); color: var(--text-primary); }
-
-/* The labeled thread-header pair (squeeze + close): icon over word — the actions
-   earn their area. The word hides under 768px (mobile block below) — there the
-   bare icons keep their square hit areas. */
-.header-btn-label { font-size: 9px; font-weight: 600; line-height: 1; letter-spacing: 0.03em; color: inherit; }
-.detail-panel-close.labeled {
-    width: auto; min-width: 32px; height: auto;
-    padding: 3px 10px;
-    flex-direction: column;
-    gap: 2px;
-}
+/* ── the panel's kit seats: close ×2 (button.css's round·26 xs + sm), send (accent circle·36). A seat class carries GEOMETRY, never a face. ── */
+.detail-panel-close { flex-shrink: 0; }
 
 .detail-panel-body {
     --fade-air: 32px; /* the tail air — one value, three seats (fade height, its flow slot, the docked body's padding) */
@@ -221,26 +203,8 @@ body.panel-resizing #graph-canvas { transition: none; }
     overflow-y: auto;
 }
 
-/* Send: a circular icon button — quiet until there is something to send,
-   then solid green with a dark glyph (≈7.7:1; a white glyph would fail
-   the 3:1 UI floor on this green). */
-.composer-send {
-    flex-shrink: 0;
-    position: relative; /* anchors the mobile inset hit area */
-    width: 36px; height: 36px;
-    border: none;
-    border-radius: 50%;
-    background: rgba(255,255,255,0.08);
-    color: rgba(255,255,255,0.35);
-    display: flex; align-items: center; justify-content: center;
-    cursor: pointer;
-    padding: 0;
-    transition: background 0.15s ease, color 0.15s ease;
-}
-.composer-send:not(:disabled) { background: var(--accent-green); color: #0f1117; }
-.composer-send:not(:disabled):hover { filter: brightness(1.12); }
-.composer-send:disabled { cursor: default; }
-.composer-send:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
+/* Send: the dock's one bright thing — button.css's accent circle (round·36), dim until there is something to send; the seat keeps only its no-shrink geometry */
+.composer-send { flex-shrink: 0; }
 
 /* ── The per-turn delete button (thread rows, both pages' thread views).
    The skin is button.css's (.btn + danger·xs): quiet chrome at rest, red as
@@ -263,47 +227,9 @@ body.panel-resizing #graph-canvas { transition: none; }
 }
 
 /* Follow-up squeeze: the header toggle, the selection pose, and the dock — dots read as circles; selected is the only green on the row. */
-.squeeze-btn {
-    display: inline-flex;
-    flex-direction: column; /* icon over its under-label — the toggle pairs with the labeled close */
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-    padding: 3px 9px; /* the label widens the hit area; no fixed square */
-    background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.10);
-    border-radius: 8px;
-    color: var(--text-muted);
-    cursor: pointer;
-    flex-shrink: 0;
-    position: relative;
-    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-.squeeze-btn:hover:not(:disabled) { background: rgba(52,199,89,0.10); border-color: rgba(52,199,89,0.35); color: var(--accent-green, #34c759); }
-.squeeze-btn.active {
-    background: var(--accent-green, #34c759);
-    border-color: var(--accent-green, #34c759);
-    color: #0f1117;
-}
-/* The mechanical lock (pointer + tab order) — under the wait face the ring overrides the dim below. */
-.squeeze-btn:disabled { opacity: 0.45; cursor: default; }
+/* The toggle is the kit's calm sm pill: pressed (aria-pressed) is a wash — the send owns the thread's one accent; geometry only here, plus the [hidden] seam (.btn's inline-flex out-ranks it) */
+.squeeze-btn { flex-shrink: 0; }
 .squeeze-btn[hidden] { display: none; }
-
-.squeeze-btn > svg, .squeeze-btn .header-btn-label { transition: opacity 0.15s ease; }
-.squeeze-btn .squeeze-spin {
-    position: absolute; inset: 0; margin: auto;
-    width: 14px; height: 14px; border-radius: 50%;
-    border: 2px solid rgba(52,199,89,0.18);
-    border-top-color: var(--accent-green, #34c759);
-    box-shadow: 0 0 10px rgba(52,199,89,0.15);
-    opacity: 0; transition: opacity 0.15s ease;
-    animation: squeeze-spin 0.9s linear infinite;
-}
-.squeeze-btn.waiting { border-color: rgba(52,199,89,0.30); }
-.squeeze-btn.waiting:disabled { opacity: 1; }
-.squeeze-btn.waiting > svg, .squeeze-btn.waiting .header-btn-label { opacity: 0; }
-.squeeze-btn.waiting .squeeze-spin { opacity: 1; }
-@keyframes squeeze-spin { to { transform: rotate(360deg); } }
 
 .run-log.squeezed {
     display: grid;
@@ -345,31 +271,14 @@ body.panel-resizing #graph-canvas { transition: none; }
 .wl-bubble-text.sq-line.dimmed { color: var(--text-muted); }
 
 /* The end-of-thread pill: where the reading ends, the squeeze begins — a small
-   centered bubbly seat after the newest turn (the last .run-log's own 14px
-   rhythm spaces it). Shows only when squeezing is possible (idle tip, no mode,
-   no live merge); the wait renders nothing — the composer carries the busy story. */
+   centered seat after the newest turn (the last .run-log's own 14px rhythm spaces
+   it). Shows only when squeezing is possible (idle tip, no mode, no live merge);
+   the wait renders nothing — the composer carries the busy story. The face is the
+   kit's calm sm pill; the row is geometry only. */
 .squeeze-tail-row { display: flex; justify-content: center; }
 .squeeze-tail-row[hidden] { display: none; }
-.squeeze-tail {
-    display: inline-flex;
-    align-items: center; /* icon + word ride v-centered in the pill */
-    gap: 6px;
-    padding: 7px 16px;
-    border-radius: 999px;
-    background: rgba(52,199,89,0.08);
-    border: 1px solid rgba(52,199,89,0.30);
-    box-shadow: 0 0 12px rgba(52,199,89,0.08); /* the soft halo that reads as bubbly */
-    color: var(--accent-green, #34c759);
-    font-family: inherit;
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-}
-.squeeze-tail:hover:not(:disabled) { background: rgba(52,199,89,0.16); border-color: rgba(52,199,89,0.55); box-shadow: 0 0 16px rgba(52,199,89,0.14); }
-.squeeze-tail:focus-visible { outline: 2px solid var(--accent-green, #34c759); outline-offset: 2px; }
 
-/* The squeeze dock: hint + Cancel + go + the optional steer note — below 2 selected the go renders disabled, visible not tempting. */
+/* The squeeze dock: hint + Select all + Cancel + go + the optional steer note — below 2 selected the go renders disabled, visible not tempting. */
 .squeeze-bar {
     display: flex;
     align-items: center;
@@ -377,14 +286,6 @@ body.panel-resizing #graph-canvas { transition: none; }
     flex-wrap: wrap;
 }
 .squeeze-hint { flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--text-muted); }
-.squeeze-cancel, .squeeze-all { background: transparent; border: 1px solid rgba(255,255,255,0.16); }
-.squeeze-all:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
-.squeeze-all:hover:not(:disabled) {
-    background: rgba(52,199,89,0.10);
-    border-color: rgba(52,199,89,0.30);
-    color: var(--accent-green);
-}
-.regen-submit:disabled { opacity: 0.55; cursor: default; }
 
 /* The steer note: full-width row under the buttons — the skin is
    field.css's (.field on squeeze.js's textarea); the seat keeps the
@@ -511,7 +412,7 @@ body.panel-resizing #graph-canvas { transition: none; }
     #detail-panel { width: 100%; max-width: 100vw; box-sizing: border-box; }
     #graph-canvas.panel-open { right: 100vw; }
     .panel-resize { display: none; }        /* you don't resize a page */
-    .detail-panel-close { width: 44px; height: 44px; }
+    /* The panel's kit seats (close ×2, send, squeeze toggle, tail) need no mobile copy — the kit's 44px floor and its ::after insets own their phone diet. */
 
     /* Touch is the primary input: copy button always visible (hover
        never fires on touch), show-more gets a fat tap area */
@@ -528,34 +429,26 @@ body.panel-resizing #graph-canvas { transition: none; }
     .detail-panel-body { --fade-air: max(32px, env(safe-area-inset-bottom)); }
     .detail-panel-footer { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
 
-    /* Send circle: 40px visual, 44px hit via the inset ::after (the page's
-       inset-hit convention). The composer's 16px font rule stays in each
-       page's own mobile diet — it rides with that page's other inputs. */
-    .composer-send { width: 40px; height: 40px; }
-    .composer-send::after { content: ''; position: absolute; inset: -2px; border-radius: 50%; }
+    /* Send circle: button.css's 36px circle + its ::after inset own the 44px floor — the composer's 16px font rule stays in each page's own mobile diet */
 
     /* Per-turn delete: the kit's xs diet owns it now (32px visual, 44px hit
        via its own inset ::after) — no page copy to keep in sync. */
 
     /* Squeeze pose: thumb-sized dots (44px hit via the inset) — the 32px dot column just widens. */
     .header-btn-label { display: none; } /* space wins — the bare icons keep their square hit areas */
-    .detail-panel-close.labeled { width: 44px; height: 44px; min-width: 0; padding: 0; }
-    .squeeze-btn { width: 32px; height: 32px; padding: 0; }
-    .squeeze-tail { min-height: 44px; }
-    .squeeze-bar .regen-submit { min-height: 44px; }
     .squeeze-dot { width: 32px; height: 32px; margin-top: 0; }
     .squeeze-dot::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
     .run-log.squeezed { grid-template-columns: 32px 1fr; margin: 8px; }
 }
 
 /* Motion stays in the family — but respect prefers-reduced-motion,
-   matching the JS scrollIntoView behavior */
+   matching the JS scrollIntoView behavior; the kit's own busy pulse and
+   fuse snap inside button.css. */
 @media (prefers-reduced-motion: reduce) {
     #detail-panel, #graph-canvas { transition: none; }
-    .detail-panel-footer, .run-composer, .composer-send { transition: none; }
+    .detail-panel-footer, .run-composer { transition: none; }
     .wl-bubble-text { transition: none; } /* the reveal's mask dissolve is instant */
     .run-log.run-del-dying { transition: none; } /* the splice beat is instant */
-    .squeeze-btn .squeeze-spin { animation: none; }
 }
 
 /* Suggestion dropdown (suggest.js) — the @file / #node completion list; one singleton on <body> (the 5s poll re-renders pass under it unseen) */

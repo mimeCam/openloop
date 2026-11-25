@@ -55,7 +55,9 @@ private func configure(_ app: Application) async throws {
     let publicPath: String
 #if DEBUG
     // Serve Public/ live from the repo — #filePath survives any checkout location.
-    let local = FilePath(#filePath).removingLastComponent().appending("Public").string
+    // The trailing separator is load-bearing: the "/" route concatenates "index.html" onto this string
+    // (and the release branch below ends in "/" too), so without it a debug build 500s on the home page.
+    let local = FilePath(#filePath).removingLastComponent().appending("Public").string + "/"
     if isDirectoryExistent(atPath: local) {
         publicPath = local
     } else {

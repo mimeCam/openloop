@@ -16,6 +16,15 @@ var engineStateFile = Paths.machineStateRoot
 
 private let machineStateGitignoreRule = "*\n"
 
+/// What is peeled off BOTH ends of a reply before the lookup: whitespace, quotes, backticks, dots, markdown `*`/`_`.
+/// `~` and `!` stay out — strikethrough or a leading `!` can negate the letter they wrap.
+private let doneWrapper = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'`.*_"))
+
+private let replyPeekCap = 80
+
+/// The env the agent wrappers mount read-only at `/context` — every staged file reaches the agent through this one name.
+private let stagedDirEnv = "GRAPH_RUN_DIR"
+
 // MARK: - The executor (v2: the idea file is the seat — no RAM state, claims travel with the files)
 
 typealias IdeaInfo = IdeaHandler.IdeaInfo
@@ -23,15 +32,19 @@ typealias IdeaInfo = IdeaHandler.IdeaInfo
 enum IdeaExecutor {
 
     private static let tickSecs = 60.0
+    // The two deadlines are vars only for the sanity suite, which shrinks them to win a race.
     static var askDeadlineSecs = 60.0 * 60
     private static let runDeadlineSecs = 60.0 * 60 * 12
     private static let minimizeDeadlineSecs = 60.0 * 15
-    private static let claimValiditySecs = 60.0 * 60 * 14
+    static var doneDeadlineSecs = 60.0 * 10
+    private static let claimValiditySecs = 60.0 * 60 * 16
     static let replyCap = 4096
 
     typealias Ask = @Sendable (IdeaInfo, Workflow) async throws -> String?
     typealias Run = @Sendable (IdeaInfo, MiniSubtask) async throws -> String
     typealias Minimize = @Sendable (IdeaInfo, String, String) async throws -> String?
+    /// The turn's last pass: `Y`/`N` on the IDEA itself, never on the micro-task.
+    typealias DoneCheck = @Sendable (IdeaInfo, [Step]) async throws -> String?
 
     static func loop(logger: Logger) async {
         while true {
@@ -56,8 +69,10 @@ enum IdeaExecutor {
 
     // MARK: - Engine pause (the machine-level lever — one tiny file, no RAM state)
 
+    /// Fails OPEN: no flag file or an unreadable one is "not paused" (C11 pins both halves).
     static func enginePaused() async -> Bool {
-        await loadEngineStateWithRetry(engineStateFile)?.paused ?? false
+        guard let state = await loadEngineStateWithRetry(engineStateFile) else { return false }
+        return state.paused
     }
 
     static func setEnginePaused(_ paused: Bool) async throws {
@@ -71,8 +86,12 @@ enum IdeaExecutor {
 
     // MARK: - Project pause (gate 2 — one file per project; travels with the project, unlike the machine flag)
 
+    /// Fails OPEN exactly like the machine flag: an unreadable project flag holds nothing back (C12).
     static func projectIdeasPaused(at instancePath: String) async -> Bool {
-        await loadEngineStateWithRetry(projectIdeasFlagFile(instancePath))?.paused ?? false
+        guard let state = await loadEngineStateWithRetry(projectIdeasFlagFile(instancePath)) else {
+            return false
+        }
+        return state.paused
     }
 
     static func setProjectIdeasPaused(_ paused: Bool, at instancePath: String) async throws {
@@ -121,11 +140,12 @@ enum IdeaExecutor {
     static func queueHead(_ all: [IdeaInfo], now: Double) -> IdeaInfo? {
         let live = all.filter { $0.state == .running && !claimable($0, now: now) }
         if live.notEmpty { return nil }
-        let pool = all
-            .filter { FilePath($0.instanceId) != Paths.globalShareRoot }
+        let pool = IdeaHandler().rotationIdeas(all)
             .filter { claimable($0, now: now) }
             .map { $0.state == .running ? asIdle($0) : $0 }
-        return IdeaHandler().queueOrder(pool).first
+        let head = IdeaHandler().queueOrder(pool).first
+        if let head { assert(claimable(head, now: now), "the queue head is always claimable — never done, paused, or a live claim") }
+        return head
     }
 
     private static func claimable(_ idea: IdeaInfo, now: Double) -> Bool {
@@ -133,15 +153,23 @@ enum IdeaExecutor {
     }
 
     private static func claimable(_ state: IdeaState, stamp: Double?, now: Double) -> Bool {
-        assert(claimValiditySecs > askDeadlineSecs + runDeadlineSecs + minimizeDeadlineSecs,
-               "claimValiditySecs must outlive ask + run + minimize — a live turn must never look stale")
+        assert(claimValidityHolds(),
+               "claimValiditySecs must outlive settle + ask + run + minimize + the done check — a live turn must never look stale")
         switch state {
         case .idle: return true
         case .running:
             guard let stamp else { return true }
             return stamp < now - claimValiditySecs
-        case .paused: return false
+        case .paused, .done: return false
         }
+    }
+
+    static func claimValidityHolds() -> Bool {
+        claimValiditySecs > settleBudgetSecs + askDeadlineSecs + runDeadlineSecs + minimizeDeadlineSecs + doneDeadlineSecs
+    }
+
+    private static var settleBudgetSecs: Double {
+        Double(miniSubtaskWindow) * minimizeDeadlineSecs
     }
 
     private static func asIdle(_ idea: IdeaInfo) -> IdeaInfo {
@@ -154,7 +182,8 @@ enum IdeaExecutor {
         _ idea: IdeaInfo, logger: Logger,
         ask: @escaping Ask = { i, w in try await askAgentForSubtask(i, w) },
         run: @escaping Run = { i, s in try await runWorkflow(i, s) },
-        minimize: @escaping Minimize = { i, t, o in try await minimizeOutput(i, t, o) }
+        minimize: @escaping Minimize = { i, t, o in try await minimizeOutput(i, t, o) },
+        doneCheck: @escaping DoneCheck = { i, s in try await askAgentIfDone(i, s) }
     ) async {
         do {
             try await claim(idea)
@@ -162,12 +191,12 @@ enum IdeaExecutor {
             logger.warning("ideas: skipped `\(idea.id)` at \(idea.instanceId): \(error)")
             return
         }
-        await claimedTurn(idea, logger: logger, ask: ask, run: run, minimize: minimize)
+        await claimedTurn(idea, logger: logger, ask: ask, run: run, minimize: minimize, doneCheck: doneCheck)
     }
 
     private static func claimedTurn(
         _ idea: IdeaInfo, logger: Logger, ask: @escaping Ask, run: @escaping Run,
-        minimize: @escaping Minimize
+        minimize: @escaping Minimize, doneCheck: @escaping DoneCheck
     ) async {
         var seat: SubtaskSeat?
         do {
@@ -183,11 +212,63 @@ enum IdeaExecutor {
             }
             await stampSeat(idea, seat: landed, .ok, logger: logger)
             await minimizeEntry(idea, seat: landed, output: output, logger: logger, minimize: minimize)
+            await finishIfComplete(idea, logger: logger, doneCheck: doneCheck)
         } catch {
             logger.warning("ideas: rotated `\(idea.id)` at \(idea.instanceId): \(error)")
             await stampSeat(idea, seat: seat, .failed, logger: logger)
         }
         await release(idea, logger: logger)
+    }
+
+    // MARK: - The done check (the last pass of a turn — the IDEA's own completion question)
+
+    /// Runs only behind a micro-task that landed `ok`, and swallows its own failures — a good turn is never stamped `.failed`.
+    private static func finishIfComplete(
+        _ idea: IdeaInfo, logger: Logger, doneCheck: @escaping DoneCheck
+    ) async {
+        let current = await refreshed(idea)
+        let raw: String?
+        do {
+            // `current`, never `idea`: the scan-time copy is one landed step behind the file the verifier judges.
+            raw = try await withDeadline(doneDeadlineSecs, what: "checking whether the idea is done") {
+                try await doneCheck(current, recentSteps(current, read: { outcomes($0) }))
+            }
+        } catch {
+            logger.warning("ideas: the done check itself failed for `\(idea.id)` — the idea stays in the rotation, retried after the next micro-task: \(error)")
+            return
+        }
+        guard let done = parseDone(raw) else {
+            logger.warning("ideas: the done check gave no usable Y/N for `\(idea.id)` — the idea stays in the rotation (\(replyPeek(raw)))")
+            return
+        }
+        guard done else {
+            logger.info("ideas: `\(idea.id)` is not finished yet — the done check said N")
+            return
+        }
+        do {
+            let retired = try await markDone(idea, logger: logger)
+            if retired {
+                logger.info("ideas: `\(idea.id)` is DONE — the done check says the idea is implemented end-to-end")
+            }
+        } catch {
+            logger.warning("ideas: the done check said Y for `\(idea.id)` but the retirement could not be saved — the queue re-asks after the next micro-task: \(error)")
+        }
+    }
+
+    /// The one writer of `done`: a pause written mid-turn wins, exactly as `release` keeps it.
+    private static func markDone(_ idea: IdeaInfo, logger: Logger) async throws -> Bool {
+        let fp = ideaFile(idea)
+        guard var fresh = await loadIdeaWithRetry(fp) else {
+            throw IdeaRotateError("idea file unreadable: \(fp.string)")
+        }
+        guard fresh.state == .running else {
+            logger.warning("ideas: `\(idea.id)` left the running state before the verdict landed — done is not written over a \(fresh.state.rawValue) idea")
+            return false
+        }
+        fresh.state = .done
+        fresh.doneAt = Date().timeIntervalSinceReferenceDate
+        try await FileLoader.saveIdea(fresh, at: fp)
+        return true
     }
 
     private struct SubtaskSeat { let index: Int; let id: String; let task: String }
@@ -283,9 +364,7 @@ enum IdeaExecutor {
         var copy = idea
         guard let fresh = await loadIdeaWithRetry(ideaFile(idea)) else { return copy }
         copy.steps = fresh.miniSubtasks.count
-        copy.miniSubtasks = fresh.miniSubtasks.windowed(miniSubtaskWindow)
-        assert((copy.miniSubtasks ?? []).count <= miniSubtaskWindow,
-               "refreshed() hands the ask the window, never the full ledger the wire carries")
+        copy.miniSubtasks = fresh.miniSubtasks
         return copy
     }
 
@@ -324,7 +403,7 @@ enum IdeaExecutor {
     }
 
     private static func throwIfShareIdea(_ idea: IdeaInfo) throws {
-        if FilePath(idea.instanceId) == Paths.globalShareRoot {
+        if IdeaHandler.isShareIdea(idea) {
             throw IdeaRotateError("the global share is a library, not a run target")
         }
     }
@@ -368,11 +447,18 @@ enum IdeaExecutor {
     private static func askAgentForSubtask(_ idea: IdeaInfo, _ wf: Workflow) async throws -> String? {
         let steps = recentSteps(idea, read: { outcomes($0) })
         assert(steps.count <= miniSubtaskWindow, "the prompt header promises at most this window")
-        return try await AgentBridge.askAgent(
-            wf.agent,
-            prompt: subtaskPrompt(text: idea.text, steps: steps),
-            instancePath: idea.instanceId
-        )
+        let ledger = idea.ledger
+        guard ledger.count > miniSubtaskWindow else {
+            return try await AgentBridge.askAgent(
+                wf.agent,
+                prompt: subtaskPrompt(text: idea.text, steps: steps),
+                instancePath: idea.instanceId
+            )
+        }
+        let prompt = subtaskPrompt(text: idea.text, steps: steps, trailTotal: ledger.count)
+        return try await withStagedFile(trailFile(ledger), fileName: stagedTrailFileName) { dir in
+            try await AgentBridge.askAgent(wf.agent, prompt: prompt, instancePath: idea.instanceId, env: [stagedDirEnv: dir])
+        }
     }
 
     private static func runWorkflow(_ idea: IdeaInfo, _ entry: MiniSubtask) async throws -> String {
@@ -386,23 +472,46 @@ enum IdeaExecutor {
         _ idea: IdeaInfo, _ task: String, _ output: String
     ) async throws -> String? {
         let wf = try await ownWorkflow(of: idea)
+        // TODO: stage `_my/report.md` too when the handoff section lands there instead of stdout (runner owner's call).
+        return try await withStagedFile(output, fileName: stagedOutputFileName) { dir in
+            try await AgentBridge.askAgent(
+                wf.agent, prompt: minimizePrompt(task: task), instancePath: idea.instanceId,
+                env: [stagedDirEnv: dir]
+            )
+        }
+    }
+
+    /// One agent pass beside one staged file: a throwaway graph-runs dir, handed to the agent under `stagedDirEnv` (the wrappers mount it read-only at /context), swept the moment the pass returns.
+    static func withStagedFile<A>(
+        _ text: String, fileName: String, _ pass: (String) async throws -> A
+    ) async throws -> A {
         let runId = UUID().uuidString
         let dir = GraphStore.contextRunDir(runId)
         guard PathIO.createDirectoryIfNotExists(atPath: dir.string) else {
-            throw IdeaRotateError("could not create the minimization context folder: \(dir.string)")
+            throw IdeaRotateError("could not create the agent context folder: \(dir.string)")
         }
         defer { GraphStore.deleteContextRunDir(runId) }
-        _ = try GraphStore.writeContextFile(output, in: dir, fileName: "output.md")
+        _ = try GraphStore.writeContextFile(text, in: dir, fileName: fileName)
+        return try await pass(dir.string)
+    }
+
+    private static func askAgentIfDone(_ idea: IdeaInfo, _ steps: [Step]) async throws -> String? {
+        assert(steps.count <= miniSubtaskWindow, "the done check is offered the window, never the full ledger")
+        let wf = try await ownWorkflow(of: idea)
         return try await AgentBridge.askAgent(
-            wf.agent, prompt: minimizePrompt(task: task), instancePath: idea.instanceId,
-            env: ["GRAPH_RUN_DIR": dir.string]
+            wf.agent,
+            prompt: donePrompt(text: idea.text, totalSteps: idea.steps, steps: steps),
+            instancePath: idea.instanceId
         )
     }
 
+    /// The wall-clock cut of every agent pass — advisory unless `op` is cancellation-aware.
+    /// TODO: cancel the child process on timeout; `Launcher`'s subprocess handle must expose a kill first.
     private static func withDeadline<T: Sendable>(
         _ secs: Double, what: String, _ op: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
+        assert(secs > 0, "a non-positive deadline is no deadline — it wins every race instantly")
+        return try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await op() }
             group.addTask { try await Task.sleep(for: .seconds(secs)); throw IdeaRotateError("timed out \(what)") }
             guard let first = try await group.next() else {
@@ -423,12 +532,43 @@ enum IdeaExecutor {
     static func normalizeMinimized(_ raw: String?) -> String? {
         raw.flatMap { normalizeAgentLine($0, cap: minimizedCap) }
     }
+
+    /// ONE letter, `Y` or `N`: wrappers peel off both ends, prose is no answer. Asymmetric on purpose — a wrongly
+    /// retired idea is lost for good, a wrongly kept one costs one micro-task.
+    static func parseDone(_ raw: String?) -> Bool? {
+        assert(!doneWrapper.contains("Y"), "the wrapper set must never peel the answer itself")
+        guard let raw else { return nil }
+        return DoneAnswer(rawValue: raw.trimmingCharacters(in: doneWrapper).uppercased())?.retires
+    }
+}
+
+/// The done check's whole vocabulary — adding a word means adding a case.
+private enum DoneAnswer: String {
+    case y = "Y"
+    case yes = "YES"
+    case n = "N"
+    case no = "NO"
+
+    /// Exhaustive, no `default`: a new word cannot reach the runtime until it says what it does.
+    var retires: Bool {
+        switch self {
+        case .y, .yes: return true
+        case .n, .no: return false
+        }
+    }
 }
 
 private func normalizeAgentLine(_ raw: String, cap: Int) -> String? {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines).unquotedOnce
     guard text.notEmpty else { return nil }
     return String(text.prefix(cap))
+}
+
+/// One folded, capped line of an agent reply for the log.
+private func replyPeek(_ raw: String?) -> String {
+    guard let raw else { return "no reply" }
+    let folded = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ") // drops the empty runs: one space per fold
+    return folded.notEmpty ? "reply `\(folded.prefix(replyPeekCap))`" : "an empty reply"
 }
 
 struct IdeaRotateError: Error, CustomStringConvertible {

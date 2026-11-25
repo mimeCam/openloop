@@ -27,18 +27,8 @@
             .room h2 { font-size: 13px; font-weight: 600; margin: 0 0 12px; }
             .row-label { font-size: 11px; color: #8e8ea0; margin: 10px 0 6px; }
             .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-            /* styles.css :root carries the live twin of this re-ink — change both (a drift assert is a ledger item) */
+            /* the --btn-* re-ink is button.css's .room-light — here only the canvas */
             .room-light {
-                --btn-surface: #fff;
-                --btn-border: rgba(0, 0, 0, 0.10);
-                --btn-ink: var(--text-secondary, #4a4a68);
-                --btn-hover-ink: var(--text-primary, #1a1a2e);
-                --btn-warn-ink: #b45309;
-                --btn-danger-ink: var(--danger-text, #b91c1c);
-                --btn-danger-deep: var(--danger-deep, #b91c1c);
-                --btn-accent-fill: #6a4de8;
-                --btn-accent-fill-hover: #5a4af0;
-                --btn-accent-ink: #fff;
                 background: #f8fafc;
                 color: #1a1a2e;
             }
@@ -55,8 +45,11 @@
         <h1>button.css — the wall</h1>
         <p class="note">
             Dev-only swatch (docs.html precedent — not linked from the UI). Every tone × size × state, twice — once per
-            room's token set. Geometry, fuse and contrast pins run below and in the console; hover / pressed / focus are
-            live states — point, press, tab. Serve at /button-preview.html (FileMiddleware; no build step).
+            room's token set (button.css's <code>.room-light</code>), plus every graph page seat each beside its
+            bare-kit reference (the seat matrix is the twin of graph.js's <code>KIT_SEATS</code> — the count is pinned on
+            both sides, so a seat added to one and not the other fails a gate). Geometry, fuse, state and contrast pins
+            run below and in the console; hover / pressed / focus are live states — point, press, tab. Serve at
+            /button-preview.html (FileMiddleware; no build step).
         </p>
         <section class="room" id="room-dark">
             <h2>dark room — the kit's inline defaults</h2>
@@ -64,37 +57,96 @@
             <div class="row" data-row="rest"></div>
             <div class="row-label">states — disabled · aria-dim · busy · armed (labeled + xs shake) · lg accent</div>
             <div class="row" data-row="states"></div>
-            <div class="row-label">round — a shape, not a corner: the seat owns the diameter</div>
+            <div class="row-label">round — a shape, not a corner: data-diameter carries the diameter</div>
             <div class="row" data-row="round"></div>
+            <div class="row-label">rollout D states — pressed · saved · dashed · float · dashed+float · flush</div>
+            <div class="row" data-row="variants"></div>
+            <div class="row-label">seats — the graph page's seats, each beside its kit reference (calm omits data-tone)</div>
+            <div class="row" data-row="seats"></div>
         </section>
         <section class="room room-light" id="room-light">
-            <h2>light room — the re-ink block styles.css adopts at P2a</h2>
+            <h2>light room — button.css's .room-light re-ink (styles.css :root carries the whole-page twin)</h2>
             <div class="row-label">rest — tone × size (calm·md rides attribute-less: the default)</div>
             <div class="row" data-row="rest"></div>
             <div class="row-label">states — disabled · aria-dim · busy · armed (labeled + xs shake) · lg accent</div>
             <div class="row" data-row="states"></div>
-            <div class="row-label">round — a shape, not a corner: the seat owns the diameter</div>
+            <div class="row-label">round — a shape, not a corner: data-diameter carries the diameter</div>
             <div class="row" data-row="round"></div>
+            <div class="row-label">rollout D states — pressed · saved · dashed · float · dashed+float · flush</div>
+            <div class="row" data-row="variants"></div>
+            <div class="row-label">seats — the graph page's seats, each beside its kit reference (calm omits data-tone)</div>
+            <div class="row" data-row="seats"></div>
         </section>
         <pre id="sanity"></pre>
         <script>
             (function () {
                 'use strict';
-                /** @typedef {{ cls?: string, tone?: string, size?: string, label?: string, aria?: string, disabled?: boolean, ariaDim?: boolean, probe?: string, diameter?: number }} BtnSpec */
+                /** @typedef {{ cls?: string, tone?: string, size?: string, label?: string, aria?: string, disabled?: boolean, ariaDim?: boolean, probe?: string, diameter?: number, round?: boolean, variant?: string, pressed?: boolean }} BtnSpec */
+                /** @typedef {{ id: string, cls?: string, tone?: string, size?: string, label: string, round?: boolean, variant?: string, diameter?: number, pressed?: boolean }} SeatSpec */
                 const TONES = ['calm', 'accent', 'warn', 'danger'];
                 const SIZES = ['xs', 'sm', 'md', 'lg'];
+                const KIT_SEAT_COUNT = 35;      /* graph.js's KIT_SEATS is the twin — add a seat to both, never one */
+                const CONTRAST_FLOOR = 4.5;
+                const FUSE_MS = 3000;
+                const DIM_OPACITY = '0.45';
+                /* every graph page seat — the twin of graph.js's KIT_SEATS, same order, same count; a seat class must add no face */
+                const SEATS = /** @type {SeatSpec[]} */ ([
+                    { id: 'new-run-pill', cls: 'new-run-btn', size: 'sm', label: 'New run' },
+                    { id: 'new-run-wide', cls: 'new-run-btn wide', size: 'md', label: 'New run' },
+                    { id: 'split', cls: 'run-split-btn', size: 'xs', label: '×' },
+                    { id: 'focus', cls: 'run-focus-btn', size: 'xs', label: '×' },
+                    { id: 'back', cls: 'run-back-btn', size: 'sm', label: '‹' },
+                    { id: 'summary-edit', cls: 'summary-edit-btn', size: 'sm', label: 'Edit' },
+                    { id: 'summary-regen', cls: 'summary-regen', tone: 'accent', size: 'sm', label: 'Regenerate' },
+                    { id: 'result-retry', cls: 'summary-regen', tone: 'accent', size: 'sm', label: 'Retry' },
+                    { id: 'prompt-regen', cls: 'regen-submit', tone: 'accent', size: 'sm', label: 'Regenerate' },
+                    { id: 'thread-summary-update', cls: 'regen-submit', tone: 'accent', size: 'sm', label: 'Update' },
+                    { id: 'summary-update', cls: 'regen-submit', tone: 'accent', size: 'sm', label: 'Update' },
+                    { id: 'failed-retry', cls: 'regen-submit run-retry', tone: 'accent', size: 'sm', label: 'Retry' },
+                    { id: 'delete', cls: 'delete-btn', tone: 'danger', size: 'md', label: 'Delete node' },
+                    { id: 'squeeze-all', cls: 'regen-submit squeeze-all', size: 'sm', label: 'Select all' },
+                    { id: 'squeeze-cancel', cls: 'regen-submit squeeze-cancel', size: 'sm', label: 'Cancel' },
+                    { id: 'squeeze-go', cls: 'regen-submit squeeze-go', tone: 'accent', size: 'sm', label: 'Squeeze' },
+                    /* rollout D — the page's own seats, flipped off their hand-drawn skins */
+                    { id: 'lang', cls: 'lang-btn', size: 'sm', label: 'EN' },
+                    { id: 'birds-eye-toggle', cls: 'be-toggle', size: 'sm', label: '·' },
+                    { id: 'birds-eye-float', cls: 'be-toggle', round: true, variant: 'float', diameter: 48, label: '·' },
+                    { id: 'add-root', cls: 'add-root', round: true, variant: 'dashed float', diameter: 48, label: '+' },
+                    { id: 'composer-cancel', round: true, size: 'xs', diameter: 26, label: '×' },
+                    { id: 'composer-mcp-toggle', tone: 'warn', size: 'sm', label: 'Add MCP' },
+                    { id: 'cell-run', cls: 'node-run-btn', label: 'Run' },
+                    { id: 'cell-insert', cls: 'node-insert-btn', tone: 'warn', round: true, size: 'xs', diameter: 26, label: '+' },
+                    { id: 'cell-add-child', cls: 'node-add-child', tone: 'accent', variant: 'flush', label: '+' },
+                    { id: 'agent-pill', cls: 'agent-btn', size: 'sm', label: 'codex' },
+                    { id: 'mcp-save', tone: 'warn', size: 'sm', label: 'Save' },
+                    { id: 'mcp-auth-save', tone: 'warn', size: 'sm', label: 'Save' },
+                    { id: 'mcp-auth-clear', size: 'sm', label: 'Clear' },
+                    { id: 'name-save', size: 'sm', label: 'Save' },
+                    /* the panel's last hand-drawn seats, flipped onto the kit — no pressed here: the wall proves the seat class adds no face AT REST */
+                    { id: 'panel-close', cls: 'detail-panel-close', round: true, size: 'xs', diameter: 26, label: '✕' },
+                    { id: 'thread-close', cls: 'detail-panel-close', size: 'sm', label: 'close' },
+                    { id: 'composer-send', cls: 'composer-send', tone: 'accent', round: true, diameter: 36, label: '↑' },
+                    { id: 'squeeze-toggle', cls: 'squeeze-btn', size: 'sm', label: 'squeeze' },
+                    { id: 'squeeze-tail', cls: 'squeeze-tail', size: 'sm', label: 'Squeeze' }
+                ]);
                 const DARK_CANVAS = [25, 27, 32];   /* --btn-surface (4% white) composited over the dark room's #0f1117 */
                 const LIGHT_CANVAS = [255, 255, 255];
-                const MOBILE = window.matchMedia('(max-width: 768px)').matches;
+                const MOBILE_BP = 768;
+                const MOBILE = window.matchMedia(`(max-width: ${MOBILE_BP}px)`).matches;
+                /* the house stamp: under reduced motion the two motion pins assert the STAMP, not the pulse */
+                const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
                 const lines = [];
                 let failed = 0;
 
                 /** @param {string} name @param {boolean} ok */
                 function check(name, ok) {
-                    lines.push((ok ? 'OK   ' : 'FAIL ') + name);
+                    lines.push(`${ok ? 'OK   ' : 'FAIL '}${name}`);
                     console.assert(ok, name);
                     if (!ok) failed++;
                 }
+
+                /** @param {string} text — a token the live gate reads, never a pass/fail claim */
+                function token(text) { lines.push(`OK   ${text}`); }
 
                 /** @param {Element | null} el @returns {HTMLElement} */
                 function need(el) { if (el instanceof HTMLElement) return el; throw new Error('button wall: an expected element is missing — the markup drifted from this script'); }
@@ -119,22 +171,40 @@
                     return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
                 }
 
+                /** @param {BtnSpec} spec */
+                function assertKnown(spec) {
+                    if (spec.tone && !TONES.includes(spec.tone)) throw new Error(`button wall: unknown tone "${spec.tone}" — the kit has ${TONES.join('|')}`);
+                    if (spec.size && !SIZES.includes(spec.size)) throw new Error(`button wall: unknown size "${spec.size}" — the kit has ${SIZES.join('|')}`);
+                }
+
+                /** @param {HTMLButtonElement} b @param {BtnSpec} spec */
+                function nameButton(b, spec) {
+                    if (spec.label) b.textContent = spec.label;
+                    else if (spec.aria) b.setAttribute('aria-label', spec.aria);
+                    else throw new Error('button wall: a probe without a label needs an aria name — an unnamed button is markup drift');
+                }
+
+                /** @param {HTMLButtonElement} b @param {BtnSpec} spec */
+                function stateButton(b, spec) {
+                    if (spec.tone) b.dataset.tone = spec.tone;
+                    if (spec.size) b.dataset.size = spec.size;
+                    if (spec.variant) b.dataset.variant = spec.variant;
+                    if (spec.diameter) b.dataset.diameter = String(spec.diameter);
+                    if (spec.disabled) b.disabled = true;
+                    if (spec.ariaDim) b.setAttribute('aria-disabled', 'true');
+                    if (spec.pressed) b.setAttribute('aria-pressed', 'true');
+                    if (spec.probe) b.dataset.probe = spec.probe;
+                }
+
                 /** @param {BtnSpec} spec @returns {HTMLButtonElement} */
                 function btn(spec) {
                     const b = document.createElement('button');
                     b.className = 'btn';
-                    if (spec.cls) b.classList.add(spec.cls);
-                    if (spec.tone && !TONES.includes(spec.tone)) throw new Error(`button wall: unknown tone "${spec.tone}" — the kit has ${TONES.join('|')}`);
-                    if (spec.size && !SIZES.includes(spec.size)) throw new Error(`button wall: unknown size "${spec.size}" — the kit has ${SIZES.join('|')}`);
-                    if (spec.tone) b.dataset.tone = spec.tone;
-                    if (spec.size) b.dataset.size = spec.size;
-                    if (spec.label) b.textContent = spec.label;
-                    else if (spec.aria) b.setAttribute('aria-label', spec.aria);
-                    else throw new Error('button wall: a probe without a label needs an aria name — an unnamed button is markup drift');
-                    if (spec.disabled) b.disabled = true;
-                    if (spec.ariaDim) b.setAttribute('aria-disabled', 'true');
-                    if (spec.probe) b.dataset.probe = spec.probe;
-                    if (spec.diameter) { b.style.width = `${spec.diameter}px`; b.style.height = `${spec.diameter}px`; }
+                    if (spec.cls) b.classList.add(...spec.cls.split(' '));
+                    if (spec.round) b.classList.add('round'); /* the kit's shape, not a seat class */
+                    assertKnown(spec);
+                    nameButton(b, spec);
+                    stateButton(b, spec);
                     return b;
                 }
 
@@ -162,7 +232,39 @@
                     row('states').appendChild(btn({ tone: 'danger', size: 'xs', label: '×', probe: 'armed-xs', cls: 'armed' }));
                     row('states').appendChild(btn({ tone: 'accent', size: 'lg', label: 'Launch', probe: 'lg' }));
                     row('round').appendChild(btn({ tone: 'accent', cls: 'round', diameter: 36, aria: 'Go', probe: 'round' }));
-                    row('round').appendChild(btn({ tone: 'calm', size: 'sm', cls: 'round', diameter: 28, aria: 'More', probe: 'round-sm' }));
+                    row('round').appendChild(btn({ tone: 'calm', size: 'sm', cls: 'round', diameter: 26, aria: 'More', probe: 'round-sm' }));
+                    buildVariants(row('variants'));
+                    buildSeats(row('seats'));
+                }
+
+                /* the rollout D state vocabulary: every state a seat can wear, each on its own so a failure names it */
+                /** @param {HTMLElement} row */
+                function buildVariants(row) {
+                    row.appendChild(btn({ size: 'sm', label: 'Save', pressed: true, probe: 'pressed' }));
+                    row.appendChild(btn({ size: 'sm', label: '✓', cls: 'saved', probe: 'saved' }));
+                    row.appendChild(btn({ cls: 'round', variant: 'dashed', diameter: 48, label: '+', probe: 'dashed' }));
+                    row.appendChild(btn({ cls: 'round', variant: 'float', diameter: 48, label: '+', probe: 'float' }));
+                    row.appendChild(btn({ cls: 'round', variant: 'dashed float', diameter: 48, label: '+', probe: 'dashed-float' }));
+                    row.appendChild(btn({ tone: 'accent', variant: 'flush', label: '+', probe: 'flush' }));
+                }
+
+                /** the seat's own spec and its bare-kit reference — same tone/size/label, the reference drops the seat class
+                    @param {SeatSpec} seat @param {'seat'|'ref'} kind @returns {BtnSpec} */
+                function seatSpec(seat, kind) {
+                    return {
+                        cls: kind === 'seat' ? seat.cls : undefined,
+                        tone: seat.tone, size: seat.size, label: seat.label, round: seat.round,
+                        variant: seat.variant, diameter: seat.diameter, pressed: seat.pressed,
+                        probe: `${kind}-${seat.id}`,
+                    };
+                }
+
+                /** @param {HTMLElement} row */
+                function buildSeats(row) {
+                    for (const seat of SEATS) {
+                        row.appendChild(btn(seatSpec(seat, 'seat')));
+                        row.appendChild(btn(seatSpec(seat, 'ref')));
+                    }
                 }
 
                 /** @param {string} roomId @param {string} roomName @param {number[]} surface */
@@ -179,25 +281,79 @@
                     check(`${roomName}: never transition:all`, !/(^|,\s*)all(\s*,|$)/.test(cs(q('md')).transitionProperty));
                     check(`${roomName}: xs square ${MOBILE ? '32' : '24'}px`, cs(q('danger-xs')).width === (MOBILE ? '32px' : '24px'));
                     check(`${roomName}: lg stays 44px`, cs(q('lg')).height === '44px');
-                    check(`${roomName}: disabled dim 0.45`, cs(q('disabled')).opacity === '0.45');
+                    check(`${roomName}: disabled dim ${DIM_OPACITY}`, cs(q('disabled')).opacity === DIM_OPACITY);
                     check(`${roomName}: aria-disabled shares the face`, cs(q('aria-dim')).opacity === cs(q('disabled')).opacity);
-                    check(`${roomName}: busy pulse rides`, cs(q('busy')).animationName === 'btn-busy');
+                    check(`${roomName}: busy ${REDUCED ? 'snaps to the stamp' : 'pulse rides'}`,
+                        cs(q('busy')).animationName === (REDUCED ? 'none' : 'btn-busy'));
                     check(`${roomName}: armed ink is white`, cs(q('armed')).color === 'rgb(255, 255, 255)');
                     const fuseBefore = getComputedStyle(q('armed'), '::before');
-                    check(`${roomName}: fuse on ::before over --btn-fuse`, fuseBefore.animationName === 'btn-fuse' && fuseBefore.animationDuration === '3s');
+                    check(`${roomName}: ${REDUCED ? 'fuse is a static bar' : 'fuse on ::before over --btn-fuse'}`,
+                        REDUCED ? fuseBefore.animationName === 'none' && fuseBefore.backgroundColor === 'rgba(255, 255, 255, 0.25)'
+                            : fuseBefore.animationName === 'btn-fuse' && fuseBefore.animationDuration === `${FUSE_MS / 1000}s`);
                     check(`${roomName}: round is a circle`, cs(q('round')).borderRadius === '50%');
                     const accent = q('accent-md');
-                    check(`${roomName}: accent fill/ink ≥ 4.5`, ratio(parseColor(cs(accent).backgroundColor), parseColor(cs(accent).color)) >= 4.5);
-                    check(`${roomName}: warn ink vs room surface ≥ 4.5`, ratio(parseColor(cs(q('warn-md')).color), surface) >= 4.5);
-                    check(`${roomName}: armed deep vs white ≥ 4.5`, ratio(parseColor(cs(q('armed')).backgroundColor), [255, 255, 255]) >= 4.5);
+                    check(`${roomName}: accent fill/ink ≥ ${CONTRAST_FLOOR}`, ratio(parseColor(cs(accent).backgroundColor), parseColor(cs(accent).color)) >= CONTRAST_FLOOR);
+                    check(`${roomName}: warn ink vs room surface ≥ ${CONTRAST_FLOOR}`, ratio(parseColor(cs(q('warn-md')).color), surface) >= CONTRAST_FLOOR);
+                    check(`${roomName}: armed deep vs white ≥ ${CONTRAST_FLOOR}`, ratio(parseColor(cs(q('armed')).backgroundColor), [255, 255, 255]) >= CONTRAST_FLOOR);
+                    sanityStates(root, roomName);
+                    sanitySeats(root, roomName);
+                }
+
+                /* the state vocabulary graph.js's checkKitStates pins on the page — both rooms, always */
+                /** @param {HTMLElement} root @param {string} roomName */
+                function sanityStates(root, roomName) {
+                    /** @param {string} p @returns {CSSStyleDeclaration} */
+                    const at = p => getComputedStyle(need(root.querySelector(`[data-probe="${p}"]`)));
+                    const calm = at('md'), sm = at('calm-sm'), pressed = at('pressed'), saved = at('saved');
+                    check(`${roomName}: pressed re-inks ink + wash, height untouched`,
+                        pressed.color !== calm.color && pressed.backgroundColor !== calm.backgroundColor && pressed.height === sm.height);
+                    check(`${roomName}: saved re-inks, box untouched`, saved.color !== calm.color && saved.height === sm.height);
+                    check(`${roomName}: dashed = a dashed ring, no fill`,
+                        at('dashed').borderTopStyle === 'dashed' && at('dashed').backgroundColor === 'rgba(0, 0, 0, 0)');
+                    check(`${roomName}: float = the kit shadow over an opaque ground`,
+                        at('float').boxShadow !== 'none' && at('float').backgroundColor !== 'rgba(0, 0, 0, 0)');
+                    check(`${roomName}: dashed+float wears both variants`,
+                        at('dashed-float').borderTopStyle === 'dashed' && at('dashed-float').boxShadow !== 'none' && at('dashed-float').backgroundColor !== 'rgba(0, 0, 0, 0)');
+                    check(`${roomName}: flush owns no corner and no fixed height`,
+                        at('flush').borderRadius === '0px' && at('flush').borderTopWidth === '0px' && at('flush').height !== at('md').height);
+                    check(`${roomName}: data-diameter is the diameter`, at('dashed').height === '48px' && at('round-sm').height === '26px');
+                }
+
+                const FACE_PROP_COUNT = 16;     /* graph.js's FACE_PROPS is the twin — one list, two pages */
+                const FACE_PROPS = ['height', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+                    'borderTopWidth', 'borderTopStyle', 'borderTopColor', 'borderRadius', 'backgroundColor',
+                    'color', 'fontSize', 'fontWeight', 'lineHeight', 'columnGap', 'boxShadow'];
+
+                /** @param {HTMLElement} root @param {string} roomName */
+                function sanitySeats(root, roomName) {
+                    check(`${roomName}: the face list is the ${FACE_PROP_COUNT} props graph.js compares`, FACE_PROPS.length === FACE_PROP_COUNT);
+                    /** @param {Element} el @returns {string} */
+                    const face = el => {
+                        const s = getComputedStyle(el);
+                        return FACE_PROPS.map(prop => String(s[/** @type {any} */ (prop)])).join('|');
+                    };
+                    for (const seat of SEATS) {
+                        const mine = need(root.querySelector(`[data-probe="seat-${seat.id}"]`));
+                        const ref = need(root.querySelector(`[data-probe="ref-${seat.id}"]`));
+                        check(`${roomName}: seat ${seat.id} is the kit's own face`, face(mine) === face(ref));
+                    }
+                }
+
+                /** @param {string} roomId @returns {string} */
+                function roomInk(roomId) {
+                    const room = need(document.getElementById(roomId));
+                    return getComputedStyle(need(room.querySelector('[data-probe="accent-md"]'))).backgroundColor;
                 }
 
                 buildRoom('room-dark');
                 buildRoom('room-light');
                 const fuse = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--btn-fuse'));
-                check('fuse token --btn-fuse = 3000ms', fuse === 3000);
+                check(`fuse token --btn-fuse = ${FUSE_MS}ms`, fuse === FUSE_MS);
+                check(`seat matrix mirrors graph.js KIT_SEATS (${KIT_SEAT_COUNT} seats)`, SEATS.length === KIT_SEAT_COUNT);
                 sanity('room-dark', 'dark', DARK_CANVAS);
                 sanity('room-light', 'light', LIGHT_CANVAS);
+                check('the rooms re-ink (button.css .room-light), they never restyle', roomInk('room-dark') !== roomInk('room-light'));
+                token(`viewport ${window.innerWidth}px ${MOBILE ? 'phone' : 'desktop'}`);
                 lines.unshift(failed === 0
                     ? `OK   button wall — ${lines.length} checks, both rooms pinned`
                     : `FAIL button wall — ${failed} of ${lines.length} checks failed`);

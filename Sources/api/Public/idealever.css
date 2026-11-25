@@ -1,51 +1,103 @@
-/* idealever.css — the one ideas pause/play lever: hold/release the rotation, any scope, any seat. Grammar + glyphs: OpenLoopIdeaLever (idealever.js). */
-/* Markup: button.idea-lever[aria-pressed] > svg.idea-lever-glyph(--pause|--play)[aria-hidden][hidden?] + span.idea-lever-label — frozen names; seats add their own geometry class. */
-/* Link this sheet BEFORE the page's own styles/style block — equal specificity, the page wins geometry ties; the held look is kit-owned, never re-declared seat-side. */
-/* The token sits on :root, not .idea-lever, on purpose: the home page's split-pill wrapper reads it too (custom properties inherit downward only). */
-/* AA rule: held ink is amber-800 #b45309 (~5.7:1 on the 8% wash) — never amber-700 at 11px. Dark rooms re-ink --lever-held-ink once and every seat follows. */
 :root {
-    --lever-held-ink: #b45309; /* amber-800 — the one held ink */
-    --lever-glyph: 12px;       /* state is never larger than identity (the header's bulb is 16px) */
+    --lever-ink: #4a4a68;
+    --lever-ink-hover: #1a1a2e;
+    --lever-border: rgba(0, 0, 0, 0.1);
+    --lever-identity: #16a34a;
+    --lever-held-ink: #b45309;
+    --lever-focus: #7c5cff;
+    --lever-bulb: 14px;
+    --lever-glyph: 12px;
+    --lever-line: 18px;
 }
+
 .idea-lever {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    color: var(--text-muted, #6e6e8a);
+    overflow: hidden;
+    color: var(--lever-ink);
     background: transparent;
-    border: 1px solid var(--border-light, var(--border-medium, rgba(0, 0, 0, 0.1)));
-    border-radius: var(--radius-full, 999px); /* a lever is a pill, always */
-    padding: 2px 10px;
-    cursor: pointer;
+    border: 1px solid var(--lever-border);
+    border-radius: 999px;
     white-space: nowrap;
-    /* never `all` — the flip is one 150ms settle of ink/wash/border; no scale, no pop */
     transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
 }
-/* ascending specificity on purpose (no-descending-specificity): :focus-visible/:disabled before :hover — disjoint properties, identical cascade */
-.idea-lever:focus-visible { outline: 2px solid var(--accent-primary, #7c5cff); outline-offset: 2px; }
-.idea-lever:disabled { opacity: 0.5; cursor: default; } /* the sending dim — the quiet beat between click and truth */
-.idea-lever:hover:not(:disabled) {
-    color: var(--accent-primary, #7c5cff);
-    border-color: var(--accent-primary, #7c5cff);
+
+.idea-lever[hidden] { display: none; }
+
+.idea-lever-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px 6px 12px;
+    border: none;
+    background: none;
+    color: inherit;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: var(--lever-line);
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
 }
-/* held — one token, wash/border as derivatives; flat by law: no glow, no shadow — a held control is set-aside, not spotlighted */
-.idea-lever[aria-pressed="true"],
-.idea-lever[aria-pressed="true"]:hover:not(:disabled) {
+
+.idea-lever-arrow {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 10px 6px 8px;
+    border-left: 1px solid rgba(0, 0, 0, 0.08);
+    color: inherit;
+    text-decoration: none;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+.idea-lever-arrow svg { display: block; width: var(--lever-glyph); height: var(--lever-glyph); }
+
+.idea-lever-bulb {
+    flex: none;
+    width: var(--lever-bulb);
+    height: var(--lever-bulb);
+    color: var(--lever-identity);
+}
+.idea-lever--held .idea-lever-bulb { color: inherit; }
+.idea-lever-glyph { display: block; flex: none; width: var(--lever-glyph); height: var(--lever-glyph); }
+.idea-lever-glyph[hidden] { display: none; }
+
+.idea-lever-label {
+    height: var(--lever-line);
+}
+.idea-lever-state { font-size: 11px; }
+
+.idea-lever-btn:focus-visible,
+.idea-lever-arrow:focus-visible { outline: 2px solid var(--lever-focus); outline-offset: -2px; }
+.idea-lever-btn:disabled { opacity: 0.5; cursor: default; }
+.idea-lever:hover { border-color: rgba(0, 0, 0, 0.22); }
+.idea-lever-btn:hover:not(:disabled),
+.idea-lever-arrow:hover:not(:disabled) {
+    color: var(--lever-ink-hover);
+    background: rgba(26, 26, 46, 0.04);
+}
+
+.idea-lever--held,
+.idea-lever--held:hover {
     color: var(--lever-held-ink);
     background: color-mix(in srgb, var(--lever-held-ink) 8%, transparent);
     border-color: color-mix(in srgb, var(--lever-held-ink) 45%, transparent);
 }
-.idea-lever[aria-pressed="true"]:hover:not(:disabled) {
-    color: color-mix(in srgb, var(--lever-held-ink) 82%, black); /* the amber-900 hover step */
+.idea-lever--held .idea-lever-arrow { border-left-color: color-mix(in srgb, var(--lever-held-ink) 25%, transparent); }
+.idea-lever--held .idea-lever-btn:hover:not(:disabled),
+.idea-lever--held .idea-lever-arrow:hover:not(:disabled) {
+    color: color-mix(in srgb, var(--lever-held-ink) 82%, black);
+    background: color-mix(in srgb, var(--lever-held-ink) 14%, transparent);
 }
-/* the glyph pair — hidden is re-stated because author `display` would out-rank the UA rule on SVG */
-.idea-lever-glyph { display: block; width: var(--lever-glyph); height: var(--lever-glyph); }
-.idea-lever-glyph[hidden] { display: none; }
-/* the 44px hit-area contract, mobile-only, both axes — a 44x~24px target is half a promise */
+
 @media (max-width: 768px) {
     .idea-lever { min-height: 44px; min-width: 44px; }
+    .idea-lever-btn,
+    .idea-lever-arrow { min-height: 44px; }
 }
-/* reduced motion: the stamp — a held lever never animates; colour and wash carry the state alone */
+
 @media (prefers-reduced-motion: reduce) {
-    .idea-lever { transition: none; }
+    .idea-lever,
+    .idea-lever-btn,
+    .idea-lever-arrow { transition: none; }
 }

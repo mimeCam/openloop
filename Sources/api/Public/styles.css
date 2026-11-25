@@ -1,6 +1,6 @@
 :root {
     --bg-primary: #f8fafc;
-    --bg-secondary: #ffffff;
+    --bg-secondary: #fff;
     --bg-tertiary: #f1f5f9;
     --bg-gradient: linear-gradient(145deg, #f8fafc 0%, #f1f5f9 100%);
     
@@ -20,9 +20,7 @@
     --danger-deep: #b91c1c; /* armed fill — white text ≈6.4:1 */
     --danger-glow: rgba(185, 28, 28, 0.3);
 
-    /* button.css light-room re-ink — twin of button-preview.html's .room-light block (change both);
-       live for every light-room page that links button.css (index.html + files.html do; the dark
-       rooms keep the kit's inline defaults) */
+    /* button.css's .room-light twin — change both */
     --btn-surface: #fff;
     --btn-border: rgba(0, 0, 0, 0.10);
     --btn-ink: var(--text-secondary, #4a4a68);
@@ -33,6 +31,9 @@
     --btn-accent-fill: #6a4de8;
     --btn-accent-fill-hover: #5a4af0;
     --btn-accent-ink: #fff;
+    --btn-float-surface: #fff;
+    --btn-shadow-float: 0 4px 16px rgba(99, 102, 241, 0.12);
+    --btn-shadow-float-hover: 0 6px 24px rgba(99, 102, 241, 0.16);
 
     --text-primary: #1a1a2e;
     --text-secondary: #4a4a68;
@@ -53,9 +54,9 @@
     --radius-lg: 16px;
     --radius-full: 9999px;
     
-    --font-display: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: 'JetBrains Mono', 'SF Mono', Monaco, monospace;
+    --font-display: 'Inter', -apple-system, blinkmacsystemfont, sans-serif;
+    --font-body: 'Inter', -apple-system, blinkmacsystemfont, sans-serif;
+    --font-mono: 'JetBrains Mono', 'SF Mono', monaco, monospace;
     
     --transition-fast: 0.15s ease;
     --transition-base: 0.2s ease;
@@ -68,7 +69,7 @@
     box-sizing: border-box;
 }
 
-/* [hidden] must always win — author display (.icon-btn, .idea-engine-btn, .idea-trail) otherwise defeats the UA rule, painting controls visible before their first read */
+/* [hidden] must always win — author display (.idea-trail) otherwise defeats the UA rule, painting controls visible before their first read; the kit seats (idealever.css) re-state it in their own sheets */
 [hidden] {
     display: none !important;
 }
@@ -120,69 +121,19 @@ body {
     flex: 1;
 }
 
+/* twin of graph.html's .lang-switcher — change both */
 .lang-switcher {
     display: flex;
     gap: 4px;
 }
 
-.lang-btn {
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: var(--radius-sm);
-    padding: 6px 10px;
-    font-size: 16px;
-    cursor: pointer;
-    transition: all var(--transition-fast);
+/* phone: each seat's 44px hit inset bleeds 6px past its own box — a 4px gap opens FR's hit box inside EN */
+@media (max-width: 768px) {
+    .lang-switcher { gap: 12px; }
 }
 
-.lang-btn:hover {
-    background: var(--accent-glow);
-    transform: translateY(-1px);
-}
-
-.lang-btn.active {
-    background: var(--accent-glow);
-    border-color: var(--accent-primary);
-}
-
-.icon-btn {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    background: transparent;
-    border: 1px solid var(--border-medium);
-    border-radius: var(--radius-sm);
-    padding: 8px 10px;
-    cursor: pointer;
-    color: var(--text-secondary);
-    transition: all var(--transition-fast);
-    font-family: var(--font-body);
-}
-
-/* :not(.idea-lever) — the lever owns its own hover (idealever.css); the glyph never rotates (state is not identity) */
-/* ascending specificity on purpose (no-descending-specificity): :disabled/:active/svg before the :hover pair — disjoint properties, identical cascade */
-.icon-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
-.icon-btn:active:not(:disabled) {
-    transform: scale(0.95);
-}
-
-.icon-btn svg {
-    transition: transform var(--transition-fast);
-}
-
-.icon-btn:hover:not(:disabled):not(.idea-lever) {
-    background: var(--accent-glow);
-    border-color: var(--accent-primary);
-    color: var(--accent-primary);
-}
-
-.icon-btn:hover:not(:disabled) svg:not(.idea-lever-glyph) {
-    transform: rotate(15deg);
-}
+/* the text twin of the kit's 15px icon slot — the flag never inherits the seat's 11px label; twin of graph.html's .btn-glyph (change both) */
+.btn-glyph { font-size: 15px; line-height: 1; }
 
 .app-title {
     font-size: 14px;
@@ -361,8 +312,8 @@ body {
 .create-global-row {
     cursor: default;
     border-style: dashed;
-    border-color: hsl(38, 45%, 74%);
-    background: hsl(38, 40%, 97%);
+    border-color: hsl(38deg, 45%, 74%);
+    background: hsl(38deg, 40%, 97%);
 }
 
 .create-global-row:hover {
@@ -375,8 +326,8 @@ body {
     background: none;
     -webkit-background-clip: initial;
     background-clip: initial;
-    color: hsl(38, 55%, 58%);
-    -webkit-text-fill-color: hsl(38, 55%, 58%);
+    color: hsl(38deg, 55%, 58%);
+    -webkit-text-fill-color: hsl(38deg, 55%, 58%);
 }
 
 .create-global-hint {
@@ -488,9 +439,6 @@ body {
     margin-left: auto;
     flex-shrink: 0;
 }
-
-/* the strip's buttons wear button.css (.btn + data-tone + data-size="sm") — the
-   pre-kit filled-pill skin retired with round 1 of the seat flip */
 
 .status-dot {
     width: 8px;
@@ -716,7 +664,7 @@ body {
 
 .idea-capture.open .idea-actions {
     display: flex;
-    animation: slideDown 0.2s ease;
+    animation: slide-down 0.2s ease;
 }
 
 /* ── Idea workflow picker — the list opens in-flow, growing the cell (a floating drop got clipped at the next cell's edge) */
@@ -783,7 +731,7 @@ body {
     padding: 4px;
 }
 
-.idea-picker.open .idea-picker-menu { display: block; animation: slideDown 0.2s ease; }
+.idea-picker.open .idea-picker-menu { display: block; animation: slide-down 0.2s ease; }
 
 .idea-picker-item {
     display: flex;
@@ -885,90 +833,7 @@ body {
     .idea-picker.open .idea-picker-menu { animation: none; }
 }
 
-/* Ideas control — the old ideas-link slot, turned split control: [💡 Ideas] holds/releases this project's ideas, [↗] deep-links the queue; green identity, amber held (the toolbar engine button's pause language) */
-.ideas-control {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: stretch;
-    border-radius: var(--radius-full);
-    border: 1px solid rgba(34, 197, 94, 0.12);
-    background: rgba(34, 197, 94, 0.08);
-    transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
-}
-
-.ideas-control:hover {
-    background: rgba(34, 197, 94, 0.16);
-    border-color: rgba(34, 197, 94, 0.28);
-    transform: translateY(-1px);
-}
-
-.ideas-toggle,
-.ideas-queue-link {
-    display: inline-flex;
-    align-items: center;
-    color: #16a34a;
-    background: none;
-    border: none;
-    text-decoration: none;
-    cursor: pointer;
-    font-weight: 500;
-    transition: color var(--transition-fast);
-}
-
-.ideas-toggle {
-    gap: 5px;
-    padding: 6px 10px 6px 14px;
-    font-size: 13px;
-    font-family: inherit;
-}
-
-.ideas-queue-link {
-    padding: 6px 12px 6px 8px;
-    font-size: 13px;
-    border-left: 1px solid rgba(34, 197, 94, 0.12); /* the split line inside the pill */
-}
-
-.ideas-toggle:hover,
-.ideas-queue-link:hover {
-    color: #15803d; /* green-700 keeps ≥4.5:1 as the wash darkens */
-}
-
-.ideas-toggle:focus-visible,
-.ideas-queue-link:focus-visible {
-    outline: 2px solid #16a34a;
-    outline-offset: -2px;
-}
-
-.ideas-toggle:disabled {
-    opacity: 0.5;
-    cursor: default;
-}
-
-/* the split pill's held skin is wrapper-owned (it must tint the ↗ half too) — the lever half stays transparent */
-.ideas-control .ideas-toggle {
-    background: none;
-}
-
-/* held — re-inked from the lever's one token (idealever.css :root); amber, same language at every seat */
-.ideas-control.paused,
-.ideas-control.paused:hover {
-    background: color-mix(in srgb, var(--lever-held-ink) 8%, transparent);
-    border-color: color-mix(in srgb, var(--lever-held-ink) 45%, transparent);
-}
-
-.ideas-control.paused .ideas-toggle,
-.ideas-control.paused .ideas-queue-link {
-    color: var(--lever-held-ink); /* amber-800 — AA on the amber wash */
-}
-
-.ideas-control.paused .ideas-queue-link {
-    border-left-color: color-mix(in srgb, var(--lever-held-ink) 25%, transparent);
-}
-
-.ideas-control.paused .ideas-toggle:hover,
-.ideas-control.paused .ideas-queue-link:hover {
-    color: color-mix(in srgb, var(--lever-held-ink) 82%, black);
-}
+.instance-badges .idea-lever { flex-shrink: 0; }
 
 @media (max-width: 768px) {
     /* the composer follows the cell's mobile rhythm; submit hits the 44px contract */
@@ -978,7 +843,6 @@ body {
     .idea-submit-btn { width: 44px; height: 44px; }
     .idea-bulb { top: 23px; }
     .idea-saved-note { top: 21px; }
-    .ideas-queue-link { min-height: 44px; } /* the 44px hit-area contract — the lever half rides the kit's own rule */
 }
 
 .manual-count-active {
@@ -1067,9 +931,6 @@ body {
     background: var(--danger-fill-rest);
     border-color: var(--danger-border-rest);
 }
-
-/* the Clean button's busy pulse, red focus ring and 44px mobile floor were
-   kit clones — button.css's .busy, danger ring and sm hit floor own them now */
 
 .expanded-content {
     display: flex;
@@ -1820,11 +1681,11 @@ mark {
     margin-top: 6px;
     margin-bottom: 10px;
     border: 1px solid var(--border-subtle);
-    animation: slideDown 0.2s ease;
+    animation: slide-down 0.2s ease;
     box-shadow: var(--shadow-sm);
 }
 
-@keyframes slideDown {
+@keyframes slide-down {
     from {
         opacity: 0;
         transform: translateY(-8px);
@@ -1880,7 +1741,7 @@ mark {
     margin-top: 6px;
     margin-bottom: 10px;
     border: 1px solid var(--border-subtle);
-    animation: slideDown 0.2s ease;
+    animation: slide-down 0.2s ease;
     box-shadow: var(--shadow-sm);
 }
 
@@ -2187,7 +2048,7 @@ mark {
 }
 
 .workflow-editor-inline.dragging-active .wf-slot.placeholder {
-    animation: dropTargetPulse 1.2s ease-in-out infinite;
+    animation: drop-target-pulse 1.2s ease-in-out infinite;
 }
 
 .workflow-editor-inline.dragging-active .wf-slot.filled {
@@ -2195,7 +2056,7 @@ mark {
     cursor: no-drop;
 }
 
-@keyframes dropTargetPulse {
+@keyframes drop-target-pulse {
     0%, 100% { 
         border-color: rgba(124, 92, 255, 0.4);
         background: rgba(124, 92, 255, 0.05);
@@ -2207,11 +2068,11 @@ mark {
 }
 
 .wf-slot.drop-rejected {
-    animation: rejectShake 0.3s ease;
+    animation: reject-shake 0.3s ease;
     border-color: #ef4444 !important;
 }
 
-@keyframes rejectShake {
+@keyframes reject-shake {
     0%, 100% { transform: translateX(0); }
     25% { transform: translateX(-4px); }
     75% { transform: translateX(4px); }
@@ -2355,10 +2216,10 @@ mark {
 }
 
 .wf-level-moved {
-    animation: wfLevelMoved 400ms ease-out;
+    animation: wf-level-moved 400ms ease-out;
 }
 
-@keyframes wfLevelMoved {
+@keyframes wf-level-moved {
     0% { transform: scale(1); box-shadow: var(--shadow-sm); }
     40% { transform: scale(1.01); box-shadow: 0 0 0 2px rgba(124, 92, 255, 0.2), var(--shadow-sm); }
     100% { transform: scale(1); box-shadow: var(--shadow-sm); }
@@ -2485,13 +2346,13 @@ mark {
 
 .wf-mode-opt.active {
     background: rgba(52, 199, 89, 0.9);
-    color: #FFFFFF;
+    color: #fff;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 .wf-mode-opt.active-rw {
     background: rgba(239, 68, 68, 0.9);
-    color: #FFFFFF;
+    color: #fff;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
@@ -2608,7 +2469,7 @@ mark {
     border-radius: var(--radius-md);
     border: 1px solid var(--accent-primary);
     box-shadow: var(--shadow-sm);
-    animation: slideDown 0.2s ease;
+    animation: slide-down 0.2s ease;
 }
 
 .creator-header {
@@ -2722,7 +2583,7 @@ mark {
     width: 14px;
     height: 14px;
     flex-shrink: 0;
-    background-color: currentColor;
+    background-color: currentcolor;
     -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 6h18'/%3E%3Cpath d='M8 6V4h8v2'/%3E%3Cpath d='M19 6l-1 14H6L5 6'/%3E%3Cpath d='M10 11v6M14 11v6'/%3E%3C/svg%3E") center / contain no-repeat;
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 6h18'/%3E%3Cpath d='M8 6V4h8v2'/%3E%3Cpath d='M19 6l-1 14H6L5 6'/%3E%3Cpath d='M10 11v6M14 11v6'/%3E%3C/svg%3E") center / contain no-repeat;
 }
@@ -2888,7 +2749,7 @@ mark {
     min-height: 0;
     border-left: 1px solid var(--border-medium);
     padding-left: 20px;
-    animation: slideDown 0.2s ease;
+    animation: slide-down 0.2s ease;
 }
 
 .logs-panel-header {
@@ -3031,7 +2892,7 @@ mark {
 .notif-badge.has-unread {
     border-color: var(--accent-green);
     background: var(--accent-green);
-    color: #ffffff;
+    color: #fff;
 }
 
 .notif-count {
@@ -3043,7 +2904,7 @@ mark {
 }
 
 .notif-badge.has-unread .notif-count {
-    color: #ffffff;
+    color: #fff;
     font-weight: 600;
 }
 
@@ -3617,7 +3478,7 @@ mark {
     border-radius: var(--radius-sm);
     padding: 14px 16px;
     margin-top: 16px;
-    animation: slideDown 0.2s ease;
+    animation: slide-down 0.2s ease;
     box-shadow: 0 2px 8px rgba(239, 68, 68, 0.06);
 }
 
@@ -4312,7 +4173,7 @@ mark {
 .parent-section-body {
     display: none;
     padding: 8px 0 0;
-    animation: slideDown 0.2s ease;
+    animation: slide-down 0.2s ease;
 }
 
 .parent-section-body.open {
