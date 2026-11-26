@@ -20,7 +20,7 @@
     --danger-deep: #b91c1c; /* armed fill — white text ≈6.4:1 */
     --danger-glow: rgba(185, 28, 28, 0.3);
 
-    /* button.css's .room-light twin — change both */
+    /* the .room-light twins — change all three: button.css, cell.css and this :root (each kit pins its own slice) */
     --btn-surface: #fff;
     --btn-border: rgba(0, 0, 0, 0.10);
     --btn-ink: var(--text-secondary, #4a4a68);
@@ -292,18 +292,8 @@ body {
     padding: 20px 24px;
     gap: 10px;
     min-height: 88px;
-    border-radius: var(--radius-md);
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-light);
-    box-shadow: var(--shadow-sm);
     cursor: pointer;
-    transition: transform var(--transition-fast), box-shadow var(--transition-fast);
     user-select: none;
-}
-
-.instance-row:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
 }
 
 /* ── Create-global cell (home page, last slot) ──
@@ -314,11 +304,6 @@ body {
     border-style: dashed;
     border-color: hsl(38deg, 45%, 74%);
     background: hsl(38deg, 40%, 97%);
-}
-
-.create-global-row:hover {
-    transform: none;
-    box-shadow: var(--shadow-sm);
 }
 
 /* Two classes so this beats the later-defined .instance-icon gradient. */

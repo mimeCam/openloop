@@ -15,6 +15,7 @@
         <link rel="stylesheet" href="beacon.css">
         <link rel="stylesheet" href="idealever.css">
         <link rel="stylesheet" href="placeholder.css">
+        <link rel="stylesheet" href="cell.css">
         <style>
             .ideas-header {
                 background: var(--bg-secondary);
@@ -59,19 +60,10 @@
                 gap: 10px;
             }
             .idea-card {
-                background: var(--bg-secondary);
-                border: 1px solid var(--border-light);
-                border-radius: var(--radius-md);
-                box-shadow: var(--shadow-sm);
                 padding: 16px 18px;
                 display: flex;
                 flex-direction: column;
                 gap: 10px;
-                transition: transform var(--transition-fast), box-shadow var(--transition-fast);
-            }
-            .idea-card:hover {
-                transform: translateY(-2px);
-                box-shadow: var(--shadow-md);
             }
             .idea-card-text {
                 font-size: 14px;
@@ -235,17 +227,14 @@
                 border-left: 2px solid var(--accent-primary);
             }
             .idea-card--current {
-                background: rgba(34, 197, 94, 0.15); /* the saved-pulse green — styles.css */
-                border-color: rgba(34, 197, 94, 0.5);
-                border-left: 2px solid #22c55e;
-                box-shadow: 0 4px 20px rgba(34, 197, 94, 0.1);
+                --beacon-rest: 0 4px 20px color-mix(in srgb, var(--beacon-ink) 10%, transparent);
+                background: color-mix(in srgb, var(--beacon-ink) 15%, transparent);
+                border-color: color-mix(in srgb, var(--beacon-ink) 50%, transparent);
+                border-left: 2px solid var(--beacon-ink);
+                box-shadow: var(--beacon-rest);
             }
             .idea-card--paused {
                 background: var(--bg-tertiary);
-            }
-            .idea-card--paused, .idea-card--paused:hover {
-                transform: none;
-                box-shadow: none;
             }
             .idea-card--paused .idea-card-text { color: var(--text-muted); }
             /* the finished shelf — the deep --accent-green, deliberately NOT the live claim's #22c55e:
@@ -254,10 +243,6 @@
                 background: rgba(22, 163, 74, 0.06);
                 border-color: rgba(22, 163, 74, 0.30);
                 border-left: 2px solid var(--accent-green);
-            }
-            .idea-card--done, .idea-card--done:hover {
-                transform: none;
-                box-shadow: none;
             }
             .idea-card--done .idea-card-text { color: var(--text-secondary); } /* finished ≠ dimmed: the shelf is the good news */
             .idea-slot-badge {
@@ -343,8 +328,6 @@
                 flex-direction: column;
                 gap: 10px;
             }
-            /* arrival beacon seat — the skin lives in beacon.css; this room rides the desk ink */
-            .idea-card--current.beacon { --beacon-rest: 0 4px 20px rgba(34, 197, 94, 0.1); } /* mirrors .idea-card--current's rest — the pulse swaps no shadow layer */
             @media (prefers-reduced-motion: reduce) {
                 .idea-slot-badge--running .status-dot.online { animation: none; }
             }
@@ -383,10 +366,14 @@
         </div>
         <!-- the loading pose mounts here at boot (placeholder.js) -->
         <main class="ideas-column" id="ideasList"></main>
+        <!-- the ?sanity=1 suite's mirror — scripts/agent/_check_live.sh reads it from a --dump-dom -->
+        <pre id="sanity" hidden></pre>
         <script src="countdown.js"></script>
         <script src="esc.js"></script>
         <script src="placeholder.js"></script>
         <script src="beacon.js"></script>
+        <script src="panel.js"></script>
+        <script src="sanity.js"></script>
         <script src="idealever.js"></script>
         <script src="ideas.js"></script>
     </body>

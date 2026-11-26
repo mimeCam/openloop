@@ -1110,6 +1110,7 @@ extension GraphHandler {
         var output: String?
         var took: Int?
         var createdAt: Int64
+        /// nil = in flight; the JSON encoder omits nil optionals, so the wire carries NO `completed_at` key (clients treat absence as in-flight).
         var completedAt: Int64?
         var parentRunId: String?
         var summary: String?

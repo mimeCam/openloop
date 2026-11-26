@@ -69,9 +69,20 @@ extension IdeaExecutor {
                "the guidance blesses continuing unfinished work")
         assert(p.contains("no \"evaluate the project overall\""),
                "the ask is told to start small — never a whole-project survey")
+        checkKeepMoving()
         checkPromptWindow()
         checkPromptOutcomeStates()
         print("OK. ISOLATED_RUN_IDEAS (executor) C4: prompt builder.")
+    }
+
+    private static func checkKeepMoving() {
+        let young = subtaskPrompt(text: "t", steps: [], trailTotal: keepMovingAt - 1)
+        assert(!young.contains("KEEP THE IDEA MOVING"),
+               "a ledger under \(keepMovingAt) micro-tasks gets no nudge — the ask stays exactly as it was")
+        let seasoned = subtaskPrompt(text: "t", steps: [], trailTotal: keepMovingAt)
+        assert(seasoned.contains("KEEP THE IDEA MOVING — this idea already has \(keepMovingAt) micro-tasks"),
+               "the nudge rides once the idea holds \(keepMovingAt) micro-tasks — pinned to the constant, never a magic number")
+        print("OK. ISOLATED_RUN_IDEAS (executor) C45: the keep-it-moving nudge rides only after \(keepMovingAt) micro-tasks.")
     }
 
     private static func checkDonePrompt() {

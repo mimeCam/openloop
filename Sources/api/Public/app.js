@@ -643,9 +643,9 @@ document.addEventListener('DOMContentLoaded', function() {
         // the fix's front door.
         const mcpMissing = instance.graphMcpAuthMissing || 0;
         const mcpWarnHtml = mcpMissing
-            ? `<a class="graph-link mcp-warn" href="/graph.html?instance=${encodeURIComponent(instance.fullPath)}" target="_blank" rel="noopener noreferrer"` +
-              ` title="Graph cells use an MCP that needs its authorization key set on this computer — open the graph to set it">` +
-              `mcp key${mcpMissing === 1 ? '' : 's'} × ${mcpMissing}</a>`
+            ? `<a class="graph-link mcp-warn" href="/graph.html?instance=${encodeURIComponent(instance.fullPath)}"
+                   target="_blank" rel="noopener noreferrer"
+                   title="Graph cells use an MCP that needs its authorization key set on this computer — open the graph to set it">mcp key${mcpMissing === 1 ? '' : 's'} × ${mcpMissing}</a>`
             : '';
 
         let childCountHtml = '';
@@ -677,7 +677,7 @@ document.addEventListener('DOMContentLoaded', function() {
                  data-path="${esc(instance.fullPath)}"
                  data-depth="${depth}"
                  style="--indent:${depth};--hue:${hue};--depth:${depth}">
-                <div class="instance-row" style="background-color: ${bgColor}">
+                <div class="cell instance-row" style="background-color: ${bgColor}">
                     <div class="instance-header">
                         <span class="instance-toggle">${instance.expanded ? '▾' : '▸'}</span>
                         <span class="instance-icon" style="color:${iconColor};-webkit-text-fill-color:${iconColor}">●</span>
@@ -702,7 +702,7 @@ document.addEventListener('DOMContentLoaded', function() {
         return `
             <div class="instance-family" style="--hue:38">
                 <div class="instance-node create-global-node" data-depth="0" style="--indent:0;--hue:38;--depth:0">
-                    <div class="instance-row create-global-row">
+                    <div class="cell cell--still instance-row create-global-row">
                         <div class="instance-header">
                             <span class="instance-icon create-global-icon" title="Not created yet">○</span>
                             <div class="instance-name-group">
@@ -1562,6 +1562,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const KIT_PILL_HEIGHT = '32px';
     const KIT_PILL_RADIUS = '999px';
     const KIT_PILL_BORDER = '1px';
+    const KIT_PILL_PHONE_FLOOR = 44; // idealever.css's ≤768px hit-area floor
     const KIT_BULB_WIDTH = '14px';
     const projectLeverOpts = { scope: 'project', label: IDEAS_LABEL };
 
@@ -2044,25 +2045,32 @@ document.addEventListener('DOMContentLoaded', function() {
     const chipTitle = `Refresh now · auto-refreshes every ${instancePollSeconds}s`;
     const chipFailTitle = `Couldn't refresh — retrying every ${instancePollSeconds}s`;
 
-    /** @param {HTMLElement | null} chip @param {HTMLElement | null} digits @returns {ChipClock} */
-    function makeCountdownChip(chip, digits) {
+    /** @param {HTMLElement} digits @param {boolean} held */
+    function countdownChipOptions(digits, held) {
+        return {
+            digits,
+            onZero: () => fetchInstances(true),
+            isPaused: () => held || !!currentInlineEditor,
+            title: chipTitle,
+            failTitle: chipFailTitle
+        };
+    }
+
+    /** @param {HTMLElement | null} chip @param {HTMLElement | null} digits @param {{ held: boolean }} options @returns {ChipClock} */
+    function makeCountdownChip(chip, digits, { held }) {
         const factory = /** @type {Window & { OpenLoopCountdown: ChipFactory }} */ (/** @type {unknown} */ (window)).OpenLoopCountdown;
         if (!factory) throw new Error('app: countdown.js failed to load — the poll chip is required wiring, not an optional skin');
         if (!(chip instanceof HTMLButtonElement) || !(digits instanceof HTMLElement)) throw new Error('app: countdown-chip markup missing — button and .countdown-chip-digits are required');
-        const cd = factory(chip, instancePollSeconds, {
-            digits: digits,
-            onZero: () => fetchInstances(true),
-            isPaused: () => !!currentInlineEditor,
-            title: chipTitle,
-            failTitle: chipFailTitle
-        });
+        const cd = factory(chip, instancePollSeconds, countdownChipOptions(digits, held));
         cd.start();
-        chip.addEventListener('click', manualRefresh);
+        if (!held) chip.addEventListener('click', manualRefresh);
         return cd;
     }
 
-    function startAutoRefresh() {
-        countdownChip = makeCountdownChip(chipBtn, document.getElementById('refreshCountdown'));
+    function wireHeaderSeats() {
+        countdownChip = makeCountdownChip(chipBtn, document.getElementById('refreshCountdown'), { held: sanityDoorOpen });
+        runningBadge = makeRunningBadge(); // before the first fetch — fetchInstances already feeds it
+        fleetSeat = makeFleetSeat(); // same order, same reason — the seat rides the badge's feed
     }
 
     // ── running-tasks badge — the shared OpenLoopRunningBadge (runningbadge.js); this page's copy is retired ──
@@ -2370,11 +2378,6 @@ document.addEventListener('DOMContentLoaded', function() {
             openHelpPanel(currentHelpDoc);
         }
     });
-
-    startAutoRefresh();
-    runningBadge = makeRunningBadge(); // before the first fetch — fetchInstances already feeds it
-    fleetSeat = makeFleetSeat(); // same order, same reason — the seat rides the badge's feed
-    fetchInstances();
 
     async function fetchMarkdown(filename) {
         const langResponse = await fetch(`/docs/${filename}.${currentLang}.md`);
@@ -4196,8 +4199,13 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    // ── Sanity checks (flip ISOLATED_RUN=true to run in DevTools) — panel.js convention.
+    // ── Sanity checks (flip ISOLATED_RUN=true to run in DevTools, or open ?sanity=1 — the live gate's door) — panel.js convention.
     const ISOLATED_RUN = false;
+    const sanityRequested = new URLSearchParams(window.location.search).has('sanity');
+    const sanityDoorOpen = ISOLATED_RUN || sanityRequested;
+    /** @typedef {{ run: (checks: () => void | Promise<void>, makeStub: () => typeof fetch) => Promise<void>, verdictOf: (mirror: string) => { passed: true } | { passed: false, reason: string }, checkViewport: () => void, mode: () => 'phone' | 'desktop', mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, roomProbe: (props: string[], render: (host: HTMLElement) => Element[]) => RoomFaces, assertRoomSplit: (faces: RoomFaces, ink: string[]) => void, assertCardReads: (faces: RoomFaces, what: string) => void, assertLightPinTwin: (kitClass: string, props: string[]) => void, ROOMS: Room[] }} SanityKit */
+    const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
+    if (!sanityKit) throw new Error('app: sanity.js failed to load — the mirror is required wiring, not an optional skin');
 
     async function checkBindArmedDelete() {
         const btn = document.createElement('button');
@@ -4303,7 +4311,7 @@ document.addEventListener('DOMContentLoaded', function() {
             await refreshIdeasEngine();
             console.assert(!ideasEngineSeat.hidden && ideasEngineBtn.textContent === 'Ideas'
                 && ideasEngineBtn.getAttribute('aria-pressed') === 'false', 'engine: running paints visible + labelled');
-            console.assert(engineSeatWearsKit(), 'engine: 32px pill, one 14px bulb, one glyph pair, one door — the kit face, no page skin');
+            console.assert(engineSeatWearsKit(), 'engine: the kit pill (32px, or the phone hit-area floor), one 14px bulb, one glyph pair, one door — no page skin');
             window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ paused: true }) });
             await refreshIdeasEngine();
             console.assert(ideasEngineBtn.textContent === 'Ideas · paused'
@@ -4320,11 +4328,20 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log('OK: checkEngineToolbar');
     }
 
+    /** @param {CSSStyleDeclaration} face */
+    function pillHeightOk(face) {
+        console.assert(face.height.endsWith('px'), `pillHeightOk: computed height is a px reading — read '${face.height}'`);
+        switch (sanityKit.mode()) {
+            case 'phone': return parseFloat(face.height) >= KIT_PILL_PHONE_FLOOR;
+            case 'desktop': return face.height === KIT_PILL_HEIGHT;
+        }
+    }
+
     /** @returns {boolean} */
     function engineSeatWearsKit() {
         const face = getComputedStyle(ideasEngineSeat);
         const bulb = ideasEngineSeat.querySelector('.idea-lever-bulb');
-        return face.height === KIT_PILL_HEIGHT && face.borderTopWidth === KIT_PILL_BORDER && face.borderRadius === KIT_PILL_RADIUS
+        return pillHeightOk(face) && face.borderTopWidth === KIT_PILL_BORDER && face.borderRadius === KIT_PILL_RADIUS
             && ideasEngineSeat.querySelectorAll('.idea-lever-bulb').length === 1
             && ideasEngineSeat.querySelectorAll('.idea-lever-glyph').length === 2
             && ideasEngineSeat.querySelectorAll('.idea-lever-arrow').length === 1
@@ -4389,7 +4406,7 @@ document.addEventListener('DOMContentLoaded', function() {
         content.appendChild(host);
         const swallowClick = e => e.preventDefault();
         try {
-            host.innerHTML = `<div class="instance-node" data-path="${path}"><div class="instance-row">${getIdeasControlHtml({ fullPath: path, ideasPaused: false })}</div></div>`;
+            host.innerHTML = `<div class="instance-node" data-path="${path}"><div class="cell instance-row">${getIdeasControlHtml({ fullPath: path, ideasPaused: false })}</div></div>`;
             const door = host.querySelector('.idea-lever-arrow');
             const node = host.querySelector('.instance-node');
             if (!(door instanceof HTMLAnchorElement) || !(node instanceof HTMLElement)) throw new Error('checkArrowIsolation: the door or its row is missing');
@@ -4513,6 +4530,205 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log('OK: checkKitSeatMarkup');
     }
 
+    // ── Sanity: the card chrome — both home seats wear .cell; geometry and state ink stay page-side.
+    const CELL_CLASS = 'cell';
+    const CELL_FACE = ['background-color', 'border-top-color', 'border-top-width', 'border-top-style', 'border-radius', 'box-shadow', 'transform'];
+    /** the kit's room tokens, read with the face so a hover-only token still has to re-ink */
+    const CELL_TOKENS = ['--cell-surface', '--cell-border', '--cell-shadow-rest', '--cell-shadow-lift'];
+    /** what a light may answer — page ink is declared per seat, never demanded */
+    const CELL_INK = ['background-color', 'border-top-color', 'box-shadow', ...CELL_TOKENS];
+    const CELL_PROPS = [...CELL_FACE, ...CELL_TOKENS];
+    const KIT_SHEET = 'cell.css';
+    const PAGE_SHEET = 'styles.css';
+    const INLINE_SHEET = '(inline)';
+    const LIFT_SELECTOR = '.cell:hover';
+    const STILL_POSE = '.cell--still:hover';
+    const FLAT_POSE = '.cell--flat:hover';
+    const STILL_POSES = [STILL_POSE, FLAT_POSE];
+    /** @typedef {{ sel: string, html: () => string, ink: string[] }} CardSeat */
+    /** @typedef {Record<string, string>} Readings */
+    /** @typedef {{ canvas: string, nodes: Readings[] }} RoomFace */
+    /** @typedef {{ light: RoomFace, dark: RoomFace }} RoomFaces */
+    /** @typedef {'light' | 'dark'} Room */
+    const CARD_SEATS = [
+        { sel: '.instance-row', html: homeRowHtml, ink: [] },
+        { sel: '.create-global-row', html: renderCreateGlobalCell, ink: ['background-color', 'border-top-style', 'border-top-color'] },
+    ];
+    const BARE_SEAT = CARD_SEATS[0];
+
+    /** @returns {string} */
+    function homeRowHtml() { return renderInstanceNode({ fullPath: '/cell/p', name: 'p' }); }
+
+    /** @param {HTMLElement} node @returns {HTMLElement} */
+    function stripDepthTint(node) { node.style.removeProperty('background-color'); return node; }
+
+    /** @param {Element} node @returns {string[]} */
+    function cellFace(node) {
+        const cs = getComputedStyle(node);
+        return CELL_FACE.map(prop => cs.getPropertyValue(prop));
+    }
+
+    /** @param {string} name @param {Element} seat @param {Element} kit */
+    function assertCellFace(name, seat, kit) {
+        console.assert(seat.isConnected && kit.isConnected, `cell: ${name} and its kit reference must be in the document — a detached node reads empty strings`);
+        const mine = cellFace(seat), want = cellFace(kit);
+        const drift = CELL_FACE.filter((_, i) => mine[i] !== want[i]);
+        console.assert(drift.length === 0, `cell: ${name} is the bare kit — differs on ${drift.join(', ')}`);
+    }
+
+    /** @param {Element} seat @returns {HTMLElement} */
+    function bareKitBeside(seat) {
+        const kit = document.createElement('div');
+        kit.className = CELL_CLASS;
+        seat.after(kit);
+        return kit;
+    }
+
+    /** @param {string} html @param {string} selector @param {string} what @returns {{ host: HTMLElement, node: HTMLElement }} */
+    function renderedNode(html, selector, what) {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        host.innerHTML = html;
+        const node = host.querySelector(selector);
+        if (!(node instanceof HTMLElement)) throw new Error(`cell: no ${selector} in the rendered ${what} — the emitter drifted`);
+        return { host, node };
+    }
+
+    function checkCellSeat() {
+        const { host, node: row } = renderedNode(homeRowHtml(), '.instance-row', 'home node');
+        stripDepthTint(row);
+        console.assert(row.className === 'cell instance-row', 'cell: the home row wears the kit class first — geometry is the seat\'s');
+        assertCellFace('the home row', row, bareKitBeside(row));
+        host.remove();
+        assertOfferInk();
+        console.log('OK: checkCellSeat');
+    }
+
+    function assertOfferInk() {
+        const { host, node: offer } = renderedNode(renderCreateGlobalCell(), '.create-global-row', 'create-global offer');
+        console.assert(offer.className === 'cell cell--still instance-row create-global-row', 'cell: the offer wears the kit class, then its pose, then geometry');
+        const cs = getComputedStyle(offer), kit = getComputedStyle(bareKitBeside(offer));
+        console.assert(cs.borderTopStyle === 'dashed' && cs.backgroundColor !== kit.backgroundColor,
+            'cell: the offer keeps its dashed hairline + amber wash — state ink stays page-side');
+        console.assert(cs.transform === 'none' && cs.boxShadow === kit.boxShadow,
+            'cell: the offer rests on the bare kit\'s shadow and rises on no hover — its pose is the kit\'s');
+        host.remove();
+    }
+
+    // MARK: the card's rooms — one card, two lights; both seats prove the bare kit per room, minus the page ink they declare
+    function checkCellRooms() {
+        const faces = new Map(CARD_SEATS.map(seat => [seat, probeOf(seat)]));
+        for (const [seat, face] of faces) assertSeatRooms(face, seat);
+        assertRoomsAnswer(faces.get(BARE_SEAT));
+        sanityKit.assertLightPinTwin(CELL_CLASS, CELL_PROPS);
+        console.log(`OK: cell rooms (${sanityKit.ROOMS.join(' · ')} — ${CARD_SEATS.length} home seats · the bare kit in both)`);
+    }
+
+    /** @param {CardSeat} seat @returns {RoomFaces} */
+    function probeOf(seat) {
+        return sanityKit.roomProbe(CELL_PROPS, host => seatAndKit(host, seat));
+    }
+
+    /** @param {HTMLElement} host @param {CardSeat} seat @returns {Element[]} */
+    function seatAndKit(host, seat) {
+        host.innerHTML = seat.html();
+        const node = sanityKit.mustFind(host, seat.sel, 'cell rooms');
+        stripDepthTint(node);
+        return [node, bareKitBeside(node)];
+    }
+
+    /** @param {RoomFaces} face @param {CardSeat} seat */
+    function assertSeatRooms(face, seat) {
+        for (const room of sanityKit.ROOMS) {
+            const [node, kit] = face[room].nodes;
+            const answered = node !== undefined && kit !== undefined;
+            console.assert(answered, `cell rooms: ${seat.sel} answered itself and the bare kit in the ${room} room`);
+            if (!answered) continue;
+            const drift = CELL_PROPS.filter(prop => !seat.ink.includes(prop) && node[prop] !== kit[prop]);
+            console.assert(drift.length === 0, `cell rooms: ${seat.sel} is the bare kit in the ${room} room — differs on ${drift.join(', ')}`);
+        }
+    }
+
+    /** @param {RoomFaces | undefined} face */
+    function assertRoomsAnswer(face) {
+        console.assert(face !== undefined, `cell rooms: the home row is a declared seat — ${BARE_SEAT.sel}`);
+        if (face === undefined) return;
+        sanityKit.assertRoomSplit(face, CELL_INK);
+        sanityKit.assertCardReads(face, 'home row');
+    }
+
+    /** @returns {string[]} */
+    function sheetOrder() {
+        return [...document.styleSheets].map(sheet => {
+            const node = sheet.ownerNode;
+            return node instanceof HTMLLinkElement ? node.href.slice(node.href.lastIndexOf('/') + 1) : INLINE_SHEET;
+        });
+    }
+
+    /** @param {string} file @returns {CSSStyleRule[] | null} */
+    function linkedRules(file) {
+        const sheet = [...document.styleSheets].find(s => s.ownerNode instanceof HTMLLinkElement && s.ownerNode.href.endsWith(file));
+        if (!sheet) throw new Error(`cell: ${file} is not linked — the page lost a kit sheet`);
+        try {
+            return [...sheet.cssRules].map(rule => /** @type {CSSStyleRule} */ (rule)).filter(rule => Boolean(rule.selectorText));
+        } catch (error) {
+            if (error instanceof DOMException) return null;
+            throw error;
+        }
+    }
+
+    /** @param {CSSStyleRule} rule @returns {string[]} */
+    function selectorsOf(rule) { return rule.selectorText.split(',').map(s => s.trim()); }
+
+    /** @param {CSSStyleRule[]} kit @param {string} selector */
+    function assertKitPose(kit, selector) {
+        const pose = kit.find(rule => selectorsOf(rule).includes(selector));
+        console.assert(pose !== undefined && pose.style.transform === 'none',
+            `cell: ${selector} cancels the lift — a kit pose, never a page :hover`);
+    }
+
+    /** the compound that carries :hover — `.a .b:hover` → `.b` */
+    function hoverSubject(selector) { return selector.slice(0, selector.indexOf(':hover')).split(' ').pop(); }
+
+    /** @param {CSSStyleRule[]} kit @param {CSSStyleRule[]} page */
+    function assertNoPageHover(kit, page) {
+        assertKitPose(kit, STILL_POSE);
+        const hovers = page.filter(rule => selectorsOf(rule).some(s => s.includes(':hover') && CARD_SEATS.some(seat => seat.sel === hoverSubject(s))));
+        console.assert(hovers.length === 0,
+            `cell: the home sheet declares no card :hover — the pose is the kit's, never the page's (${hovers.map(r => r.selectorText).join(', ')})`);
+    }
+
+    /** @param {CSSStyleRule[]} kit */
+    function assertKitPoseOrder(kit) {
+        const lift = kit.findIndex(rule => selectorsOf(rule).includes(LIFT_SELECTOR));
+        console.assert(lift !== -1 && STILL_POSES.every(pose => kit.findIndex(rule => selectorsOf(rule).includes(pose)) > lift),
+            `cell: the still poses follow ${LIFT_SELECTOR} in ${KIT_SHEET} — equal specificity resolves by sheet order`);
+    }
+
+    /** @returns {{ kit: CSSStyleRule[], page: CSSStyleRule[] } | null} */
+    function readableSheets() {
+        const kit = linkedRules(KIT_SHEET), page = linkedRules(PAGE_SHEET);
+        if (kit !== null && page !== null) return { kit, page };
+        console.log('SKIP: the pose contract — this engine refuses a linked sheet\'s cssRules (file://)');
+        return null;
+    }
+
+    function assertKitLoadsFirst() {
+        const order = sheetOrder();
+        const kit = order.indexOf(KIT_SHEET), page = order.indexOf(PAGE_SHEET);
+        console.assert(kit !== -1 && page !== -1 && kit < page,
+            `cell: ${KIT_SHEET} loads before ${PAGE_SHEET} — the page's ink wins by source order (got ${order.join(' → ')})`);
+    }
+
+    function checkCellSheet() {
+        assertKitLoadsFirst();
+        const sheets = readableSheets();
+        if (sheets === null) return;
+        assertNoPageHover(sheets.kit, sheets.page);
+        assertKitPoseOrder(sheets.kit);
+        console.log('OK: checkCellSheet');
+    }
+
     // ── Sanity: the log copy button goes through the shared clipboard dialect (API with an
     // execCommand fallback), so it survives insecure origins instead of throwing on a missing API.
     async function checkLogCopyButton() {
@@ -4557,7 +4773,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const realSetInterval = window.setInterval;
         let tickFn = /** @type {() => void} */ (() => {});
         window.setInterval = fn => { tickFn = /** @type {() => void} */ (fn); return 0; };
-        countdownChip = makeCountdownChip(chipEl, digitsEl);
+        countdownChip = makeCountdownChip(chipEl, digitsEl, { held: false });
         try {
             console.assert(digitsEl.textContent === instancePollSeconds + 's', 'chip: start paints the full period');
             for (let i = 0; i < instancePollSeconds; i += 1) tickFn();
@@ -4645,25 +4861,85 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    async function runAppSanityChecks() {
-        await checkCountdownChip();
-        checkRunningBadge();
-        checkRunTimer();
-        checkFleetSeatWiring();
-        await checkBindArmedDelete();
-        checkIdeaCaptureRow();
-        checkHighlightMatchEscapes();
-        checkPathSelectorEscapes();
-        await checkDelegatedInstanceActions();
-        checkKitSeatMarkup();
-        await checkLogCopyButton();
-        await checkEngineToolbar();
-        await checkIdeasCellToggle();
-        checkArrowIsolation();
-        console.log('All app sanity checks passed.');
+    // in run order — awaited one by one
+    const SANITY_CHECKS = [
+        checkCountdownChip, checkRunningBadge, checkRunTimer, checkFleetSeatWiring, checkBindArmedDelete,
+        checkIdeaCaptureRow, checkHighlightMatchEscapes, checkPathSelectorEscapes, checkDelegatedInstanceActions,
+        checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkLogCopyButton, checkEngineToolbar,
+        checkIdeasCellToggle, checkArrowIsolation,
+    ];
+
+    async function sanityCheckList() {
+        console.assert(SANITY_CHECKS.every(check => typeof check === 'function'), 'sanity: SANITY_CHECKS carries runnable checks only');
+        sanityKit.checkViewport();
+        for (const check of SANITY_CHECKS) await check();
     }
 
-    if (ISOLATED_RUN) runAppSanityChecks();
+    // TODO(harness): lift this door face into sanity.js — ideas.js carries the twin, workflow-log.js wants it too.
+    // MARK: the door's face — the mirror is the only source of truth
+    const SANITY_TITLE = 'Self-check';
+    const SANITY_HINT = 'Hermetic — no network.';
+    const SANITY_CHIP_TITLE = 'Self-check — no polling';
+    const SANITY_PASS_TITLE = 'All checks passed';
+    const SANITY_FAIL_TITLE = 'Self-check failed';
+    const APP_NAME = 'openloop';
+
+    /** @returns {string} */
+    function sanityCadence() { return `sanity · ${window.innerWidth}px · ${sanityKit.mode()}`; }
+
+    /** @param {string} tabState */
+    function restSanityChrome(tabState) {
+        chipBtn.title = SANITY_CHIP_TITLE;
+        sanityKit.mustFind(document, '#ideas-engine-btn', 'sanity').hidden = true;
+        document.title = `${tabState} · ${APP_NAME}`;
+    }
+
+    /** @param {string} title @param {string} [reason] */
+    function paintSanityPose(title, reason) {
+        const chrome = { title, hints: [SANITY_HINT], cadence: sanityCadence() };
+        const html = placeholderModule.html(reason === undefined
+            ? { pose: 'loading', ...chrome }
+            : { pose: 'fail', ...chrome, msg: reason });
+        console.assert(typeof html === 'string' && html !== '', 'sanity: the placeholder kit paints markup, never nothing');
+        sanityKit.mustFind(document, '#content', 'sanity').innerHTML = html;
+    }
+
+    // TODO(kit): rest the ring on pass — the stillness is the verdict; placeholder.css needs a resting state for its loading pose.
+    function paintSanityVerdict() {
+        const mirror = sanityKit.mustFind(document, '#sanity', 'sanity').textContent;
+        if (mirror === null) throw new Error('sanity: #sanity carries no text — the mirror never wrote, so there is no verdict to read');
+        const verdict = sanityKit.verdictOf(mirror);
+        console.assert(verdict.passed || typeof verdict.reason === 'string', 'sanity: a failed verdict names its wound');
+        if (verdict.passed) { paintSanityPose(SANITY_PASS_TITLE); restSanityChrome(SANITY_PASS_TITLE); return; }
+        paintSanityFailure(verdict.reason);
+    }
+
+    /** @param {string} reason */
+    function paintSanityFailure(reason) {
+        paintSanityPose(SANITY_FAIL_TITLE, reason);
+        restSanityChrome(SANITY_FAIL_TITLE);
+    }
+
+    /** @returns {typeof fetch} */
+    function hermeticFetch() {
+        return /** @type {typeof fetch} */ (/** @type {unknown} */ (() => Promise.resolve({
+            ok: true, status: 200, json: async () => ({ instances: [] })
+        })));
+    }
+
+    async function runSanityChecks() {
+        restSanityChrome(SANITY_TITLE);
+        paintSanityPose(SANITY_TITLE);
+        try { await sanityKit.run(sanityCheckList, hermeticFetch); }
+        catch (error) {
+            paintSanityFailure(`A check threw — ${error instanceof Error ? error.message : String(error)}`);
+            throw error;
+        }
+        paintSanityVerdict();
+    }
+
+    wireHeaderSeats();
+    if (sanityDoorOpen) runSanityChecks(); else fetchInstances();
 
     // ── Sanity: search must not lie about collapsed parent/Global sections — run with #sanity-search.
     // Builds a synthetic picker (parentInstanceData pre-seeded, no network); asserts throw → the run stops there.

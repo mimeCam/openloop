@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# _check_css.sh - stylelint gate for the 9 shared-kit sheets (kit= below); page sheets are phase 2 per the seat-flip ladder.
+# _check_css.sh - stylelint gate for the shared-kit sheets (kit= below); page sheets are phase 2 per the seat-flip ladder.
 # Full stylelint-config-standard minus the house-dialect axes (the nulls in sl.house.json, calibrated against the pre-existing kit).
 # Self-hosted tooling: stylelint 17 resolves the config's "extends" from the process cwd — the run must start inside this folder's _node_tools/stylelint (a bare npx cache copy or a global install breaks the extend silently).
 set -o errexit
@@ -40,7 +40,7 @@ cat > "$cfg" <<'JSON'
 }
 JSON
 
-kit=(button.css field.css beacon.css countdown.css placeholder.css idealever.css runningbadge.css runtimer.css panel.css)
+kit=(button.css field.css beacon.css countdown.css placeholder.css idealever.css runningbadge.css runtimer.css panel.css cell.css)
 fail=0
 cd "$tools"
 for css in "${kit[@]}"; do
@@ -48,4 +48,4 @@ for css in "${kit[@]}"; do
 done
 
 if (( fail )); then echo "check-css: FAILED" >&2; exit 1; fi
-echo "check-css: all green (9 kit sheets)"
+echo "check-css: all green (${#kit[@]} kit sheets)"

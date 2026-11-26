@@ -1616,6 +1616,7 @@
             if (focusedRunId) refreshRunView(data.logs);
             else renderLogs(data.logs);
         } catch (e) {
+            logsJson = ''; // a failed paint must not freeze the memo — the 5s poll retries instead of waiting for the data to change
             showError(`Failed to load runs: ${e.message}`);
         }
     }
@@ -1639,10 +1640,14 @@
         return el === document.activeElement || (el.tagName === 'TEXTAREA' && el.value.trim() !== '');
     }
 
-    // the runs list is an activity index — completed_at: null = in flight (GraphStore contract), stamped at-or-after created_at otherwise
+    // the runs list is an activity index — completed_at: null OR absent = in flight, stamped at-or-after created_at otherwise.
+    // Vapor's JSONEncoder uses encodeIfPresent for nil optionals, so an in-flight row arrives with NO completed_at key, never null.
     function activityOf(l) {
-        console.assert(l.completed_at !== undefined, 'activityOf: completed_at is always on the wire — null means in flight');
-        return l.completed_at === null ? l.created_at : l.completed_at;
+        console.assert(l.completed_at == null || typeof l.completed_at === 'number',
+            'activityOf: completed_at is null/absent (in flight) or a unix ms number — the wire omits nil optionals');
+        console.assert(typeof l.created_at === 'number' && isFinite(l.created_at),
+            'activityOf: created_at is a finite unix ms number — the fallback for an in-flight row');
+        return l.completed_at == null ? l.created_at : l.completed_at;
     }
 
     function activityIndex(logs) {
@@ -2909,7 +2914,7 @@
         checkSqueezeOneLinePose, checkSqueezeModeFooter, checkSqueezeSqueezingLabel,
         checkSqueezeStaleMarker, checkSqueezeBlocking, checkSqueezeWaitingLock,
         checkAuditBand, checkThreadHeaderMeta, checkRootRunOf,
-        checkRootRunsActivity, checkRootMetaTip, checkSyncUrlHelper,
+        checkRootRunsActivity, checkActivityOf, checkRootMetaTip, checkSyncUrlHelper,
         checkSyncUrlWiring, checkConsumePendingRunFocus, checkThreadOpensAtTip,
         checkFooterStructure, checkFooterImmovable, checkFooterFadeSuppressed,
         checkComposerCapped, checkCmdEnterDockEscape, checkComposerCmdEnterModes,
@@ -3390,6 +3395,24 @@
         console.log('OK: runs list ordered by last activity');
     }
 
+    // The in-flight row is the regression: Vapor omits nil optionals, so the
+    // wire carries NO completed_at key (not null). Both null and absent must
+    // fall back to created_at — an undefined reaching ago() blanks the whole
+    // runs list until the run lands and stamps completed_at.
+    function checkActivityOf() {
+        const now = Date.now();
+        const nullTip = { id: 'r1', root_run_id: 'r1', status: 'progress', created_at: now, completed_at: null };
+        console.assert(activityOf(nullTip) === now,
+            'activityOf: a null completed_at (in flight) falls back to created_at');
+        const absentTip = { id: 'r2', root_run_id: 'r2', status: 'progress', created_at: now };
+        console.assert(activityOf(absentTip) === now,
+            'activityOf: an ABSENT completed_at (the real wire shape of an in-flight row) falls back to created_at');
+        const done = { id: 'r3', root_run_id: 'r3', status: 'success', created_at: now - 5000, completed_at: now };
+        console.assert(activityOf(done) === now,
+            'activityOf: a stamped completed_at wins over created_at');
+        console.log('OK: activityOf (null · absent · stamped)');
+    }
+
     function checkRootMetaTip() {
         const now = Date.now();
         const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 9, created_at: now - 300000, completed_at: now - 299000 };
@@ -3402,6 +3425,9 @@
         const live = rootMeta(root, [root, { id: 'r3', root_run_id: 'r1', parent_run_id: 'r1', status: 'progress', created_at: now, completed_at: null }]);
         console.assert(live.includes('<span class="live">progress</span>') && live.includes('just now'),
             'runsMeta: a running tip breathes — amber .live token, just now');
+        const absent = rootMeta(root, [root, { id: 'r5', root_run_id: 'r1', parent_run_id: 'r1', status: 'progress', created_at: now }]);
+        console.assert(absent.includes('<span class="live">progress</span>') && absent.includes('just now'),
+            'runsMeta: an ABSENT completed_at (the real in-flight wire) captions the tip — the regression that blanked the whole list');
         const solo = rootMeta({ id: 'r4', root_run_id: 'r4', status: 'summarizing', created_at: now, completed_at: null },
             [{ id: 'r4', root_run_id: 'r4', status: 'summarizing', created_at: now, completed_at: null }]);
         console.assert(solo.includes('<span class="live">summarizing</span>'),

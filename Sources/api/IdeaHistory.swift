@@ -10,6 +10,8 @@ let stagedOutputFileName = "output.md"
 /// The ask's staged history — staged only once the ledger outgrows the window; the prompt names it for the agent to open at will.
 let stagedTrailFileName = "trail.md"
 let miniSubtaskWindow = 5
+/// The ask's "keep it moving" nudge rides only once the ledger holds this many micro-tasks — before that there is nothing to unstick.
+let keepMovingAt = 10
 private let outcomeScan = miniSubtaskWindow * 10
 private let outcomeIndent = "   "
 
@@ -148,7 +150,7 @@ func subtaskPrompt(text: String, steps: [Step], trailTotal: Int? = nil) -> Strin
     \(historyBlock(steps))
     \(trailClause(trailTotal))
     Kinds of micro-task to consider: identifying or standardizing components for later reuse; extending existing functionality; adding a UI element that may be needed in the future; improving  UX or creating shared UI components; implementing a reusable algorithm that is used from multiple hot paths; maintaining hot / critical code speed & resilience; hooking a dummy UI element to real business logic. Build on what the recorded outcomes show — never repeat work an outcome confirms as finished; continuing work an outcome leaves unfinished or failed is a valid next micro-task; so is a recommendation an outcome hands to another scope — take it up when it is the next logical unit of work.
-
+    \(keepMovingClause(trailTotal))
     Think of user's IDEA as final goal, achievable by hundreds of micro-tasks.
 
     Start small: no "evaluate the project overall" or "audit every page" tasks — pick one small, concrete piece of work (any, even hypothesized); more details about the project will naturally get uncovered during the micro-task execution itself.
@@ -174,6 +176,13 @@ private func trailClause(_ total: Int?) -> String {
     THE FULL TRAIL — all \(total) micro-tasks so far, oldest first, each beside its saved note or its bare verdict (absolute path at filesystem root, outside the working directory, read-only): @\(GraphStore.containerCtxDir)/\(stagedTrailFileName) — open it only when the window above leaves you unsure whether something was already done or tried.
 
     """
+}
+
+/// Nil or a young ledger leaves the prompt exactly as it was — the nudge carries its own opening line break, the blank line under it is the interpolation's own.
+private func keepMovingClause(_ total: Int?) -> String {
+    guard let total, total >= keepMovingAt else { return "" }
+    assert(total > miniSubtaskWindow, "a nudge-worthy ledger always stages the trail — the ask can open the whole history")
+    return "\nKEEP THE IDEA MOVING — this idea already has \(total) micro-tasks. Look at the recent steps: when they keep working one single issue for too long (e.g.: got stuck or dwelves into to deep into the details we dont really care), consider switching context and taking a different front of the idea instead of another attempt at the same one, if it is indeed stuck.\n"
 }
 
 /// The whole ledger as the ask's staged file — numbered by ledger position, so a window step and one it dropped never share a number.

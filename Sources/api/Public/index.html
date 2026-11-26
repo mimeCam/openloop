@@ -15,6 +15,7 @@
         <link rel="stylesheet" href="placeholder.css" />
         <link rel="stylesheet" href="runtimer.css" />
         <link rel="stylesheet" href="button.css" />
+        <link rel="stylesheet" href="cell.css" />
         <link rel="stylesheet" href="styles.css" />
         <link rel="stylesheet" href="countdown.css" />
         <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -158,6 +159,8 @@
             <div id="help-panel-content" class="help-panel-content"></div>
         </div>
         <div id="help-backdrop" class="help-backdrop"></div>
+        <!-- the ?sanity=1 suite's mirror — scripts/agent/_check_live.sh reads it from a --dump-dom -->
+        <pre id="sanity" hidden></pre>
         <!-- Local scripts at end of <body> (graph.html / workflow-log.html precedent): panel.js's sanity suite touches <body>, absent while <head> parses. -->
         <script src="lang.js"></script>
         <script src="countdown.js"></script>
@@ -168,6 +171,7 @@
         <script src="idealever.js"></script>
         <script src="runningbadge.js"></script>
         <script src="panel.js"></script>
+        <script src="sanity.js"></script>
         <script src="bubble.js"></script>
         <script src="app.js"></script>
     </body>

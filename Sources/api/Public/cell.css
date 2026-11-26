@@ -1,0 +1,52 @@
+/* cell.css — the one card cell: <div class="cell [cell--still|cell--flat] …"> — fill · hairline · corner · rest shadow · lift. */
+/* Link this sheet BEFORE the page's own <style> — equal specificity, the page wins; the still poses follow .cell:hover inside the sheet. */
+/* Rooms: this kit carries both scopes — .room-light pins styles.css :root (a twin, change both), .room-dark re-inks. Chrome only, by decision. */
+:root {
+    --cell-surface: var(--bg-secondary, #fff);
+    --cell-border: var(--border-light, rgba(0, 0, 0, 0.06));
+    --cell-radius: var(--radius-md, 10px);
+    --cell-shadow-rest: var(--shadow-sm, 0 2px 8px rgba(99, 102, 241, 0.06));
+    --cell-shadow-lift: var(--shadow-md, 0 4px 20px rgba(99, 102, 241, 0.08));
+    --cell-lift: -2px;
+    --cell-motion: var(--transition-fast, 0.15s ease);
+}
+/* ── the two rooms: a room answers fill · hairline · shadow, nothing else ── */
+.room-light {
+    --cell-surface: #fff;                                    /* = styles.css --bg-secondary */
+    --cell-border: rgba(0, 0, 0, 0.06);                      /* = --border-light */
+    --cell-shadow-rest: 0 2px 8px rgba(99, 102, 241, 0.06);  /* = --shadow-sm */
+    --cell-shadow-lift: 0 4px 20px rgba(99, 102, 241, 0.08); /* = --shadow-md */
+}
+.room-dark {
+    --cell-surface: #16181f;                                 /* = graph.html --bg-card */
+    --cell-border: rgba(255, 255, 255, 0.08);                /* = --border-card */
+    --cell-shadow-rest: 0 2px 8px rgba(0, 0, 0, 0.45);       /* black, never a colour: glow belongs to the beacon */
+    --cell-shadow-lift: 0 4px 20px rgba(0, 0, 0, 0.55);
+}
+
+.cell {
+    background: var(--cell-surface);
+    border: 1px solid var(--cell-border);
+    border-radius: var(--cell-radius);
+    box-shadow: var(--cell-shadow-rest);
+    transition: transform var(--cell-motion), box-shadow var(--cell-motion);
+}
+/* a lifted .cell is a containing block and a stacking context — a popover that must escape the card belongs outside it */
+.cell:hover {
+    transform: translateY(var(--cell-lift));
+    box-shadow: var(--cell-shadow-lift);
+}
+
+.cell--still,
+.cell--still:hover {
+    transform: none;
+    box-shadow: var(--cell-shadow-rest);
+}
+
+.cell--flat,
+.cell--flat:hover {
+    transform: none;
+    box-shadow: none;
+}
+
+/* TODO(kit): the lift is not wrapped in @media (hover: hover) and there is no prefers-reduced-motion block — each ships as its own commit. */

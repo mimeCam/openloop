@@ -6,6 +6,7 @@
     const IDEAS_LABEL = 'Ideas';
     const KIT_PILL_HEIGHT = '32px';
     const KIT_PILL_RADIUS = '999px';
+    const KIT_PILL_PHONE_FLOOR = 44; // idealever.css's ≤768px hit-area floor
     const chipTitle = `Refresh now · auto-refreshes every ${pollSeconds}s`;
     const chipFailTitle = `Couldn't refresh — retrying every ${pollSeconds}s`;
     const listEl = document.getElementById('ideasList');
@@ -137,41 +138,43 @@
 
     // MARK: card paint — every lane maps explicitly; Record<Lane,…> flags a gap at check time, assertLane at run time
     /** @typedef {'next'|'current'|'paused'|'done'|'rot'} Lane */
+    /** @typedef {{ classes: string, badge: string, ink: string[] }} LaneSpec */
 
-    /** @type {Record<Lane, string>} */
-    const LANE_CLASSES = {
-        next: 'idea-card idea-card--next',
-        current: 'idea-card idea-card--current',
-        paused: 'idea-card idea-card--paused',
-        done: 'idea-card idea-card--done',
-        rot: 'idea-card'
-    };
-    /** @type {Record<Lane, string>} */
-    const LANE_BADGES = {
-        next: '<span class="idea-slot-badge idea-slot-badge--next">UP NEXT</span>',
-        current: '<span class="idea-slot-badge idea-slot-badge--running"><span class="status-dot online"></span>RUNNING</span>',
-        paused: '<span class="idea-slot-badge idea-slot-badge--paused">⏸ PAUSED</span>',
-        done: '<span class="idea-slot-badge idea-slot-badge--done">✓ DONE</span>',
-        rot: ''
+    /** @type {Record<Lane, LaneSpec>} */
+    const LANES = {
+        next: {
+            classes: 'cell idea-card idea-card--next',
+            badge: '<span class="idea-slot-badge idea-slot-badge--next">UP NEXT</span>',
+            ink: ['background-color', 'border-left-color', 'border-left-width']
+        },
+        current: {
+            classes: 'cell idea-card idea-card--current',
+            badge: '<span class="idea-slot-badge idea-slot-badge--running"><span class="status-dot online"></span>RUNNING</span>',
+            ink: ['background-color', 'border-top-color', 'border-left-color', 'border-left-width', 'box-shadow']
+        },
+        paused: {
+            classes: 'cell cell--flat idea-card idea-card--paused',
+            badge: '<span class="idea-slot-badge idea-slot-badge--paused">⏸ PAUSED</span>',
+            ink: ['background-color']
+        },
+        done: {
+            classes: 'cell cell--flat idea-card idea-card--done',
+            badge: '<span class="idea-slot-badge idea-slot-badge--done">✓ DONE</span>',
+            ink: ['background-color', 'border-top-color', 'border-left-color', 'border-left-width']
+        },
+        rot: { classes: 'cell idea-card', badge: '', ink: [] }
     };
 
     /** @param {string} lane */
     function assertLane(lane) {
-        if (!Object.hasOwn(LANE_CLASSES, lane) || !Object.hasOwn(LANE_BADGES, lane)) {
-            throw new Error(`Unknown or unmapped idea lane: ${lane}`);
-        }
+        if (Object.hasOwn(LANES, lane)) return;
+        throw new Error(`Unknown or unmapped idea lane: ${lane}`);
     }
 
-    /** @param {Lane} lane */
-    function laneClass(lane) {
+    /** @param {string} lane @returns {LaneSpec} */
+    function laneSpec(lane) {
         assertLane(lane);
-        return LANE_CLASSES[lane];
-    }
-
-    /** @param {Lane} lane */
-    function badgeHtml(lane) {
-        assertLane(lane);
-        return LANE_BADGES[lane];
+        return LANES[/** @type {Lane} */ (lane)];
     }
 
     function wfChipHtml(idea) {
@@ -403,10 +406,11 @@
 
     function paintedCard(idea, lane) {
         const card = cardFor(idea);
-        card.className = laneClass(lane);
+        const spec = laneSpec(lane);
+        card.className = spec.classes;
         card.classList.toggle('idea-card--held', idea.held === true);
         paintSlot(card.querySelector('.idea-strip-slot'), stripHtml(idea, lane));
-        paintSlot(card.querySelector('.idea-card-meta-left'), badgeHtml(lane) + heldChipHtml(idea) + wfChipHtml(idea) + projectChipHtml(idea));
+        paintSlot(card.querySelector('.idea-card-meta-left'), spec.badge + heldChipHtml(idea) + wfChipHtml(idea) + projectChipHtml(idea));
         paintSlot(card.querySelector('.idea-card-date-slot'), dateSlotHtml(idea, lane));
         paintSlot(card.querySelector('.idea-trail-slot'), trailHtml(idea));
         const prevLane = card.dataset.lane;
@@ -664,8 +668,14 @@
         });
     }
 
-    // MARK: sanity checks — flip ISOLATED_RUN to true to run in DevTools (app.js convention)
+    // MARK: sanity checks — flip ISOLATED_RUN to true to run in DevTools, or open ?sanity=1 — the live gate's door (app.js convention)
     const ISOLATED_RUN = false;
+    const sanityRequested = new URLSearchParams(window.location.search).has('sanity');
+    const sanityDoorOpen = ISOLATED_RUN || sanityRequested;
+    /** @typedef {{ run: (checks: () => void | Promise<void>, makeStub: () => typeof fetch) => Promise<void>, verdictOf: (mirror: string) => { passed: true } | { passed: false, reason: string }, checkViewport: () => void, mode: () => 'phone' | 'desktop', mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, roomProbe: (props: string[], render: (host: HTMLElement) => Element[]) => RoomFaces, assertRoomSplit: (faces: RoomFaces, ink: string[]) => void, assertCardReads: (faces: RoomFaces, what: string) => void, assertLightPinTwin: (kitClass: string, props: string[]) => void, ROOMS: Room[] }} SanityKit */
+    /** @typedef {'light' | 'dark'} Room */
+    const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
+    if (!sanityKit) throw new Error('ideas: sanity.js failed to load — the mirror is required wiring, not an optional skin');
 
     /**
      * @typedef {object} FixtureIdea
@@ -875,7 +885,7 @@
             console.assert(host.firstChild === seatLine && host.children.length === 4,
                 'lanes: the short road — seat + UP NEXT + waiting cards, cards paint even without signposts');
             console.assert(host.children[1].classList.contains('idea-card--next'), 'lanes: the head card wears the next lane');
-            console.assert(host.children[2].className === 'idea-card' && host.children[3].className === 'idea-card',
+            console.assert(host.children[2].className === LANES.rot.classes && host.children[3].className === LANES.rot.classes,
                 'lanes: the waiting recruits paint as plain rot cards below the head');
             console.assert(!host.contains(hingeLine) && !host.contains(nextHinge) && !host.contains(waitingHinge),
                 'lanes: the short road shows no signposts');
@@ -1179,6 +1189,15 @@
         console.log('OK: checkTagCounts');
     }
 
+    /** @param {CSSStyleDeclaration} face */
+    function pillHeightOk(face) {
+        console.assert(face.height.endsWith('px'), `pillHeightOk: computed height is a px reading — read '${face.height}'`);
+        switch (sanityKit.mode()) {
+            case 'phone': return parseFloat(face.height) >= KIT_PILL_PHONE_FLOOR;
+            case 'desktop': return face.height === KIT_PILL_HEIGHT;
+        }
+    }
+
     function checkEnginePaint() {
         paintEngine(sanityFixture());
         console.assert(!engineBtn.hidden, 'engine: the seat paints visible');
@@ -1191,8 +1210,9 @@
         const playGlyph = engineBtn.querySelector('.idea-lever-glyph--play');
         console.assert(pauseGlyph instanceof Element && !pauseGlyph.hasAttribute('hidden') && playGlyph instanceof Element && playGlyph.hasAttribute('hidden'),
             'engine: the glyph pair rides the one component');
-        console.assert(getComputedStyle(engineBtn).height === KIT_PILL_HEIGHT && getComputedStyle(engineBtn).borderRadius === KIT_PILL_RADIUS,
-            'engine: the computed pill face is the kit\'s — no page skin survives');
+        const pillFace = getComputedStyle(need(engineBtn, 'engine seat'));
+        console.assert(pillHeightOk(pillFace) && pillFace.borderRadius === KIT_PILL_RADIUS,
+            'engine: the computed pill face is the kit\'s (32px, or the phone hit-area floor) — no page skin survives');
         const finishing = sanityRunningFixture();
         finishing.engine_paused = true;
         paintEngine(finishing);
@@ -1205,6 +1225,232 @@
         paintEngine(parked);
         console.assert(engineToggle.textContent === 'Ideas · paused', `engine: paused with no claim says paused — got ${engineToggle.textContent}`);
         console.log('OK: checkEnginePaint');
+    }
+
+    // MARK: the card chrome — cell.css's .cell; a lane paints INK only (the .btn contract, for cards)
+    const CELL_CLASS = 'cell';
+    const STILL_POSE_CLASS = `${CELL_CLASS}--still`;
+    const FLAT_POSE_CLASS = `${CELL_CLASS}--flat`;
+    const STILL_POSES = [`.${STILL_POSE_CLASS}:hover`, `.${FLAT_POSE_CLASS}:hover`];
+    const CELL_FACE = ['background-color', 'border-top-color', 'border-top-width', 'border-top-style',
+        'border-left-color', 'border-left-width', 'border-radius', 'box-shadow', 'transform'];
+    /** the kit's room tokens, read with the face so a hover-only token still has to re-ink */
+    const CELL_TOKENS = ['--cell-surface', '--cell-border', '--cell-shadow-rest', '--cell-shadow-lift'];
+    /** what a light may answer — a lane's own wash is page ink, declared in LANES[lane].ink */
+    const CELL_INK = ['background-color', 'border-top-color', 'border-left-color', 'box-shadow', ...CELL_TOKENS];
+    const CELL_PROPS = [...CELL_FACE, ...CELL_TOKENS];
+    const BARE_LANE = 'rot';
+    /** @typedef {Record<string, string>} Readings */
+    /** @typedef {{ canvas: string, nodes: Readings[] }} RoomFace */
+    /** @typedef {{ light: RoomFace, dark: RoomFace }} RoomFaces */
+    const KIT_SHEET = 'cell.css';
+    const INLINE_SHEET = '(inline)';
+    const CURRENT_LANE_RULE = '.idea-card--current';
+    const BEACON_REST = '--beacon-rest';
+    const BEACON_INK = '--beacon-ink';
+    const COLOUR_LITERAL = /#[0-9a-f]{3,8}|rgba?\(/i;
+    /** @type {Record<Lane, () => HTMLElement>} */
+    const LANE_SEATS = {
+        next: () => paintedCard({ ...sanityFixture().ideas[0], id: 'face-next' }, 'next'),
+        current: () => paintedCard({ ...sanityRunningFixture().current, id: 'face-current' }, 'current'),
+        paused: () => paintedCard({ ...sanityFixture().paused[0], id: 'face-paused' }, 'paused'),
+        done: () => paintedCard({ ...sanityDoneFixture().done[0], id: 'face-done' }, 'done'),
+        rot: () => paintedCard({ ...sanityFixture().ideas[1], id: 'face-rot' }, 'rot')
+    };
+
+    /** @param {LaneSpec} spec @returns {string} */
+    function kitClassesOf(spec) { return spec.classes.split(' ').filter(name => name === CELL_CLASS || name.startsWith(`${CELL_CLASS}--`)).join(' '); }
+
+    /** @param {Element} seat @param {string} classes @returns {HTMLElement} */
+    function bareKitBeside(seat, classes) {
+        const kit = document.createElement('div');
+        kit.className = classes;
+        seat.after(kit);
+        return kit;
+    }
+
+    /** @param {HTMLElement} host @param {HTMLElement} seat @param {Lane} lane @returns {HTMLElement[]} */
+    function seatAndKit(host, seat, lane) {
+        host.append(seat);
+        const kit = bareKitBeside(seat, kitClassesOf(laneSpec(lane)));
+        console.assert(seat.isConnected && kit.isConnected, 'cell faces: a detached seat reads empty strings — the drift would pass green');
+        return [seat, kit];
+    }
+
+    /** @param {HTMLElement} host @param {HTMLElement} seat @param {Lane} lane @returns {string[]} */
+    function cellDrift(host, seat, lane) {
+        const [node, kit] = seatAndKit(host, seat, lane);
+        const mine = getComputedStyle(node), want = getComputedStyle(kit);
+        const drift = CELL_FACE.filter(prop => mine.getPropertyValue(prop) !== want.getPropertyValue(prop));
+        kit.remove();
+        return drift.filter(prop => !LANES[lane].ink.includes(prop));
+    }
+
+    /** @param {HTMLElement} host @param {Lane} lane */
+    function assertLaneFace(host, lane) {
+        assertLane(lane);
+        const drift = cellDrift(host, LANE_SEATS[lane](), lane);
+        console.assert(drift.length === 0, `cell faces: the ${lane} lane drifts from the bare kit on ${drift.join(', ')}`);
+    }
+
+    function checkCellFaces() {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        for (const lane of Object.keys(LANES)) assertLaneFace(host, /** @type {Lane} */ (lane));
+        host.remove();
+        console.log('OK: checkCellFaces');
+    }
+
+    // MARK: the card's rooms — one card, two lights; a lane's own ink is excluded per room, never asked to re-ink
+    function checkCellRooms() {
+        const faces = roomFacesByLane();
+        for (const [lane, face] of Object.entries(faces)) assertLaneRooms(face, /** @type {Lane} */ (lane));
+        const bare = faces[BARE_LANE];
+        console.assert(bare !== undefined, `cell rooms: ${BARE_LANE} is a declared lane — the room's answer is read off it`);
+        if (bare === undefined) return;
+        sanityKit.assertRoomSplit(bare, CELL_INK);
+        sanityKit.assertCardReads(bare, `${BARE_LANE} lane`);
+        sanityKit.assertLightPinTwin(CELL_CLASS, CELL_PROPS);
+        console.log(`OK: cell rooms (${sanityKit.ROOMS.join(' · ')} — ${Object.keys(LANES).length} lanes · ${sanityKit.ROOMS.length} rooms)`);
+    }
+
+    /** @returns {Record<Lane, RoomFaces>} */
+    function roomFacesByLane() {
+        /** @type {Partial<Record<Lane, RoomFaces>>} */ const faces = {};
+        const lanes = /** @type {Lane[]} */ (Object.keys(LANES));
+        for (const lane of lanes) faces[lane] = probeOfLane(lane);
+        return /** @type {Record<Lane, RoomFaces>} */ (faces);
+    }
+
+    /** @param {Lane} lane @returns {RoomFaces} */
+    function probeOfLane(lane) {
+        return sanityKit.roomProbe(CELL_PROPS, host => seatAndKit(host, LANE_SEATS[lane](), lane));
+    }
+
+    /** @param {RoomFaces} face @param {Lane} lane */
+    function assertLaneRooms(face, lane) {
+        const ink = LANES[lane].ink;
+        for (const room of sanityKit.ROOMS) {
+            const [seat, kit] = face[room].nodes;
+            const answered = seat !== undefined && kit !== undefined;
+            console.assert(answered, `cell rooms: the ${lane} lane answered itself and the bare kit in the ${room} room`);
+            if (!answered) continue;
+            const drift = CELL_PROPS.filter(prop => !ink.includes(prop) && seat[prop] !== kit[prop]);
+            console.assert(drift.length === 0, `cell rooms: the ${lane} lane is the bare kit in the ${room} room — differs on ${drift.join(', ')}`);
+        }
+    }
+
+    function assertLaneClassesLeadWithKit() {
+        console.assert(Object.values(LANES).every(spec => spec.classes.startsWith(`${CELL_CLASS} `)),
+            'cell: every lane class leads with the kit class — paintedCard writes className wholesale');
+    }
+
+    /** @param {ReturnType<typeof sanityFixture>} fixture @param {(list: HTMLElement) => void} check */
+    function withPaintedQueue(fixture, check) {
+        const list = need(listEl, '#ideasList');
+        const savedHtml = list.innerHTML, savedPainted = painted;
+        paint(fixture);
+        try { check(list); } finally { list.innerHTML = savedHtml; painted = savedPainted; }
+    }
+
+    function assertPaintedCardsWearCell() {
+        withPaintedQueue(sanityFixture(), list => {
+            const cards = list.querySelectorAll('.idea-card');
+            console.assert(cards.length > 0 && [...cards].every(card => card.classList.contains(CELL_CLASS)),
+                `cell: a painted queue keeps the kit class on all ${cards.length} cards — the repaint never wipes it`);
+        });
+    }
+
+    function assertSettledCardsWearFlatPose() {
+        withPaintedQueue(sanityDoneFixture(), list => {
+            const settled = list.querySelectorAll('.idea-card--paused, .idea-card--done');
+            console.assert(settled.length > 0 && [...settled].every(card => card.classList.contains(FLAT_POSE_CLASS)),
+                `cell: every parked or finished card wears the kit's flat pose — the repaint never wipes it (${settled.length} settled)`);
+        });
+    }
+
+    /** @returns {string[]} */
+    function sheetOrder() {
+        return [...document.styleSheets].map(sheet => {
+            const node = sheet.ownerNode;
+            return node instanceof HTMLLinkElement ? node.href.slice(node.href.lastIndexOf('/') + 1) : INLINE_SHEET;
+        });
+    }
+
+    function assertKitSheetLoadsFirst() {
+        const order = sheetOrder();
+        const kit = order.indexOf(KIT_SHEET);
+        console.assert(kit !== -1 && kit < order.indexOf(INLINE_SHEET),
+            `cell: ${KIT_SHEET} loads before the page's own <style> — the page's ink wins by source order (got ${order.join(' → ')})`);
+    }
+
+    /** @returns {CSSStyleRule[]} */
+    function inlineRules() {
+        const sheet = [...document.styleSheets].find(s => s.ownerNode instanceof HTMLStyleElement);
+        if (!sheet) throw new Error('cell: the page\'s inline <style> was not found — the scan would read nothing and pass green');
+        return [...sheet.cssRules].map(rule => /** @type {CSSStyleRule} */ (rule)).filter(rule => Boolean(rule.selectorText));
+    }
+
+    /** @param {string} file @returns {CSSStyleRule[] | null} */
+    function linkedRules(file) {
+        const sheet = [...document.styleSheets].find(s => s.ownerNode instanceof HTMLLinkElement && s.ownerNode.href.endsWith(file));
+        if (!sheet) throw new Error(`cell: ${file} is not linked — the page lost a kit sheet`);
+        try {
+            return [...sheet.cssRules].map(rule => /** @type {CSSStyleRule} */ (rule)).filter(rule => Boolean(rule.selectorText));
+        } catch (error) {
+            if (error instanceof DOMException) return null;
+            throw error;
+        }
+    }
+
+    /** @param {CSSStyleRule} rule @returns {string[]} */
+    function selectorsOf(rule) { return rule.selectorText.split(',').map(s => s.trim()); }
+
+    /** @param {CSSStyleRule[]} sheet @returns {CSSStyleRule[]} */
+    function hoverInkRules(sheet) {
+        return sheet.filter(rule => selectorsOf(rule).some(s => s.includes(':hover'))
+            && [...rule.style].some(prop => prop === 'transform' || prop === 'box-shadow'));
+    }
+
+    /** @param {CSSStyleRule[]} sheet @returns {CSSStyleRule[]} */
+    function stillRules(sheet) {
+        return sheet.filter(rule => selectorsOf(rule).some(s => s.includes(':hover')) && rule.style.transform === 'none');
+    }
+
+    /** @param {CSSStyleRule[]} kit */
+    function assertKitDeclaresStillPoses(kit) {
+        const poses = stillRules(kit).map(selectorsOf);
+        console.assert(STILL_POSES.every(pose => poses.some(parts => parts.includes(pose))),
+            `cell: the kit declares both still poses — got ${poses.flat().join(' | ') || 'no :hover rule declaring transform: none'}`);
+    }
+
+    function assertStillPoses() {
+        console.assert(hoverInkRules(inlineRules()).length === 0,
+            'cell: the page sheet declares no transform or box-shadow inside a :hover rule — the lift is the kit\'s, never the page\'s');
+        const kit = linkedRules(KIT_SHEET);
+        if (kit === null) { console.log('SKIP: the still poses — this engine refuses a linked sheet\'s cssRules (file://)'); return; }
+        assertKitDeclaresStillPoses(kit);
+    }
+
+    function assertBeaconMirror() {
+        const lane = inlineRules().find(rule => rule.selectorText === CURRENT_LANE_RULE);
+        if (lane === undefined) throw new Error(`cell: the ${CURRENT_LANE_RULE} lane rule is missing — the beacon mirror scan would read nothing`);
+        const declared = lane.style.getPropertyValue(BEACON_REST);
+        const shadow = lane.style.getPropertyValue('box-shadow');
+        const ownInk = lane.style.cssText;
+        const restShadow = `var(${BEACON_REST})`;
+        console.assert(declared.includes(BEACON_INK) && shadow === restShadow && !COLOUR_LITERAL.test(ownInk),
+            `cell: the RUNNING card wears the beacon's ink and no colour of its own — its rest shadow rides ${BEACON_REST}, the pulse swaps no layer`);
+    }
+
+    function checkCellContract() {
+        assertLaneClassesLeadWithKit();
+        assertPaintedCardsWearCell();
+        assertSettledCardsWearFlatPose();
+        assertKitSheetLoadsFirst();
+        assertStillPoses();
+        assertBeaconMirror();
+        console.log('OK: checkCellContract');
     }
 
     /** @returns {{ tick: (n: number) => void, restore: () => void }} */
@@ -1271,35 +1517,85 @@
         console.log('OK: checkToggleResets');
     }
 
-    async function runSanityChecks() {
-        checkWireGate();
-        checkFailedStepPaint();
-        checkOutcomePaint();
-        checkLaneSplit();
-        checkZonePaint();
-        checkQueuePaint();
-        checkCardPaint();
-        checkBeaconOnCurrentEntry();
-        checkRunningPaint();
-        checkStateButtons();
-        checkHeldPaint();
-        checkDonePaint();
-        checkTrail();
-        checkSettledLanes();
-        checkSingleStepLedger();
-        checkSubtaskEscaping();
-        checkStillPoll();
-        checkDrawerSurvivesPoll();
-        checkToggleRepaint();
-        checkTagCounts();
-        checkEnginePaint();
-        await checkCountdownWiring();
-        await checkToggleResets();
-        console.log('All ideas-queue sanity checks passed.');
+    // in run order — awaited one by one
+    const SANITY_CHECKS = [
+        checkWireGate, checkFailedStepPaint, checkOutcomePaint, checkLaneSplit, checkZonePaint, checkQueuePaint,
+        checkCardPaint, checkBeaconOnCurrentEntry, checkRunningPaint, checkStateButtons, checkHeldPaint, checkDonePaint,
+        checkTrail, checkSettledLanes, checkSingleStepLedger, checkSubtaskEscaping, checkStillPoll, checkDrawerSurvivesPoll,
+        checkToggleRepaint, checkTagCounts, checkEnginePaint, checkCellFaces, checkCellRooms, checkCellContract,
+        checkCountdownWiring, checkToggleResets,
+    ];
+
+    async function sanityCheckList() {
+        console.assert(SANITY_CHECKS.every(check => typeof check === 'function'), 'sanity: SANITY_CHECKS carries runnable checks only');
+        sanityKit.checkViewport();
+        for (const check of SANITY_CHECKS) await check();
     }
 
+    // MARK: the door's face — the mirror is the only source of truth
+    const SANITY_TITLE = 'Self-check';
+    const SANITY_HINT = 'Hermetic — no network.';
+    const SANITY_CHIP_TITLE = 'Self-check — no polling';
+    const SANITY_PASS_TITLE = 'All checks passed';
+    const SANITY_FAIL_TITLE = 'Self-check failed';
+    const APP_NAME = 'openloop';
+
+    /** @returns {string} */
+    function sanityCadence() { return `sanity · ${window.innerWidth}px · ${sanityKit.mode()}`; }
+
+    /** @param {string} state */
+    function restSanityChrome(state) {
+        need(chipBtn, 'chip').title = SANITY_CHIP_TITLE;
+        need(engineBtn, 'engine seat').hidden = true;
+        need(tagEl, 'queue tag').textContent = state;
+        document.title = `${state} · ${APP_NAME}`;
+    }
+
+    /** @param {string} title @param {string} [reason] */
+    function paintSanityPose(title, reason) {
+        const chrome = { title, hints: [SANITY_HINT], cadence: sanityCadence() };
+        const html = placeholderModule.html(reason === undefined
+            ? { pose: 'loading', ...chrome }
+            : { pose: 'fail', ...chrome, msg: reason });
+        console.assert(typeof html === 'string' && html !== '', 'sanity: the placeholder kit paints markup, never nothing');
+        need(listEl, 'queue list').innerHTML = html;
+    }
+
+    function paintSanityVerdict() {
+        const mirror = sanityKit.mustFind(document, '#sanity', 'sanity').textContent;
+        if (mirror === null) throw new Error('sanity: #sanity carries no text — the mirror never wrote, so there is no verdict to read');
+        const verdict = sanityKit.verdictOf(mirror);
+        console.assert(verdict.passed || typeof verdict.reason === 'string', 'sanity: a failed verdict names its wound');
+        if (verdict.passed) { paintSanityPose(SANITY_PASS_TITLE); restSanityChrome(SANITY_PASS_TITLE); return; }
+        paintSanityFailure(verdict.reason);
+    }
+
+    /** @param {string} reason */
+    function paintSanityFailure(reason) {
+        paintSanityPose(SANITY_FAIL_TITLE, reason);
+        restSanityChrome(SANITY_FAIL_TITLE);
+    }
+
+    /** @returns {typeof fetch} */
+    function hermeticFetch() {
+        return /** @type {typeof fetch} */ (/** @type {unknown} */ ((/** @type {RequestInfo | URL} */ url) => Promise.resolve({
+            ok: true, status: 200, json: async () => (String(url).includes('/engine') ? { paused: false } : sanityFixture())
+        })));
+    }
+
+    async function runSanityChecks() {
+        restSanityChrome(SANITY_TITLE);
+        paintSanityPose(SANITY_TITLE);
+        try { await sanityKit.run(sanityCheckList, hermeticFetch); }
+        catch (error) {
+            paintSanityFailure(`A check threw — ${error instanceof Error ? error.message : String(error)}`);
+            throw error;
+        }
+        paintSanityVerdict();
+    }
+
+    if (sanityDoorOpen) { runSanityChecks(); return; }
     startPolling();
     paintLoading();
     refresh();
-    if (ISOLATED_RUN) runSanityChecks();
 })();
