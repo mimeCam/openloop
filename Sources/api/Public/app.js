@@ -292,26 +292,25 @@ document.addEventListener('DOMContentLoaded', function() {
             const response = await fetch('/api/instances');
             const data = await response.json();
 
-            console.assert(Array.isArray(data.instances), 'fetchInstances: .instances is contract-guaranteed (InstanceListResponse)');
-            updateNotifBubble(data.instances || []);
+            assertContract(Array.isArray(data.instances), 'fetchInstances: .instances is contract-guaranteed (InstanceListResponse)');
+            updateNotifBubble(data.instances);
             runningBadge.update(data.instances);
             mountFleetSeat(fleetSeat, seatEpochMs(data.instances)); // same payload, same poll — the seat is the badge's how-long twin
 
             // Always render through the tree — it owns the empty state AND
             // the create-global cell, so the share is offerable even when no
             // instance exists at all.
-            const tree = buildTreeFromPaths(data.instances || []);
+            const tree = buildTreeFromPaths(data.instances);
             await Promise.all(tree.instances.map(instance => fetchPersonaCount(instance.fullPath)));
             await Promise.all(tree.instances.map(instance => fetchWorkflowCount(instance.fullPath)));
             renderTree(tree);
             countdownChip.reset();
         } catch (error) {
-            console.error('Failed to fetch instances:', error);
-            console.error('Error details:', error.message, error.stack);
+            const reason = error instanceof Error ? error.message : String(error);
+            console.error('Failed to fetch instances:', reason);
             countdownChip.fail();
             if (!isAutoRefresh) {
                 // msg passes raw — the kit escapes it once; a non-Error throw still states its reason
-                const reason = error instanceof Error ? error.message : String(error);
                 content.innerHTML = placeholderModule.html({ pose: 'fail', title: 'Failed to load instances', msg: reason, action: { label: 'Retry' } });
                 content.querySelector('.placeholder-action').addEventListener('click', () => fetchInstances(false));
             }
@@ -404,6 +403,9 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     };
 
+    /** @param {boolean | null | undefined} value @returns {boolean | null} */
+    function optionalFlag(value) { return value === undefined ? null : value; }
+
     function buildTreeFromPaths(instancesData) {
         // Build a map of path -> parentPath from API data
         const parentMap = {};
@@ -460,8 +462,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 depth: depth,
                 rootPath: rootPath,
                 parentPath: parentMap[path] || null,
-                configEnabled: instanceData.configEnabled ?? null,
-                processRunning: instanceData.processRunning ?? null
+                configEnabled: optionalFlag(instanceData.configEnabled),
+                processRunning: optionalFlag(instanceData.processRunning)
             };
         });
 
@@ -523,54 +525,101 @@ document.addEventListener('DOMContentLoaded', function() {
         };
     }
 
-    function renderTree(tree) {
-        // Group instances into family wrappers for the carpet background
-        let html = '';
-        let currentRoot = null;
-        let familyInstances = [];
+    // MARK: the tree's one write
+    /** @typedef {{ path: string, start: number, end: number, pickerOpen: boolean }} IdeaSeat */
+    /** @typedef {{ fullPath: string, rootPath: string, expanded?: boolean }} TreeNode */
+    /** @typedef {{ instances: TreeNode[], globalShareMissing: boolean }} InstanceTree */
 
-        if (tree.instances.length === 0) {
-            html += placeholderModule.html({ pose: 'empty', title: 'No instances found', hints: [launchHint] });
-        }
+    /** @param {ParentNode} scope @returns {IdeaSeat | null} */
+    function captureIdeaSeat(scope) {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLTextAreaElement) || !active.classList.contains('idea-text')) return null;
+        const cap = active.closest('.idea-capture');
+        assertContract(cap instanceof HTMLElement, 'captureIdeaSeat: an .idea-text always sits inside an .idea-capture');
+        if (!scope.contains(cap)) return null;
+        return { path: ideaPathOf(cap), start: active.selectionStart, end: active.selectionEnd, pickerOpen: cap.querySelector('.idea-picker.open') !== null };
+    }
 
-        function flushFamily() {
-            if (familyInstances.length === 0) return;
-            const hue = getInstanceHue(familyInstances[0].fullPath, familyInstances[0].rootPath);
-            html += `<div class="instance-family" style="--hue:${hue}">`;
-            familyInstances.forEach(inst => {
-                html += renderInstanceNode(inst);
-            });
-            html += `</div>`;
-        }
+    /** @param {IdeaSeat} seat @param {ParentNode} scope */
+    function restoreIdeaSeat(seat, scope) {
+        const cap = scope.querySelector(`.idea-capture[data-instance-path="${CSS.escape(seat.path)}"]`);
+        if (!(cap instanceof HTMLElement)) return;
+        const text = cap.querySelector('.idea-text');
+        if (!(text instanceof HTMLTextAreaElement)) return;
+        text.focus({ preventScroll: true });
+        text.setSelectionRange(seat.start, seat.end);
+        if (seat.pickerOpen) reopenIdeaPicker(cap);
+    }
 
-        tree.instances.forEach(instance => {
-            if (instance.rootPath !== currentRoot) {
-                flushFamily();
-                currentRoot = instance.rootPath;
-                familyInstances = [];
-            }
-            familyInstances.push(instance);
+    /** @param {ParentNode} scope */
+    function reopenIdeaPicker(scope) {
+        const picker = scope.querySelector('.idea-picker');
+        if (picker === null) return;
+        openIdeaPicker(picker);
+    }
+
+    /** @param {ParentNode} scope */
+    function markRestoredComposers(scope) {
+        scope.querySelectorAll('.idea-capture.open').forEach(cap => cap.classList.add('restored'));
+    }
+
+    /** @param {string} html @param {HTMLElement} [scope] */
+    function replaceTree(html, scope) {
+        assertContract(typeof html === 'string', 'replaceTree: the tree write takes markup');
+        const tree = scope === undefined ? content : scope;
+        assertContract(tree instanceof HTMLElement, 'replaceTree: the tree needs a scope — #content or the suite\'s host');
+        const seat = captureIdeaSeat(tree);
+        tree.innerHTML = html;
+        markRestoredComposers(tree);
+        if (seat) restoreIdeaSeat(seat, tree);
+    }
+
+    /** @param {TreeNode[]} family */
+    function familyHtml(family) {
+        assertContract(family.length > 0, 'familyHtml: a family is never empty — familiesHtml pushes one root per family');
+        const hue = getInstanceHue(family[0].fullPath, family[0].rootPath);
+        return `<div class="instance-family" style="--hue:${hue}">${family.map(renderInstanceNode).join('')}</div>`;
+    }
+
+    // Group instances into family wrappers for the carpet background
+    /** @param {TreeNode[]} instances */
+    function familiesHtml(instances) {
+        assertContract(Array.isArray(instances), 'familiesHtml: the tree hands a list of instances');
+        /** @type {TreeNode[][]} */ const families = [];
+        instances.forEach(instance => {
+            const last = families[families.length - 1];
+            if (!last || last[0].rootPath !== instance.rootPath) families.push([instance]);
+            else last.push(instance);
         });
-        flushFamily();
+        return families.map(familyHtml).join('');
+    }
 
-        // LAST cell: when no worker is registered at the share, offer to
-        // create it — the created instance then takes this last slot itself.
-        if (tree.globalShareMissing) html += renderCreateGlobalCell();
+    // LAST cell: no worker at the share — offer to create it; the created instance takes that slot
+    /** @param {InstanceTree} tree */
+    function renderTreeHtml(tree) {
+        assertContract(Array.isArray(tree.instances), 'renderTreeHtml: the tree carries its instance list');
+        const cells = tree.instances.length === 0
+            ? placeholderModule.html({ pose: 'empty', title: 'No instances found', hints: [launchHint] })
+            : familiesHtml(tree.instances);
+        const tail = tree.globalShareMissing ? renderCreateGlobalCell() : '';
+        return `<div class="tree-container" role="tree" aria-label="Instance tree">
+            <div class="instances-list">${cells}${tail}</div>
+        </div>`;
+    }
 
-        content.innerHTML = `
-            <div class="tree-container" role="tree" aria-label="Instance tree">
-                <div class="instances-list">
-                    ${html}
-                </div>
-            </div>
-        `;
-
+    /** @param {InstanceTree} tree */
+    function reloadExpanded(tree) {
+        assertContract(Array.isArray(tree.instances), 'reloadExpanded: the tree carries its instance list');
         tree.instances.filter(i => i.expanded).forEach(instance => {
             const node = document.querySelector(`.instance-node[data-path="${CSS.escape(instance.fullPath)}"]`);
-            if (node) {
-                loadManualWorkflowsForInstance(instance.fullPath, node);
-            }
+            if (node) loadManualWorkflowsForInstance(instance.fullPath, node);
         });
+    }
+
+    /** @param {InstanceTree} tree */
+    function renderTree(tree) {
+        replaceTree(renderTreeHtml(tree));
+        reloadExpanded(tree);
     }
 
     function formatPath(path, parentPath) {
@@ -1551,8 +1600,30 @@ document.addEventListener('DOMContentLoaded', function() {
     // ── Ideas capture (stage 1 — "the napkin") ─────────────────────────────
     const ideaBulbSvg = `<svg class="idea-bulb" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg>`;
     const ideaSavedPulseMs = 2400;
-    let ideaDrafts = {};    // instance path → { text, workflowId } — saved only with a workflow choice; survives the 30s grid re-render
-    let ideaWorkflows = {}; // instance path → own workflows (undefined = not fetched yet)
+    /** @typedef {{ text: string, workflowId: string }} IdeaDraft */
+    /** @typedef {{ id: string, name: string, desc?: string }} IdeaWorkflow */
+    /** @type {Map<string, IdeaDraft>} */
+    const ideaDrafts = new Map();
+    /** @type {Map<string, IdeaWorkflow[]>} */
+    const ideaWorkflows = new Map();
+    const NO_IDEA_DRAFT = Object.freeze({ text: '', workflowId: '' });
+    const NO_WORKFLOW_ID = '';
+
+    /** @param {string} path @returns {'none' | 'editing'} */
+    function ideaStateOf(path) {
+        assertContract(typeof path === 'string' && path !== '', 'ideaStateOf: the map is keyed by a non-empty instance path');
+        return ideaDrafts.has(path) ? 'editing' : 'none';
+    }
+
+    /** @param {string} path @returns {IdeaDraft} */
+    function ideaDraftOf(path) {
+        const draft = ideaDrafts.get(path);
+        assertContract(draft !== undefined, `ideaDraftOf: '${path}' is editing but carries no draft — presence is the state`);
+        return draft;
+    }
+
+    /** @returns {IdeaDraft} */
+    function emptyIdeaDraft() { return { text: '', workflowId: '' }; }
 
     // MARK: ideas lever
     /** @typedef {{ html: (o: object) => string, mount: (el: HTMLElement, o: object) => { update: (s: { held: boolean }) => void, button: HTMLButtonElement }, nextAction: (btn: HTMLButtonElement) => string, alertText: (action: string, scope: string, reason: string) => string }} IdeaLeverGlobal */
@@ -1562,11 +1633,12 @@ document.addEventListener('DOMContentLoaded', function() {
     const KIT_PILL_HEIGHT = '32px';
     const KIT_PILL_RADIUS = '999px';
     const KIT_PILL_BORDER = '1px';
-    const KIT_PILL_PHONE_FLOOR = 44; // idealever.css's ≤768px hit-area floor
+    const KIT_PILL_PHONE_FLOOR = 44;
     const KIT_BULB_WIDTH = '14px';
     const projectLeverOpts = { scope: 'project', label: IDEAS_LABEL };
 
-    function assertIdeas(condition, message) {
+    /** @param {unknown} condition @param {string} message @returns {asserts condition} */
+    function assertContract(condition, message) {
         if (!condition) throw new Error(message);
     }
 
@@ -1579,18 +1651,19 @@ document.addEventListener('DOMContentLoaded', function() {
         return action === undefined ? base : `${base}/${action}`;
     }
 
+    // statusText is empty over HTTP/2 — carry the server's own "reason"
     async function responseReason(response) {
         const fallback = `Server responded ${response.status}`;
         try {
             const body = await response.json();
             return body && body.reason ? body.reason : fallback;
-        } catch {
+        } catch { // non-JSON body
             return fallback;
         }
     }
 
     function getIdeasControlHtml(instance) {
-        assertIdeas(typeof instance.fullPath === 'string' && instance.fullPath !== '',
+        assertContract(typeof instance.fullPath === 'string' && instance.fullPath !== '',
             'getIdeasControlHtml: instance.fullPath is required — the lever POSTs and deep-links ride it (InstanceListResponse)');
         return ideaLever.html({
             ...projectLeverOpts, queue: instance.fullPath, held: instance.ideasPaused === true,
@@ -1600,14 +1673,14 @@ document.addEventListener('DOMContentLoaded', function() {
 
     async function refreshProjectIdeas(btn) {
         const instancePath = btn.dataset.instancePath;
-        assertIdeas(instancePath !== undefined, 'refreshProjectIdeas: data-instance-path is missing — getIdeasControlHtml paints it');
+        assertContract(instancePath !== undefined, 'refreshProjectIdeas: data-instance-path is missing — getIdeasControlHtml paints it');
         const seat = btn.closest('.idea-lever');
-        assertIdeas(seat instanceof HTMLElement, 'app: the ideas lever must sit inside its own control root');
+        assertContract(seat instanceof HTMLElement, 'app: the ideas lever must sit inside its own control root');
         try {
             const response = await fetch(projectIdeasPath(instancePath));
-            assertIdeas(response.ok, `project engine state unavailable (${response.status})`);
+            assertContract(response.ok, `project engine state unavailable (${response.status})`);
             const data = await response.json();
-            assertIdeas(typeof data.paused === 'boolean', 'malformed project engine state');
+            assertContract(typeof data.paused === 'boolean', 'malformed project engine state');
             ideaLever.mount(seat, { ...projectLeverOpts, queue: instancePath }).update({ held: data.paused });
         } catch (e) {
             console.warn('app: project ideas state refresh failed — keeping the last paint; the 30s cycle retries', e);
@@ -1616,7 +1689,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     async function toggleProjectIdeas(btn) {
         const instancePath = btn.dataset.instancePath;
-        assertIdeas(instancePath !== undefined, 'toggleProjectIdeas: data-instance-path is missing — getIdeasControlHtml paints it');
+        assertContract(instancePath !== undefined, 'toggleProjectIdeas: data-instance-path is missing — getIdeasControlHtml paints it');
         if (btn.disabled) return;
         btn.disabled = true;
         const action = ideaLever.nextAction(btn);
@@ -1632,10 +1705,20 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function ideaCaptureRowHtml(path) {
-        const draft = ideaDrafts[path];
-        return `<div class="idea-capture${draft?.text ? ' open' : ''}" data-instance-path="${esc(path)}">
-            ${ideaBulbSvg}<textarea class="idea-text" rows="2" placeholder="Type a raw idea…" aria-label="Raw idea for ${esc(path)}">${esc(draft?.text ?? '')}</textarea>
-            <div class="idea-actions">${ideaWorkflowPickerHtml(path, draft?.workflowId)}${ideaSubmitBtnHtml(path)}</div>
+        const state = ideaStateOf(path);
+        switch (state) {
+            case 'none': return ideaRowHtml(path, NO_IDEA_DRAFT, false);
+            case 'editing': return ideaRowHtml(path, ideaDraftOf(path), true);
+        }
+        throw new Error(`ideaCaptureRowHtml: unhandled idea state '${state}'`);
+    }
+
+    /** @param {string} path @param {IdeaDraft} draft @param {boolean} open */
+    function ideaRowHtml(path, draft, open) {
+        assertContract(typeof draft.text === 'string' && typeof draft.workflowId === 'string', 'ideaRowHtml: a draft carries text + workflowId strings');
+        return `<div class="idea-capture${open ? ' open' : ''}" data-instance-path="${esc(path)}">
+            ${ideaBulbSvg}<textarea class="idea-text" rows="2" placeholder="Type a raw idea…" aria-label="Raw idea for ${esc(path)}">${esc(draft.text)}</textarea>
+            <div class="idea-actions">${ideaWorkflowPickerHtml(path, draft.workflowId)}${ideaSubmitBtnHtml(path)}</div>
             <span class="idea-saved-note" aria-live="polite">✓ Queued</span>
             <div class="idea-error" hidden></div>
         </div>`;
@@ -1643,10 +1726,12 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function ideaPickerLabelHtml(selected) {
         if (!selected) return '<span class="idea-picker-placeholder">Workflow…</span>';
+        assertContract(typeof selected.id === 'string' && typeof selected.name === 'string', 'ideaPickerLabelHtml: a selected workflow carries id + name strings');
         return `<span class="wf-id-chip">[${esc(selected.id)}]</span> ${esc(selected.name)}`;
     }
 
     function ideaWorkflowItemHtml(w, selectedId) {
+        assertContract(typeof w.id === 'string' && typeof w.name === 'string', 'ideaWorkflowItemHtml: a workflow carries id + name strings');
         const on = w.id === selectedId;
         return `<div class="idea-picker-item${on ? ' selected' : ''}" role="option" aria-selected="${on}"
             data-workflow-id="${esc(w.id)}" tabindex="-1">
@@ -1656,143 +1741,247 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function ideaWorkflowPickerHtml(path, selectedId) {
-        const known = ideaWorkflows[path];
-        if (known !== undefined && known.length === 0) {
-            return `<span class="idea-no-workflows">No workflows yet — expand this project and add one first.</span>`;
-        }
-        const list = known ?? []; // undefined = not fetched yet → empty listbox; openIdeaComposer's fetch re-renders it
+        const known = ideaWorkflows.get(path);
+        if (known === undefined) return ideaPickerHtml(selectedId, []);
+        if (known.length === 0) return noWorkflowsHtml();
+        return ideaPickerHtml(selectedId, known);
+    }
+
+    function noWorkflowsHtml() {
+        return '<span class="idea-no-workflows">No workflows yet — expand this project and add one first.</span>';
+    }
+
+    function ideaPickerHtml(selectedId, list) {
+        assertContract(Array.isArray(list), 'ideaPickerHtml: the list is an array');
         const selected = list.find(w => w.id === selectedId);
-        const items = list.map(w => ideaWorkflowItemHtml(w, selectedId)).join('');
-        return `<div class="idea-picker" data-value="${esc(selected?.id ?? '')}">
-            <button type="button" class="idea-picker-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Workflow to run for this idea">
-                <span class="idea-picker-label">${ideaPickerLabelHtml(selected)}</span>
-                <svg class="idea-picker-chevron" width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-            <div class="idea-picker-menu" role="listbox" aria-label="This project's workflows">${items}</div>
+        const value = selected === undefined ? NO_WORKFLOW_ID : selected.id;
+        return `<div class="idea-picker" data-value="${esc(value)}">${ideaPickerTriggerHtml(selected)}
+            <div class="idea-picker-menu" role="listbox" aria-label="This project's workflows">${list.map(w => ideaWorkflowItemHtml(w, selectedId)).join('')}</div>
         </div>`;
     }
 
+    function ideaPickerTriggerHtml(selected) {
+        return `<button type="button" class="idea-picker-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Workflow to run for this idea">
+            <span class="idea-picker-label">${ideaPickerLabelHtml(selected)}</span>
+            <svg class="idea-picker-chevron" width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>`;
+    }
+
     function ideaPickerValue(cap) {
-        // no picker on the row (the no-workflows note) = no choice — the gate stays closed
-        return cap.querySelector('.idea-picker')?.dataset.value ?? '';
+        const picker = cap.querySelector('.idea-picker');
+        if (picker === null) return NO_WORKFLOW_ID;
+        const value = picker.dataset.value;
+        assertContract(typeof value === 'string', 'ideaPickerValue: a painted picker always carries data-value');
+        return value;
+    }
+
+    /** @param {HTMLElement} picker @returns {HTMLElement} */
+    function ideaPickerTriggerOf(picker) {
+        const trigger = picker.querySelector('.idea-picker-trigger');
+        assertContract(trigger instanceof HTMLElement, 'ideaPickerTriggerOf: the picker markup always carries its trigger');
+        return trigger;
+    }
+
+    /** @param {HTMLElement} picker @returns {HTMLElement} */
+    function ideaPickerLabelOf(picker) {
+        const label = picker.querySelector('.idea-picker-label');
+        assertContract(label instanceof HTMLElement, 'ideaPickerLabelOf: the picker markup always carries its label');
+        return label;
+    }
+
+    function openIdeaPicker(picker) {
+        assertContract(picker instanceof HTMLElement, 'openIdeaPicker: the row carries a picker — a no-workflows row cannot open one');
+        picker.classList.add('open');
+        ideaPickerTriggerOf(picker).setAttribute('aria-expanded', 'true');
     }
 
     function toggleIdeaPicker(picker) {
-        const open = picker.classList.toggle('open');
-        picker.querySelector('.idea-picker-trigger')?.setAttribute('aria-expanded', String(open));
-        // the list grows the page downward — show it when it opens below the fold (jsdom has no scrollIntoView)
-        if (open) picker.querySelector('.idea-picker-menu')?.scrollIntoView?.({ block: 'nearest' });
+        const open = !picker.classList.contains('open');
+        if (open) openIdeaPicker(picker); else closeIdeaPicker(picker);
+        if (open) scrollIdeaMenuIntoView(picker);
+    }
+
+    function scrollIdeaMenuIntoView(picker) {
+        const menu = picker.querySelector('.idea-picker-menu');
+        if (menu && menu.scrollIntoView) menu.scrollIntoView({ block: 'nearest' }); // jsdom has no scrollIntoView
     }
 
     function closeIdeaPicker(picker) {
         picker.classList.remove('open');
-        picker.querySelector('.idea-picker-trigger')?.setAttribute('aria-expanded', 'false');
+        ideaPickerTriggerOf(picker).setAttribute('aria-expanded', 'false');
     }
 
     function markIdeaPickerChoice(picker) {
+        const value = picker.dataset.value;
+        assertContract(typeof value === 'string', 'markIdeaPickerChoice: a painted picker always carries data-value');
         picker.querySelectorAll('.idea-picker-item').forEach(i => {
-            const on = i.dataset.workflowId === picker.dataset.value;
+            const on = i.dataset.workflowId === value;
             i.classList.toggle('selected', on);
             i.setAttribute('aria-selected', String(on));
         });
     }
 
     function pickIdeaWorkflow(item) {
-        const cap = item.closest('.idea-capture');
-        const picker = item.closest('.idea-picker');
-        // menu items render only from ideaWorkflows[path] — a click implies the list exists
-        const wf = ideaWorkflows[cap.dataset.instancePath].find(w => w.id === item.dataset.workflowId);
+        const cap = ideaCapOf(item);
+        const picker = ideaPickerOf(item);
+        paintIdeaChoice(picker, chosenWorkflow(cap, item));
+        commitIdeaDraft(item);
+        ideaPickerTriggerOf(picker).focus();
+    }
+
+    /** @param {HTMLElement} cap @param {HTMLElement} item */
+    function chosenWorkflow(cap, item) {
+        const list = ideaWorkflows.get(ideaPathOf(cap));
+        assertContract(list !== undefined, 'pickIdeaWorkflow: a menu item implies the list was fetched — the cache missed');
+        const wf = list.find(w => w.id === item.dataset.workflowId);
+        assertContract(wf !== undefined, 'pickIdeaWorkflow: the clicked item is in the list it was painted from');
+        return wf;
+    }
+
+    function paintIdeaChoice(picker, wf) {
+        assertContract(typeof wf.id === 'string' && wf.id !== '', 'paintIdeaChoice: a chosen workflow carries a non-empty id');
         picker.dataset.value = wf.id;
-        picker.querySelector('.idea-picker-label').innerHTML = ideaPickerLabelHtml(wf);
+        ideaPickerLabelOf(picker).innerHTML = ideaPickerLabelHtml(wf);
         markIdeaPickerChoice(picker);
         closeIdeaPicker(picker);
-        saveIdeaDraft(item);
-        picker.querySelector('.idea-picker-trigger')?.focus();
     }
 
     function resetIdeaPicker(cap) {
         const picker = cap.querySelector('.idea-picker');
-        if (picker) picker.outerHTML = ideaWorkflowPickerHtml(cap.dataset.instancePath, '');
+        if (picker === null) return;
+        picker.outerHTML = ideaWorkflowPickerHtml(ideaPathOf(cap), NO_WORKFLOW_ID);
     }
 
     function focusIdeaPickerItem(menu, dir) {
         const items = Array.from(menu.querySelectorAll('.idea-picker-item'));
-        const next = items[items.indexOf(document.activeElement) + dir] || items[dir > 0 ? 0 : items.length - 1];
+        const at = items.indexOf(document.activeElement);
+        const next = at === -1
+            ? items[dir > 0 ? 0 : items.length - 1]
+            : items[(at + dir + items.length) % items.length];
         if (next) next.focus();
     }
 
     function ideaGateOpen(text, workflowId) {
-        return !!text.trim() && !!workflowId;
+        assertContract(typeof text === 'string' && typeof workflowId === 'string', 'ideaGateOpen: the gate reads two strings');
+        return text.trim() !== '' && workflowId !== '';
     }
 
     function ideaSubmitBtnHtml(path) {
-        const draft = ideaDrafts[path];
-        const ready = ideaGateOpen(draft?.text ?? '', draft?.workflowId);
-        return `<button class="idea-submit-btn"${ready ? '' : ' disabled'} aria-label="Save idea" title="Save idea">➤</button>`;
+        return `<button class="idea-submit-btn"${ideaGateFor(path) ? '' : ' disabled'} aria-label="Save idea" title="Save idea">➤</button>`;
+    }
+
+    /** @param {string} path */
+    function ideaGateFor(path) {
+        const state = ideaStateOf(path);
+        switch (state) {
+            case 'none': return false;
+            case 'editing': { const draft = ideaDraftOf(path); return ideaGateOpen(draft.text, draft.workflowId); }
+        }
+        throw new Error(`ideaGateFor: unhandled idea state '${state}'`);
     }
 
     function openIdeaComposer(cap) {
-        cap.classList.add('open');
+        if (!cap.classList.contains('open')) {
+            cap.classList.remove('restored');
+            cap.classList.add('open');
+        }
+        const path = ideaPathOf(cap);
+        if (ideaStateOf(path) === 'none') ideaDrafts.set(path, emptyIdeaDraft());
         fillIdeaWorkflows(cap);
     }
 
-    async function fillIdeaWorkflows(cap) {
-        const path = cap.dataset.instancePath;
-        if (ideaWorkflows[path] !== undefined) return;
-        ideaWorkflows[path] = await fetchWorkflows(path);
+    /** @param {HTMLElement} cap @param {string} path */
+    function paintIdeaActions(cap, path) {
         const actions = cap.querySelector('.idea-actions');
-        if (!actions || !actions.isConnected) return; // the 30s wipe re-rendered the cell — drafts reseed it
-        actions.innerHTML = `${ideaWorkflowPickerHtml(path, ideaDrafts[path]?.workflowId)}${ideaSubmitBtnHtml(path)}`;
+        if (!actions || !actions.isConnected) return;
+        actions.innerHTML = `${ideaWorkflowPickerHtml(path, selectedIdeaWorkflow(path))}${ideaSubmitBtnHtml(path)}`;
+        const openPicker = actions.querySelector('.idea-picker.open');
+        if (openPicker instanceof HTMLElement) openIdeaPicker(openPicker);
     }
 
-    function saveIdeaDraft(source) {
-        const cap = source.closest('.idea-capture');
-        const text = cap.querySelector('.idea-text').value;
-        const workflowId = ideaPickerValue(cap);
-        // an idea is never saved without a workflow choice — text alone lives only in the live textarea
-        if (text.trim() && workflowId) ideaDrafts[cap.dataset.instancePath] = { text: text, workflowId: workflowId };
-        else delete ideaDrafts[cap.dataset.instancePath];
+    async function fillIdeaWorkflows(cap) {
+        const path = ideaPathOf(cap);
+        if (ideaWorkflows.has(path)) return;
+        const list = await fetchWorkflows(path);
+        assertContract(Array.isArray(list), 'fillIdeaWorkflows: fetchWorkflows resolves to a list');
+        ideaWorkflows.set(path, list);
+        paintIdeaActions(cap, path);
+    }
+
+    /** @param {string} path */
+    function selectedIdeaWorkflow(path) {
+        return ideaStateOf(path) === 'editing' ? ideaDraftOf(path).workflowId : NO_WORKFLOW_ID;
+    }
+
+    function writeIdeaDraft(cap, text, workflowId) {
+        assertContract(typeof text === 'string' && typeof workflowId === 'string', 'writeIdeaDraft: a commit carries two strings');
+        const path = ideaPathOf(cap);
+        if (text.trim() === '' && workflowId === '') { ideaDrafts.delete(path); return; }
+        ideaDrafts.set(path, { text: text, workflowId: workflowId });
+        cap.classList.add('open');
+    }
+
+    function commitIdeaDraft(source) {
+        const cap = ideaCapOf(source);
+        writeIdeaDraft(cap, ideaTextArea(cap).value, ideaPickerValue(cap));
         hideIdeaError(cap);
         updateIdeaGate(cap);
     }
 
+    function discardIdeaDraft(text) {
+        assertContract(text instanceof HTMLTextAreaElement, 'discardIdeaDraft: Escape arrives from the textarea');
+        const cap = ideaCapOf(text);
+        ideaDrafts.delete(ideaPathOf(cap));
+        text.value = '';
+        resetIdeaPicker(cap);
+        hideIdeaError(cap);
+        cap.classList.remove('open');
+        text.blur();
+    }
+
+    function discardEmptyIdeaDraft(cap) {
+        if (ideaTextArea(cap).value.trim() || ideaPickerValue(cap)) return;
+        ideaDrafts.delete(ideaPathOf(cap));
+        cap.classList.remove('open');
+    }
+
     function updateIdeaGate(cap) {
-        const ready = ideaGateOpen(cap.querySelector('.idea-text').value, ideaPickerValue(cap));
-        cap.querySelector('.idea-submit-btn').disabled = !ready;
+        const ready = ideaGateOpen(ideaTextArea(cap).value, ideaPickerValue(cap));
+        ideaSubmitBtnOf(cap).disabled = !ready;
     }
 
     async function submitIdea(btn) {
-        const cap = btn.closest('.idea-capture');
-        const text = cap.querySelector('.idea-text').value.trim();
+        const cap = ideaCapOf(btn);
+        const text = ideaTextArea(cap).value.trim();
         const workflowId = ideaPickerValue(cap);
         btn.disabled = true;
         try {
-            await postIdea(cap.dataset.instancePath, text, workflowId);
+            await postIdea(ideaPathOf(cap), text, workflowId);
             ideaSavedPulse(cap);
-        } catch (err) {
-            btn.disabled = false;
-            showIdeaError(cap, err.message);
-        }
+        } catch (err) { ideaSubmitFailed(cap, btn, err); }
+    }
+
+    function ideaSubmitFailed(cap, btn, err) {
+        btn.disabled = false;
+        showIdeaError(cap, err instanceof Error ? err.message : String(err));
     }
 
     async function postIdea(path, text, workflowId) {
+        assertContract(typeof path === 'string' && path !== '', 'postIdea: the instance path is required');
+        assertContract(typeof text === 'string' && typeof workflowId === 'string', 'postIdea: text and workflow id are strings');
         const response = await fetch(`/api/instances/${encodeURIComponent(path)}/ideas`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text: text, workflow_id: workflowId })
         });
-        if (!response.ok) {
-            // statusText is empty over HTTP/2 — carry the server's own "reason"
-            let reason = '';
-            try { const body = await response.json(); if (body && body.reason) reason = body.reason; } catch { /* non-JSON body */ }
-            throw new Error(reason || `Server responded ${response.status}`);
-        }
+        if (!response.ok) throw new Error(await responseReason(response));
         return response.json();
     }
 
+    // TODO: a rebuild inside the saved window drops the "✓ Queued" receipt — give it a savedUntil seat if that reads as a bug.
     function ideaSavedPulse(cap) {
-        delete ideaDrafts[cap.dataset.instancePath];
-        cap.querySelector('.idea-text').value = '';
+        ideaDrafts.delete(ideaPathOf(cap));
+        ideaTextArea(cap).value = '';
         resetIdeaPicker(cap);
         cap.classList.remove('open');
         cap.classList.add('saved');
@@ -1801,13 +1990,50 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function showIdeaError(cap, message) {
         const err = cap.querySelector('.idea-error');
+        assertContract(err instanceof HTMLElement, 'showIdeaError: the row always carries its error line');
         err.textContent = message;
         err.hidden = false;
     }
 
     function hideIdeaError(cap) {
         const err = cap.querySelector('.idea-error');
-        if (err) err.hidden = true;
+        assertContract(err instanceof HTMLElement, 'hideIdeaError: the row always carries its error line');
+        err.hidden = true;
+    }
+
+    /** @param {Element} el @returns {HTMLElement} */
+    function ideaCapOf(el) {
+        const cap = el.closest('.idea-capture');
+        assertContract(cap instanceof HTMLElement, 'ideaCapOf: an idea control always sits inside its cap');
+        return cap;
+    }
+
+    /** @param {HTMLElement} cap @returns {string} */
+    function ideaPathOf(cap) {
+        const path = cap.dataset.instancePath;
+        assertContract(typeof path === 'string' && path !== '', 'ideaPathOf: the row always carries a non-empty data-instance-path — the map is keyed by it');
+        return path;
+    }
+
+    /** @param {Element} el @returns {HTMLElement} */
+    function ideaPickerOf(el) {
+        const picker = el.closest('.idea-picker');
+        assertContract(picker instanceof HTMLElement, 'ideaPickerOf: a picker child always sits inside its picker');
+        return picker;
+    }
+
+    /** @param {HTMLElement} cap @returns {HTMLTextAreaElement} */
+    function ideaTextArea(cap) {
+        const text = cap.querySelector('.idea-text');
+        assertContract(text instanceof HTMLTextAreaElement, 'ideaTextArea: the row always carries its textarea');
+        return text;
+    }
+
+    /** @param {HTMLElement} cap @returns {HTMLButtonElement} */
+    function ideaSubmitBtnOf(cap) {
+        const btn = cap.querySelector('.idea-submit-btn');
+        assertContract(btn instanceof HTMLButtonElement, 'ideaSubmitBtnOf: the row always carries its submit button');
+        return btn;
     }
 
     let lastNotifTotal = 0;
@@ -1848,9 +2074,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     async function engineFlag() {
         const response = await fetch(machineIdeasPath());
-        assertIdeas(response.ok, 'engine flag unavailable');
+        assertContract(response.ok, 'engine flag unavailable');
         const data = await response.json();
-        assertIdeas(typeof data.paused === 'boolean', 'malformed engine flag');
+        assertContract(typeof data.paused === 'boolean', 'malformed engine flag');
         return data;
     }
 
@@ -2050,7 +2276,7 @@ document.addEventListener('DOMContentLoaded', function() {
         return {
             digits,
             onZero: () => fetchInstances(true),
-            isPaused: () => held || !!currentInlineEditor,
+            isPaused: () => held || currentInlineEditor !== null,
             title: chipTitle,
             failTitle: chipFailTitle
         };
@@ -2299,7 +2525,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const ideaPickerTrigger = e.target.closest('.idea-picker-trigger');
         if (ideaPickerTrigger) {
             e.stopPropagation();
-            toggleIdeaPicker(ideaPickerTrigger.closest('.idea-picker'));
+            toggleIdeaPicker(ideaPickerOf(ideaPickerTrigger));
             return;
         }
 
@@ -4141,12 +4367,18 @@ document.addEventListener('DOMContentLoaded', function() {
 
     document.addEventListener('input', e => {
         if (e.target.classList.contains('subview-search')) applySubviewFilter(e.target);
-        if (e.target.classList.contains('idea-text')) saveIdeaDraft(e.target);
+        if (e.target.classList.contains('idea-text')) commitIdeaDraft(e.target);
     });
 
     document.addEventListener('focusin', e => {
-        const cap = e.target.closest('.idea-capture');
+        const cap = e.target instanceof Element ? e.target.closest('.idea-capture') : null;
         if (cap) openIdeaComposer(cap);
+    });
+
+    // a focusout of the COMPOSER ROOT, not of the textarea: focus moving to the picker trigger stays inside the cap
+    document.addEventListener('focusout', e => {
+        const cap = e.target instanceof Element ? e.target.closest('.idea-capture') : null;
+        if (cap && !cap.contains(e.relatedTarget)) discardEmptyIdeaDraft(ideaCapOf(cap));
     });
 
     // clicks outside content (the island's stopPropagation never lets them reach here otherwise)
@@ -4157,15 +4389,16 @@ document.addEventListener('DOMContentLoaded', function() {
     document.addEventListener('keydown', (e) => {
         const ideaMenu = document.querySelector('.idea-picker.open .idea-picker-menu');
         if (ideaMenu) {
-            if (e.key === 'Escape') { closeIdeaPicker(ideaMenu.closest('.idea-picker')); return; }
+            if (e.key === 'Escape') { closeIdeaPicker(ideaPickerOf(ideaMenu)); return; }
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault();
                 focusIdeaPickerItem(ideaMenu, e.key === 'ArrowDown' ? 1 : -1);
                 return;
             }
-            if (e.key === 'Enter' && document.activeElement?.classList.contains('idea-picker-item')) {
+            const active = document.activeElement;
+            if (e.key === 'Enter' && active instanceof HTMLElement && active.classList.contains('idea-picker-item')) {
                 e.preventDefault();
-                document.activeElement.click();
+                active.click();
                 return;
             }
         }
@@ -4177,8 +4410,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 return;
             }
             if (e.target.classList.contains('idea-text')) {
-                e.target.closest('.idea-capture').classList.remove('open');
-                e.target.blur();
+                discardIdeaDraft(e.target);
                 return;
             }
             closeHelpPanel();
@@ -4188,8 +4420,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
         if (e.key === 'Enter' && e.target.classList.contains('idea-text') && !e.shiftKey) {
             e.preventDefault();
-            const btn = e.target.closest('.idea-capture').querySelector('.idea-submit-btn');
-            if (btn && !btn.disabled) submitIdea(btn);
+            const btn = ideaSubmitBtnOf(ideaCapOf(e.target));
+            if (!btn.disabled) submitIdea(btn);
             return;
         }
 
@@ -4243,18 +4475,21 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log('OK: bindArmedDelete');
     }
 
-    // ── Sanity: a draft is saved only as text + workflow choice; drafts seed back over re-renders; raw text never reaches the DOM unescaped.
-    function checkIdeaCaptureRow() {
-        const path = '/proj/x';
+    // MARK: sanity — the composer
+    const IDEA_PATH = '/sanity/idea-proj';
+    const IDEA_PATH2 = IDEA_PATH + '-2';
+    const IDEA_WORKFLOWS = [{ id: 'wf-1', name: 'Nightly guard' }];
+
+    function checkIdeaRowMarkup() {
         const host = document.createElement('div');
         document.body.appendChild(host);
-        ideaWorkflows[path] = [
+        ideaWorkflows.set(IDEA_PATH, [
             { id: 'wf-1', name: 'Nightly <guard>', desc: 'Scans "logs" at 02:00' },
             { id: 'wf-2', name: 'Plain' },
             { id: 'we"ird', name: 'Quote id' }
-        ];
-        ideaDrafts[path] = { text: '<img src=x onerror=alert(1)>', workflowId: 'wf-1' };
-        host.innerHTML = ideaCaptureRowHtml(path);
+        ]);
+        ideaDrafts.set(IDEA_PATH, { text: '<img src=x onerror=alert(1)>', workflowId: 'wf-1' });
+        host.innerHTML = ideaCaptureRowHtml(IDEA_PATH);
         const cap = host.querySelector('.idea-capture');
         const item = id => host.querySelector(`.idea-picker-item[data-workflow-id="${id}"]`);
         console.assert(cap.classList.contains('open'), 'ideaRow: draft seeds the open state');
@@ -4273,27 +4508,163 @@ document.addEventListener('DOMContentLoaded', function() {
         pickIdeaWorkflow(item('wf-1'));
         console.assert(!host.querySelector('.idea-picker').classList.contains('open'), 'ideaRow: pick closes the menu');
         console.assert(host.querySelector('.idea-picker-label').textContent === '[wf-1] Nightly <guard>', 'ideaRow: trigger carries [id] name');
-        delete ideaDrafts[path];
-        host.innerHTML = ideaCaptureRowHtml(path);
+        ideaDrafts.delete(IDEA_PATH);
+        host.innerHTML = ideaCaptureRowHtml(IDEA_PATH);
         console.assert(host.querySelector('.idea-submit-btn').disabled, 'ideaRow: no draft renders a closed gate');
         host.querySelector('.idea-text').value = 'dark mode?';
-        saveIdeaDraft(host.querySelector('.idea-text')); // typed text, no choice yet
-        console.assert(ideaDrafts[path] === undefined, 'ideaRow: no workflow choice — no draft is saved');
+        commitIdeaDraft(host.querySelector('.idea-text'));
+        console.assert(ideaDrafts.get(IDEA_PATH)?.text === 'dark mode?', 'ideaRow: text alone IS a draft — the napkin is the state, the gate is not');
         console.assert(host.querySelector('.idea-submit-btn').disabled, 'ideaRow: live gate stays closed without a choice');
-        host.innerHTML = ideaCaptureRowHtml(path);
-        console.assert(host.querySelector('.idea-text').value === '', 'ideaRow: un-chosen text does not survive a re-render');
+        host.innerHTML = ideaCaptureRowHtml(IDEA_PATH);
+        console.assert(host.querySelector('.idea-text').value === 'dark mode?', 'ideaRow: un-chosen text survives a re-render');
         console.assert(host.querySelector('.idea-submit-btn').disabled, 'ideaRow: text without a choice keeps the gate closed after a re-render');
         host.querySelector('.idea-text').value = 'dark mode?';
         pickIdeaWorkflow(item('wf-1'));
         console.assert(!host.querySelector('.idea-submit-btn').disabled, 'ideaRow: text + workflow open the gate');
-        console.assert(ideaDrafts[path]?.text === 'dark mode?' && ideaDrafts[path]?.workflowId === 'wf-1', 'ideaRow: pick persists text + choice into the draft');
-        ideaWorkflows[path] = [];
-        host.innerHTML = ideaCaptureRowHtml(path);
+        console.assert(ideaDrafts.get(IDEA_PATH)?.text === 'dark mode?' && ideaDrafts.get(IDEA_PATH)?.workflowId === 'wf-1', 'ideaRow: pick persists text + choice into the draft');
+        ideaWorkflows.set(IDEA_PATH, []);
+        host.innerHTML = ideaCaptureRowHtml(IDEA_PATH);
         console.assert(host.querySelector('.idea-no-workflows'), 'ideaRow: no-workflows state is a note, not a dead picker');
         host.remove();
-        delete ideaDrafts[path];
-        delete ideaWorkflows[path];
-        console.log('OK: checkIdeaCaptureRow');
+        ideaDrafts.delete(IDEA_PATH);
+        ideaWorkflows.delete(IDEA_PATH);
+        console.log('OK: checkIdeaRowMarkup');
+    }
+
+    /** @param {(host: HTMLElement) => void | Promise<void>} fn */
+    async function withIdeaHost(fn) {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        try { await fn(host); } finally {
+            host.remove();
+            ideaDrafts.delete(IDEA_PATH);
+            ideaDrafts.delete(IDEA_PATH2);
+            ideaWorkflows.delete(IDEA_PATH);
+        }
+    }
+
+    /** @param {[string, IdeaDraft][]} entries @param {HTMLElement} host */
+    function renderIdeaRows(entries, host) {
+        entries.forEach(([path, draft]) => { ideaDrafts.set(path, draft); });
+        replaceTree(entries.map(([path]) => ideaCaptureRowHtml(path)).join(''), host);
+    }
+
+    /** @param {{ ok: boolean, json: () => Promise<object> }} response */
+    function stubFetch(response) {
+        return /** @type {typeof fetch} */ (/** @type {unknown} */ (() => Promise.resolve(response)));
+    }
+
+    /** @param {Error} error */
+    function stubFetchReject(error) {
+        return /** @type {typeof fetch} */ (/** @type {unknown} */ (() => Promise.reject(error)));
+    }
+
+    async function checkIdeaSubmitTransitions() {
+        const realFetch = window.fetch;
+        try {
+            await withIdeaHost(async host => {
+                ideaWorkflows.set(IDEA_PATH, IDEA_WORKFLOWS);
+                window.fetch = stubFetch({ ok: true, json: () => Promise.resolve({}) });
+                renderIdeaRows([[IDEA_PATH, { text: 'ship it', workflowId: 'wf-1' }]], host);
+                await submitIdea(host.querySelector('.idea-submit-btn'));
+                console.assert(ideaStateOf(IDEA_PATH) === 'none' && host.querySelector('.idea-text').value === '',
+                    'ideaClear: a queued idea closes the composer — back to none');
+                window.fetch = stubFetchReject(new Error('network down'));
+                renderIdeaRows([[IDEA_PATH, { text: 'keep me', workflowId: 'wf-1' }]], host);
+                await submitIdea(host.querySelector('.idea-submit-btn'));
+                console.assert(ideaStateOf(IDEA_PATH) === 'editing' && host.querySelector('.idea-text').value === 'keep me',
+                    'ideaClear: a failed POST keeps the draft and the text');
+                console.assert(!host.querySelector('.idea-error').hidden, 'ideaClear: a failed POST shows its reason');
+            });
+        } finally {
+            window.fetch = realFetch;
+        }
+        console.log('OK: checkIdeaSubmitTransitions');
+    }
+
+    async function checkIdeaDiscardTransitions() {
+        await withIdeaHost(host => {
+            ideaWorkflows.set(IDEA_PATH, IDEA_WORKFLOWS);
+            renderIdeaRows([[IDEA_PATH, { text: 'throw it away', workflowId: 'wf-1' }]], host);
+            host.querySelector('.idea-text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            console.assert(ideaStateOf(IDEA_PATH) === 'none' && host.querySelector('.idea-text').value === '',
+                'ideaClear: Escape throws the napkin away — back to none');
+            console.assert(host.querySelector('.idea-picker').dataset.value === '' && !host.querySelector('.idea-capture.open'),
+                'ideaClear: Escape resets the picker and closes the face');
+            renderIdeaRows([[IDEA_PATH, { text: '', workflowId: '' }]], host);
+            host.querySelector('.idea-text').focus();
+            host.querySelector('.idea-text').blur();
+            console.assert(ideaStateOf(IDEA_PATH) === 'none' && !host.querySelector('.idea-capture.open'),
+                'ideaClear: blur while still empty closes the composer — nothing to lose');
+        });
+        console.log('OK: checkIdeaDiscardTransitions');
+    }
+
+    /** @param {string[]} expanded @param {(host: HTMLElement) => void | Promise<void>} fn */
+    async function withTreeState(expanded, fn) {
+        const host = document.body.appendChild(document.createElement('div'));
+        /** @type {[object, Set<string>, Set<string>]} */
+        const saved = [instanceParentMap, globalSharePaths, expandedInstances];
+        [instanceParentMap, globalSharePaths, expandedInstances] = [{}, new Set(), new Set(expanded)];
+        try { await fn(host); } finally {
+            [instanceParentMap, globalSharePaths, expandedInstances] = saved;
+            host.remove();
+        }
+    }
+
+    // MARK: sanity — expanded cells
+    async function checkExpandedCellsSurviveRender() {
+        await withTreeState(['/open/p'], host => {
+            const tree = buildTreeFromPaths([{ path: '/open/p' }, { path: '/shut/p' }]);
+            console.assert(tree.instances[0].expanded === true && tree.instances[1].expanded === false,
+                'expandedCells: buildTreeFromPaths reads the in-memory Set');
+            replaceTree(renderTreeHtml(tree), host);
+            const open = host.querySelector('.instance-node[data-path="/open/p"]');
+            const shut = host.querySelector('.instance-node[data-path="/shut/p"]');
+            console.assert(open.classList.contains('expanded') && open.getAttribute('aria-expanded') === 'true',
+                'expandedCells: an open cell re-renders open — class and aria both');
+            console.assert(!shut.classList.contains('expanded') && shut.getAttribute('aria-expanded') === 'false',
+                'expandedCells: a closed cell stays closed');
+        });
+        console.log('OK: checkExpandedCellsSurviveRender');
+    }
+
+    async function checkIdeaDraftPersistence() {
+        await withIdeaHost(host => {
+            ideaWorkflows.set(IDEA_PATH, IDEA_WORKFLOWS);
+            renderIdeaRows([[IDEA_PATH, { text: 'dark mode?', workflowId: '' }]], host);
+            console.assert(host.querySelector('.idea-capture.open') && host.querySelector('.idea-text').value === 'dark mode?',
+                'ideaDraft: a text-only draft survives the rebuild — open face and all');
+            console.assert(host.querySelector('.idea-submit-btn').disabled, 'ideaDraft: text without a choice keeps the gate closed');
+            renderIdeaRows([[IDEA_PATH, { text: 'dark mode?', workflowId: 'wf-1' }]], host);
+            console.assert(host.querySelector('.idea-picker').dataset.value === 'wf-1' && !host.querySelector('.idea-submit-btn').disabled,
+                'ideaDraft: the choice reseeds and re-arms the gate');
+            renderIdeaRows([[IDEA_PATH, { text: 'a', workflowId: '' }], [IDEA_PATH2, { text: 'b', workflowId: '' }]], host);
+            console.assert(host.querySelectorAll('.idea-capture.open').length === 2, 'ideaDraft: two cells edit at once — the map is keyed by path');
+            console.assert(ideaStateOf(IDEA_PATH) === 'editing' && ideaStateOf('/nope') === 'none',
+                'ideaDraft: presence is the whole state — none | editing');
+        });
+        console.log('OK: checkIdeaDraftPersistence');
+    }
+
+    async function checkIdeaSeatRestore() {
+        await withIdeaHost(host => {
+            ideaWorkflows.set(IDEA_PATH, IDEA_WORKFLOWS);
+            renderIdeaRows([[IDEA_PATH, { text: 'caret stays', workflowId: '' }]], host);
+            host.querySelector('.idea-text').focus();
+            host.querySelector('.idea-text').setSelectionRange(2, 5);
+            toggleIdeaPicker(host.querySelector('.idea-picker'));
+            replaceTree(ideaCaptureRowHtml(IDEA_PATH), host);
+            const after = host.querySelector('.idea-text');
+            console.assert(document.activeElement === after, 'ideaSeat: the rebuild hands focus back to the same composer');
+            console.assert(after.selectionStart === 2 && after.selectionEnd === 5, 'ideaSeat: the caret lands where it was');
+            console.assert(host.querySelector('.idea-picker.open'), 'ideaSeat: an open picker survives the rebuild');
+            console.assert(host.querySelector('.idea-capture.restored'), 'ideaSeat: a restored open paints with no replay');
+            after.blur();
+            replaceTree(ideaCaptureRowHtml(IDEA_PATH), host);
+            console.assert(document.activeElement !== host.querySelector('.idea-text'), 'ideaSeat: nothing focused in the cell — no focus is stolen');
+        });
+        console.log('OK: checkIdeaSeatRestore');
     }
 
     async function checkEngineToolbar() {
@@ -4864,7 +5235,9 @@ document.addEventListener('DOMContentLoaded', function() {
     // in run order — awaited one by one
     const SANITY_CHECKS = [
         checkCountdownChip, checkRunningBadge, checkRunTimer, checkFleetSeatWiring, checkBindArmedDelete,
-        checkIdeaCaptureRow, checkHighlightMatchEscapes, checkPathSelectorEscapes, checkDelegatedInstanceActions,
+        checkIdeaRowMarkup, checkIdeaDraftPersistence, checkIdeaSeatRestore, checkIdeaSubmitTransitions,
+        checkIdeaDiscardTransitions, checkExpandedCellsSurviveRender,
+        checkHighlightMatchEscapes, checkPathSelectorEscapes, checkDelegatedInstanceActions,
         checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkLogCopyButton, checkEngineToolbar,
         checkIdeasCellToggle, checkArrowIsolation,
     ];

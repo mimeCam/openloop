@@ -1444,6 +1444,21 @@ final class GraphStoreTests: XCTestCase {
         XCTAssertEqual(resolved.nodes.map(\.id), ["anc", "r"], "the inactive target drops; `gone` (dangling under a dormant field) never fires")
     }
 
+    func testResolverTreatsDanglingParentAsDrawnRoot() throws {
+        let l = try makeDeepLadder()
+        defer { try? FileManager.default.removeItem(atPath: l.tmp) }
+        try GraphStore.insertNode(assignedNode("innerB-1", nil, summary: "innerB-1 s"), at: l.innerB)
+        // the parent was deleted upstream (or the node file was copied in) — the canvas re-roots it
+        try GraphStore.insertNode(
+            assignedNode("orphan", "deleted-upstream", summary: "orphan s", assigned: ["innerB-1"]),
+            at: l.cic
+        )
+        let resolved = try resolveNode("orphan", at: l)
+        XCTAssertEqual(resolved.own.map(\.id), ["orphan"], "a dangling parent does not truncate the own line")
+        XCTAssertEqual(resolved.segments.map(\.instance), [l.innerB], "a drawn root keeps its standing assignments")
+        XCTAssertEqual(resolved.nodes.map(\.id), ["innerB-1", "orphan"])
+    }
+
     func testUpdateAssignedNodeIdsSetsAndClears() throws {
         try insert(node("a", nil))
         try GraphStore.updateAssignedNodeIds(id: "a", assignedNodeIds: ["up-1", "up-1", ""], at: path)

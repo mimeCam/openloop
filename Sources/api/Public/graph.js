@@ -1419,7 +1419,10 @@
 
     // NODES — standing assignments as dot rails, ROOTS only; fill = the resolved chain (an upstream pick fills a rail you never picked)
     function nodesSection(n) {
-        if (n.parent_id) return '';
+        // root-ness is a TREE relation: a parent missing from this folder (deleted upstream,
+        // or a copied node file) is re-rooted by segments() and keeps the NODES section.
+        const parentInFolder = n.parent_id && nodes.some(x => x.id === n.parent_id);
+        if (parentInFolder) return '';
         const assignedIds = assignedIdsOf(n);
         const dangling = assignedIds.filter(id => !ladderIndex.has(id));
         if (!ladderNodeGroups.length && !dangling.length) return '';
@@ -4122,9 +4125,8 @@
     function checkNodesSection() {
         const savedGroups = ladderNodeGroups;
         const savedEntries = ladderEntries;
+        const savedNodes = nodes;
         const base = { id: 'B1', parent_id: null, prompt: 'p', created_at: 10, agent: 'cc', status: 'success', assigned_node_ids: [] };
-        console.assert(nodesSection({ ...base, parent_id: 'B0' }) === '',
-            'nodesSection: non-roots never show the section — the field is dormant server-side');
         ladderNodeGroups = [];
         ladderEntries = [];
         console.assert(nodesSection({ ...base }) === '',
@@ -4149,6 +4151,13 @@
             mk('R3', 'R2', 3, null, { source_path: '/share', source: 'global' })
         ];
         ladderNodeGroups = nodeGroupsFromLadder(ladderEntries);
+        // root-ness is a tree relation: a real mid-line node hides the section, a dangling
+        // parent (deleted upstream / copied node file) is a drawn root and keeps it
+        nodes = [{ id: 'B1' }, { id: 'B2' }];
+        console.assert(nodesSection({ ...base, id: 'B2', parent_id: 'B1' }) === '',
+            'nodesSection: a real mid-line node (parent in this folder) never shows the section');
+        console.assert(nodesSection({ ...base, id: 'B1', parent_id: 'gone', assigned_node_ids: ['A3'] }).includes('Parent: innerB'),
+            'nodesSection: a dangling parent is a drawn root — the parent rails still show');
         const html = nodesSection({ ...base, assigned_node_ids: ['A3', 'ghost'] });
         console.assert(html.includes('Global (system-wide)'), 'nodesSection: the share names its group');
         console.assert(html.includes('Parent: innerB'), 'nodesSection: a parent folder groups by its base name');
@@ -4178,6 +4187,7 @@
             'nodesSection: no picks → no captions — fill stays, but rows never lie about picks');
         ladderNodeGroups = savedGroups;
         ladderEntries = savedEntries;
+        nodes = savedNodes;
         console.log('OK: nodes section (dot rails)');
     }
 
@@ -4356,9 +4366,20 @@
 
     function assertEmptyRoomVanishes() {
         personaGroups = [];
-        const rooms = panelRooms({ ...seedPanelNode(), parent_id: 'up' });
-        console.assert(rooms.length === 5 && !rooms.some(r => r.querySelector('.persona-pick')),
-            'rooms: no personas + leaf node → no CONTEXT room, no orphan caption');
+        const savedNodes = nodes;
+        // a real leaf (its parent lives in this folder) has no CONTEXT room and no orphan caption
+        nodes = [{ id: 'up' }];
+        const leafRooms = panelRooms({ ...seedPanelNode(), parent_id: 'up', assigned_node_ids: ['ghost'] });
+        console.assert(leafRooms.length === 5 && !leafRooms.some(r => r.querySelector('.persona-pick')),
+            'rooms: no personas + real leaf node → no CONTEXT room, no orphan caption');
+        console.assert(!leafRooms.some(r => r.querySelector('#nodes-section')),
+            'rooms: a real leaf hides NODES even when it carries a dangling id');
+        // a dangling parent is a drawn root — the CONTEXT room (and its NODES rail) stays
+        nodes = [];
+        const orphanRooms = panelRooms({ ...seedPanelNode(), parent_id: 'deleted-upstream', assigned_node_ids: ['ghost'] });
+        console.assert(orphanRooms.length === 6 && orphanRooms.some(r => r.querySelector('#nodes-section')),
+            'rooms: a dangling parent is a drawn root — the CONTEXT room stays');
+        nodes = savedNodes;
     }
 
     function checkClampGrammar() {

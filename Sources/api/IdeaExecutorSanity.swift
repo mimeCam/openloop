@@ -53,6 +53,7 @@ extension IdeaExecutor {
         try await checkRotationGates(logger: log)
         try await checkDeadline(logger: log)
         checkClaimValidity()
+        try await checkTheIdeasRotationIsMachineAwareOneTurnPerMachineAndOneProjectPerMachineSoSeveralComputersMayShareOneSyncedProjectFolderAndStillWorkInParallel(logger: log)
         try await checkEnginePauseGate(logger: log)
         try await checkProjectPauseGate(logger: log)
         print("OK. ISOLATED_RUN_IDEAS (executor) completed.")
@@ -112,7 +113,8 @@ extension IdeaExecutor {
 
     private static func checkMinimizeHandoff() {
         let p = minimizePrompt(task: "t")
-        assert(p.contains("Recommendations for teammates") && p.contains("TODO") && p.contains("owner"),
+        assert(p.contains("## Recommendations ...") && p.contains("## Handoffs ...")
+               && p.contains("TODO") && p.contains("owner-tagged item"),
                "minimize prompt: the handoff sources are named — the heading, TODOs, owner-tagged items")
         assert(p.contains("ONE handoff sentence") && p.contains("why it matters"),
                "minimize prompt: one sentence carrying the owner, the next unit and the why")
@@ -736,13 +738,14 @@ private extension IdeaExecutor {
                          run: { _, _ in
                              var mid = try await FileLoader.loadIdeaAtPath(fp)
                              mid.state = .paused
+                             mid.claimedBy = nil // the lever clears the owner with the state
                              try await FileLoader.saveIdea(mid, at: fp)
                              return "did the step"
                          },
                          minimize: { _, _, _ in "the step is done" },
                          doneCheck: { _, _ in "Y" })
         try await assertIdeaFile(dir: dir, id: head.id,
-                                 { $0.state == .paused && $0.doneAt == nil
+                                 { $0.state == .paused && $0.doneAt == nil && $0.claimedBy == nil
                                      && oneLandedStep($0, task: "the step", result: .ok, note: "the step is done") },
                                  "release keeps a pause written mid-run — the user's word outranks even a Y answer")
         print("OK. ISOLATED_RUN_IDEAS (executor) C9: mid-run pause sticks (and beats the done check).")
@@ -752,14 +755,14 @@ private extension IdeaExecutor {
         let now = Date().timeIntervalSinceReferenceDate
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         func info(_ id: String, _ state: IdeaState, _ stampMs: Int64?,
-                  created: Int64 = 1, instance: String = "/p") -> IdeaInfo {
+                  created: Int64 = 1, instance: String = "/p", by claimedBy: String? = nil) -> IdeaInfo {
             IdeaInfo(id: id, text: "t", workflowId: "wf", workflowName: nil, createdAt: created,
                      instanceId: instance, state: state, lastExecutedAt: stampMs, doneAt: nil,
-                     steps: 0, miniSubtasks: nil)
+                     steps: 0, miniSubtasks: nil, claimedBy: claimedBy)
         }
-        aassert(queueHead([info("live", .running, nowMs)], now: now) == nil,
-                "a fresh running claim holds the seat — any machine's")
-        aassert(queueHead([info("dead", .running, 1000), info("rested", .idle, nil, created: 5000),
+        aassert(queueHead([info("live", .running, nowMs, by: IdeaExecutor.machineId)], now: now) == nil,
+                "a fresh running claim of THIS machine holds the seat — a taken idea always names its owner")
+        aassert(queueHead([info("dead", .running, 1000, by: "other-machine"), info("rested", .idle, nil, created: 5000),
                            info("share", .idle, nil, instance: Paths.globalShareRoot.string)], now: now)?.id == "dead",
                 "a stale claim is reclaimed; share ideas never head")
         aassert(queueHead([info("p", .paused, nil)], now: now) == nil, "paused ideas never head")
@@ -768,6 +771,128 @@ private extension IdeaExecutor {
         aassert(claimValidityHolds(),
                 "the claim outlives the longest turn (settle + ask + run + minimize + done) — a live turn must never look stale")
         print("OK. ISOLATED_RUN_IDEAS (executor) C10+C36: claim validity (fresh holds, stale reclaims, budget fits).")
+    }
+
+    // MARK: machine-owned claims — one seat per machine, one project per machine, never the same project twice
+
+    /// MY live claim holds the whole tick; ANOTHER machine's closes only its idea and project.
+    private static func checkTheIdeasRotationIsMachineAwareOneTurnPerMachineAndOneProjectPerMachineSoSeveralComputersMayShareOneSyncedProjectFolderAndStillWorkInParallel(logger: Logger) async throws {
+        let now = Date().timeIntervalSinceReferenceDate
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let mine = claimInfo("mine", at: "/p1", state: .running, by: IdeaExecutor.machineId, last: nowMs)
+        aassert(queueHead([mine], now: now) == nil, "a fresh running claim of MINE holds the seat")
+        let foreign = claimInfo("foreign", at: "/p1", state: .running, by: "other-machine", last: nowMs)
+        let elsewhere = claimInfo("elsewhere", at: "/p2", created: 5_000)
+        aassert(queueHead([foreign, elsewhere], now: now)?.id == "elsewhere",
+                "another machine's live claim closes only its own idea and project — the other project heads")
+        let sibling = claimInfo("sibling", at: "/p1", created: 5_000)
+        aassert(queueHead([foreign, sibling], now: now) == nil,
+                "strict project exclusivity — a project with a foreign live claim is closed, whole")
+        let abandoned = claimInfo("abandoned", at: "/p1", state: .running, by: "other-machine", last: 1000)
+        aassert(queueHead([abandoned, sibling], now: now)?.id == "abandoned",
+                "a foreign claim older than the stale clock is reclaimed — and its project reopens with it")
+        try await checkClaimWritesOwner(logger: logger)
+        try await checkBootSweepOwnership(logger: logger)
+        try await checkTakeover(logger: logger)
+        try await checkLostClaimMidRun(logger: logger)
+        print("OK. ISOLATED_RUN_IDEAS (executor) C46: machine-owned claims (seat, project exclusivity, takeover, lost seat).")
+    }
+
+    private static func claimInfo(
+        _ id: String, at instance: String, state: IdeaState = .idle,
+        by claimedBy: String? = nil, last: Int64? = nil, created: Int64 = 1
+    ) -> IdeaInfo {
+        IdeaInfo(id: id, text: "t", workflowId: "wf", workflowName: nil, createdAt: created,
+                 instanceId: instance, state: state, lastExecutedAt: last, doneAt: nil,
+                 steps: 0, miniSubtasks: nil, claimedBy: claimedBy)
+    }
+
+    /// The claim writes state + stamp + owner in ONE save, and the release clears the owner with the state.
+    private static func checkClaimWritesOwner(logger: Logger) async throws {
+        let dir = try await seedExecutorFixture(ideas: ["owned"])
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let head = try await headOf(dir, logger: logger)
+        let probe = ClaimProbe()
+        await processOne(head, logger: logger,
+                         ask: { _, _ in "the step" },
+                         run: { _, _ in
+                             await probe.record(try await FileLoader.loadIdeaAtPath(ideaPath(dir, head.id)))
+                             return "did the step"
+                         },
+                         minimize: { _, _, _ in "the step is done" },
+                         doneCheck: { _, _ in nil })
+        let midTurn = await probe.claim
+        aassert(midTurn?.state == .running && midTurn?.claimedBy == IdeaExecutor.machineId,
+                "the claim writes state + owner in the same save — got \(String(describing: midTurn?.claimedBy))")
+        try await assertIdeaFile(dir: dir, id: head.id, { $0.state == .idle && $0.claimedBy == nil },
+                                 "a released claim clears its owner — no idle idea carries an owner")
+    }
+
+    /// The sharp edge: a reboot must release THIS machine's dead turns and nobody else's.
+    private static func checkBootSweepOwnership(logger: Logger) async throws {
+        let dir = try await seedExecutorFixture(ideas: ["mine", "theirs", "untouched"])
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try await seedClaim(ideaPath(dir, "idea0"), by: IdeaExecutor.machineId)
+        try await seedClaim(ideaPath(dir, "idea1"), by: "other-machine")
+        await sweepStaleClaimsAtBoot(logger: logger, paths: { [dir] })
+        try await assertIdeaFile(dir: dir, id: "idea0", { $0.state == .idle && $0.claimedBy == nil },
+                                 "my own dead claim is released at boot")
+        try await assertIdeaFile(dir: dir, id: "idea1",
+                                 { $0.state == .running && $0.claimedBy == "other-machine" },
+                                 "a FOREIGN claim survives the reboot — that computer is still working")
+        try await assertIdeaFile(dir: dir, id: "idea2", { $0.state == .idle && $0.claimedBy == nil },
+                                 "a non-running idea carries no owner and the boot sweep leaves it alone")
+    }
+
+    /// The 16 h stale clock is the only takeover: a foreign dead claim is reclaimed and rewritten to this machine.
+    private static func checkTakeover(logger: Logger) async throws {
+        let dir = try await seedExecutorFixture(ideas: ["abandoned"])
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let head = try await headOf(dir, logger: logger)
+        try await seedClaim(ideaPath(dir, head.id), by: "other-machine")
+        let probe = ClaimProbe()
+        await processOne(head, logger: logger,
+                         ask: { _, _ in "the step" },
+                         run: { _, _ in
+                             await probe.record(try await FileLoader.loadIdeaAtPath(ideaPath(dir, head.id)))
+                             return "did the step"
+                         },
+                         minimize: { _, _, _ in "the step is done" },
+                         doneCheck: { _, _ in nil })
+        let took = await probe.claim
+        aassert(took?.claimedBy == IdeaExecutor.machineId,
+                "a takeover rewrites the owner in the same save — got \(String(describing: took?.claimedBy))")
+        try await assertIdeaFile(dir: dir, id: head.id, { $0.state == .idle && $0.claimedBy == nil },
+                                 "a taken-over turn still releases normally")
+    }
+
+    /// A turn that lost its seat mid-flight writes NOTHING: no verdict, no note, no retirement, no release.
+    private static func checkLostClaimMidRun(logger: Logger) async throws {
+        let dir = try await seedExecutorFixture(ideas: ["contested"])
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let head = try await headOf(dir, logger: logger)
+        await processOne(head, logger: logger,
+                         ask: { _, _ in "the step" },
+                         run: { _, _ in try await seedClaim(ideaPath(dir, head.id), by: "other-machine"); return "did the step" },
+                         minimize: { _, _, _ in "the step is done" },
+                         doneCheck: { _, _ in "Y" })
+        try await assertIdeaFile(dir: dir, id: head.id, {
+            $0.state == .running && $0.claimedBy == "other-machine" && $0.doneAt == nil
+                && $0.miniSubtasks.last?.result == nil && $0.miniSubtasks.last?.output == nil
+        }, "a hijacked turn stamps no verdict, writes no note, retires nothing, releases nothing")
+    }
+
+    private static func ideaPath(_ dir: String, _ id: String) -> FilePath {
+        FilePath(dir).appending(".openloop/ideas/\(id).\(json)")
+    }
+
+    /// A `running` idea with an owner — the shape every ownership fixture starts from.
+    private static func seedClaim(_ fp: FilePath, by machine: String) async throws {
+        var idea = try await FileLoader.loadIdeaAtPath(fp)
+        idea.state = .running
+        idea.lastExecutedAt = 0
+        idea.claimedBy = machine
+        try await FileLoader.saveIdea(idea, at: fp)
     }
 
     private static func checkEnginePauseGate(logger: Logger) async throws {
@@ -1070,6 +1195,13 @@ private actor ScanCounter {
         return nil
     }
     var count: Int { n }
+}
+
+/// A snapshot of the idea file taken from INSIDE a turn — the only way to see the claim while it is held.
+private actor ClaimProbe {
+    private var seen: Idea?
+    func record(_ idea: Idea) { seen = idea }
+    var claim: Idea? { seen }
 }
 
 private actor SanityLedger {

@@ -329,7 +329,11 @@ private func configure(_ app: Application) async throws {
 // MARK: - Idea executor boot (the 24/7 round-robin)
 
 private func bootIdeaExecutor(logger: Logger) {
-    Task.detached { await IdeaExecutor.loop(logger: logger) }
+    Task.detached {
+        // Sweep BEFORE the first tick: a tick that sees one of OUR stale claims bails for the whole machine.
+        await IdeaExecutor.sweepStaleClaimsAtBoot(logger: logger)
+        await IdeaExecutor.loop(logger: logger)
+    }
 }
 
 // MARK: - Boot sweep (interrupted-run reconciliation)

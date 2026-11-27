@@ -17,6 +17,8 @@ import Crypto
 
 private let log = PrintLog(module: "utils")
 
+private let machineIdFileName = "machine-id.\(json)"
+
 public struct Paths {
 #if DEBUG
     public static let curDir: FilePath = {
@@ -57,6 +59,10 @@ public struct Paths {
     /// Machine-local openloop state (`~/.local/state/openloop`) — this machine's own runtime flags, one naming rule: `state-<what>.json5`.
     public static let machineStateRoot = state
         .appending("openloop")
+
+    /// Machine-local by design — never synced or committed: a copied id would make two machines one owner.
+    static let machineIdFile = machineStateRoot
+        .appending(machineIdFileName)
 
     public static let share = local
         .appending("share")
@@ -123,6 +129,14 @@ public struct Paths {
         dirsToHome(from: curDir)
     }
 
+    /// Walks the project ladder: the start folder, then each parent folder,
+    /// stopping SHORT of the user's home folder. Home is a trust boundary,
+    /// not a project — nothing above it is project input, and `~/.openloop`
+    /// must never become every project's parent (the shared global library
+    /// rides its own explicit last stop, `globalShareRoot`, instead). An
+    /// instance registered AT home is not a legal instance (`w2` refuses it
+    /// outright), so the walk coming back empty there is the intended guard,
+    /// not a hole to plug.
     public static func dirsToHome(from start: FilePath) -> [FilePath] {
         let home = FilePath(NSHomeDirectory())
         var cur = start
@@ -130,19 +144,20 @@ public struct Paths {
         while cur != home {
             result.append(cur)
             let parent = cur.removingLastComponent()
-            guard parent != cur else { break }
+            guard parent != cur else { break }   // the filesystem root — nothing above it
             cur = parent
         }
         return result
     }
 
     /// Instance-folder ladder for persona-context lookups: the start folder,
-    /// its parents toward home, then the user-global share folder LAST —
-    /// nearest wins. The share is appended only when the walk did not
-    /// already reach it: a worker registered at the share (the walk starts
-    /// there) or a project nested under it must not read the global content
-    /// twice. All entries are INSTANCE folders — no `.openloop` suffix; each
-    /// consumer appends the wrapper itself (same units as `dirsToHome`).
+    /// its parents up to (but short of) the home folder, then the user-global
+    /// share folder LAST — nearest wins. The share is appended only when the
+    /// walk did not already reach it: a worker registered at the share (the
+    /// walk starts there) or a project nested under it must not read the
+    /// global content twice. All entries are INSTANCE folders — no
+    /// `.openloop` suffix; each consumer appends the wrapper itself (same
+    /// units as `dirsToHome`).
     public static func contextLookupDirs(
         from start: FilePath,
         globalRoot: FilePath = Paths.globalShareRoot

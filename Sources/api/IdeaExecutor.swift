@@ -7,14 +7,10 @@ import Foundation
 #endif
 import shared
 
-private let log = PrintLog(module: "ideas")
-
 private let ideasStateFileName = "state-ideas.\(json)"
 
 var engineStateFile = Paths.machineStateRoot
     .appending(ideasStateFileName)
-
-private let machineStateGitignoreRule = "*\n"
 
 /// What is peeled off BOTH ends of a reply before the lookup: whitespace, quotes, backticks, dots, markdown `*`/`_`.
 /// `~` and `!` stay out — strikethrough or a leading `!` can negate the letter they wrap.
@@ -24,6 +20,8 @@ private let replyPeekCap = 80
 
 /// The env the agent wrappers mount read-only at `/context` — every staged file reaches the agent through this one name.
 private let stagedDirEnv = "GRAPH_RUN_DIR"
+
+private let cachedIdentity = FileLoader.loadMachineIdentity()
 
 // MARK: - The executor (v2: the idea file is the seat — no RAM state, claims travel with the files)
 
@@ -80,7 +78,7 @@ enum IdeaExecutor {
         guard PathIO.createDirectoryIfNotExists(atPath: dir.string) else {
             throw Abort(.internalServerError, reason: "Failed to create the ideas engine state folder: \(dir.string)")
         }
-        ensureMachineStateGitignore(at: dir)
+        FileLoader.ensureGitignoreShield(at: dir)
         try await FileLoader.saveIdeaEngineState(IdeaEngineState(paused: paused), at: engineStateFile)
     }
 
@@ -138,14 +136,17 @@ enum IdeaExecutor {
     }
 
     static func queueHead(_ all: [IdeaInfo], now: Double) -> IdeaInfo? {
-        let live = all.filter { $0.state == .running && !claimable($0, now: now) }
-        if live.notEmpty { return nil }
-        let pool = IdeaHandler().rotationIdeas(all)
-            .filter { claimable($0, now: now) }
-            .map { $0.state == .running ? asIdle($0) : $0 }
-        let head = IdeaHandler().queueOrder(pool).first
+        if all.contains(where: { isMyLiveClaim($0, now: now) }) { return nil }
+        let closed = foreignClaimedProjects(all, now: now)
+        let open = IdeaHandler().rotationIdeas(all).filter { !closed.contains($0.instanceId) }
+        let head = IdeaHandler().queueOrder(claimables(open, now: now)).first
         if let head { assert(claimable(head, now: now), "the queue head is always claimable — never done, paused, or a live claim") }
         return head
+    }
+
+    /// A stale claim is reclaimed (painted idle for the order); everything unclaimable is dropped here, once.
+    private static func claimables(_ ideas: [IdeaInfo], now: Double) -> [IdeaInfo] {
+        ideas.filter { claimable($0, now: now) }.map { $0.state == .running ? asIdle($0) : $0 }
     }
 
     private static func claimable(_ idea: IdeaInfo, now: Double) -> Bool {
@@ -178,6 +179,56 @@ enum IdeaExecutor {
         return copy
     }
 
+    // MARK: - Ownership (the claim is a fact about the file AND its owner — every gate and writer asks these, nobody inlines the comparison)
+
+    static let machineId = cachedIdentity.id
+
+    static let machineIdentity = cachedIdentity
+
+    /// A nil owner is no owner — an unclaimed idea reads as this machine's, exactly as before the field existed.
+    static func isMine(_ claimedBy: String?) -> Bool {
+        claimedBy == nil || claimedBy == machineId
+    }
+
+    /// The holder when the claim is NOT this machine's — nil for mine or unclaimed, so a refusal never names a missing owner.
+    static func foreignHolder(_ claimedBy: String?) -> String? {
+        isMine(claimedBy) ? nil : claimedBy
+    }
+
+    /// A live claim = running and younger than the stale clock — exactly what `queueHead` refuses to touch.
+    static func isLive(_ idea: IdeaInfo, now: Double) -> Bool {
+        isLive(state: idea.state, stamp: idea.lastExecutedAt.map { $0.unixMsToRefDate }, now: now)
+    }
+
+    static func isLive(_ idea: Idea, now: Double) -> Bool {
+        isLive(state: idea.state, stamp: idea.lastExecutedAt, now: now)
+    }
+
+    /// THIS machine's live claim — the seat that holds the whole tick.
+    static func isMyLiveClaim(_ idea: IdeaInfo, now: Double) -> Bool {
+        isLive(idea, now: now) && isMine(idea.claimedBy)
+    }
+
+    /// Another machine's live claim — the ONLY thing that closes an idea (and its whole project) to this machine.
+    static func isForeignLiveClaim(_ idea: IdeaInfo, now: Double) -> Bool {
+        isLive(idea, now: now) && foreignHolder(idea.claimedBy) != nil
+    }
+
+    /// The holder behind another machine's live claim — nil when the idea is free, stale, mine, or unclaimed.
+    static func foreignLiveHolder(_ idea: Idea, now: Double) -> String? {
+        guard isLive(idea, now: now) else { return nil }
+        return foreignHolder(idea.claimedBy)
+    }
+
+    /// Strict project exclusivity: while ANY machine holds a live claim on ANY of its ideas, the project is closed.
+    static func foreignClaimedProjects(_ all: [IdeaInfo], now: Double) -> Set<String> {
+        Set(all.filter { isForeignLiveClaim($0, now: now) }.map(\.instanceId))
+    }
+
+    private static func isLive(state: IdeaState, stamp: Double?, now: Double) -> Bool {
+        state == .running && !claimable(state, stamp: stamp, now: now)
+    }
+
     static func processOne(
         _ idea: IdeaInfo, logger: Logger,
         ask: @escaping Ask = { i, w in try await askAgentForSubtask(i, w) },
@@ -186,7 +237,7 @@ enum IdeaExecutor {
         doneCheck: @escaping DoneCheck = { i, s in try await askAgentIfDone(i, s) }
     ) async {
         do {
-            try await claim(idea)
+            try await claim(idea, logger: logger)
         } catch {
             logger.warning("ideas: skipped `\(idea.id)` at \(idea.instanceId): \(error)")
             return
@@ -205,7 +256,7 @@ enum IdeaExecutor {
             let current = await refreshed(idea)
             let subtask = try await decideSubtask(current, wf: wf, ask: ask)
             let entry = MiniSubtask(id: UUID().uuidString, task: subtask)
-            let landed = try await appendAndSave(current, entry: entry)
+            let landed = try await appendAndSave(current, entry: entry, logger: logger)
             seat = landed
             let output = try await withDeadline(runDeadlineSecs, what: "running the workflow") {
                 try await run(current, entry)
@@ -257,18 +308,30 @@ enum IdeaExecutor {
 
     /// The one writer of `done`: a pause written mid-turn wins, exactly as `release` keeps it.
     private static func markDone(_ idea: IdeaInfo, logger: Logger) async throws -> Bool {
-        let fp = ideaFile(idea)
-        guard var fresh = await loadIdeaWithRetry(fp) else {
-            throw IdeaRotateError("idea file unreadable: \(fp.string)")
-        }
+        guard var fresh = await ownedIdea(idea, what: "retire", logger: logger) else { return false }
         guard fresh.state == .running else {
             logger.warning("ideas: `\(idea.id)` left the running state before the verdict landed — done is not written over a \(fresh.state.rawValue) idea")
             return false
         }
         fresh.state = .done
         fresh.doneAt = Date().timeIntervalSinceReferenceDate
-        try await FileLoader.saveIdea(fresh, at: fp)
+        fresh.claimedBy = nil
+        try await FileLoader.saveIdea(fresh, at: ideaFile(idea))
         return true
+    }
+
+    /// Every load-modify-save writer's entry ticket: the idea AS IT STANDS and still OURS. Nil (with a log line naming
+    /// the reason) when the file is unreadable or the turn lost its seat mid-flight — such a turn writes nothing, ever.
+    /// The STATE is deliberately not asked here: a pause written mid-run keeps its state (C9) while this machine's turn
+    /// keeps recording the micro-task it actually ran; only `done` refuses to land on a non-running idea.
+    private static func ownedIdea(_ idea: IdeaInfo, what: String, logger: Logger) async -> Idea? {
+        guard let fresh = await loadIdeaWithRetry(ideaFile(idea)) else {
+            logger.warning("ideas: could not \(what) `\(idea.id)` — file unreadable")
+            return nil
+        }
+        guard let holder = foreignHolder(fresh.claimedBy) else { return fresh }
+        logger.warning("ideas: could not \(what) `\(idea.id)` — machine `\(holder)` holds this turn")
+        return nil
     }
 
     private struct SubtaskSeat { let index: Int; let id: String; let task: String }
@@ -276,7 +339,7 @@ enum IdeaExecutor {
     private static func stampSeat(
         _ idea: IdeaInfo, seat: SubtaskSeat?, _ result: MiniSubtaskResult, logger: Logger
     ) async {
-        await stampOnSeat(idea, seat: seat, what: "verdict `\(result.rawValue)`", logger: logger) {
+        await stampOnSeat(idea, seat: seat, what: "record the `\(result.rawValue)` verdict on", logger: logger) {
             $0.result = result
         }
     }
@@ -286,19 +349,15 @@ enum IdeaExecutor {
         _ write: (inout MiniSubtask) -> Void
     ) async {
         guard let seat else { return }
-        let fp = ideaFile(idea)
-        guard var fresh = await loadIdeaWithRetry(fp) else {
-            logger.warning("ideas: could not record the \(what) for `\(idea.id)` — file unreadable")
-            return
-        }
+        guard var fresh = await ownedIdea(idea, what: what, logger: logger) else { return }
         guard fresh.miniSubtasks.indices.contains(seat.index),
               fresh.miniSubtasks[seat.index].id == seat.id else {
-            logger.warning("ideas: subtask seat moved under `\(idea.id)` — the \(what) is dropped, not guessed")
+            logger.warning("ideas: subtask seat moved under `\(idea.id)` — the verdict is dropped, not guessed")
             return
         }
         write(&fresh.miniSubtasks[seat.index])
-        do { try await FileLoader.saveIdea(fresh, at: fp) }
-        catch { logger.warning("ideas: \(what) save failed for `\(idea.id)`: \(error)") }
+        do { try await FileLoader.saveIdea(fresh, at: ideaFile(idea)) }
+        catch { logger.warning("ideas: could not \(what) `\(idea.id)`: \(error)") }
     }
 
     private static func settlePending(
@@ -316,6 +375,13 @@ enum IdeaExecutor {
         for (i, entry) in pending {
             let seat = SubtaskSeat(index: offset + i, id: entry.id, task: entry.task)
             guard let run = recorded[entry] else {
+                // No row in logs.db = the turn died before it recorded anything (killed container, lost
+                // tmpfs, hard reboot). Close the verdict-less step as failed — an open verdict keeps the
+                // ask blind ("NO RECORDED OUTCOME") forever and is never retried. A known `.ok` keeps its
+                // verdict: it is only waiting for a note.
+                if entry.result == nil {
+                    await stampSeat(idea, seat: seat, .failed, logger: logger)
+                }
                 continue
             }
             switch entry.result {
@@ -355,7 +421,7 @@ enum IdeaExecutor {
     private static func stampOutput(
         _ idea: IdeaInfo, seat: SubtaskSeat, output: String, logger: Logger
     ) async {
-        await stampOnSeat(idea, seat: seat, what: "minimized output", logger: logger) {
+        await stampOnSeat(idea, seat: seat, what: "record the minimized note on", logger: logger) {
             $0.output = output
         }
     }
@@ -368,27 +434,82 @@ enum IdeaExecutor {
         return copy
     }
 
-    private static func claim(_ idea: IdeaInfo) async throws {
+    /// The seat is taken in ONE write: state, stamp and owner together, so a takeover leaves no half-claimed file.
+    private static func claim(_ idea: IdeaInfo, logger: Logger) async throws {
         try throwIfShareIdea(idea)
         let fp = ideaFile(idea)
-        guard var fresh = await loadIdeaWithRetry(fp) else {
-            throw IdeaRotateError("idea file unreadable: \(fp.string)")
-        }
         let now = Date().timeIntervalSinceReferenceDate
-        guard claimable(fresh.state, stamp: fresh.lastExecutedAt, now: now) else {
-            throw IdeaRotateError("idea is `\(fresh.state.rawValue)`, not claimable")
-        }
+        var fresh = try await claimableFreshIdea(idea, at: fp, now: now)
+        logTakeoverIfForeign(fresh, idea: idea, now: now, logger: logger)
         fresh.state = .running
         fresh.lastExecutedAt = now
+        fresh.claimedBy = machineId
         try await FileLoader.saveIdea(fresh, at: fp)
     }
 
-    private static func release(_ idea: IdeaInfo, logger: Logger) async {
-        guard var fresh = await loadIdeaWithRetry(ideaFile(idea)) else { return }
-        guard fresh.state == .running else { return }
+    /// The file as it stands NOW, never the scan-time copy: unreadable or unclaimable throws, so a turn that lost its
+    /// seat between the scan and the claim writes nothing at all.
+    private static func claimableFreshIdea(_ idea: IdeaInfo, at fp: FilePath, now: Double) async throws -> Idea {
+        guard let fresh = await loadIdeaWithRetry(fp) else {
+            throw IdeaRotateError("idea file unreadable: \(fp.string)")
+        }
+        guard claimable(fresh.state, stamp: fresh.lastExecutedAt, now: now) else {
+            throw IdeaRotateError("idea is `\(fresh.state.rawValue)`, not claimable")
+        }
+        return fresh
+    }
+
+    /// The stale clock is the ONLY takeover mechanism — this one line is the entire takeover history.
+    private static func logTakeoverIfForeign(_ fresh: Idea, idea: IdeaInfo, now: Double, logger: Logger) {
+        guard let holder = foreignHolder(fresh.claimedBy) else { return }
+        assert(!isLive(fresh, now: now), "a takeover is logged only for a claim the stale clock has already released")
+        logger.warning("ideas: took over `\(idea.id)` at \(idea.instanceId) from machine `\(holder)` — its \(Int(claimValiditySecs / 3600)) h claim expired")
+    }
+
+    /// Only the holder releases, and only a claim that still stands — a mid-run pause (C9) or a takeover elsewhere
+    /// leaves the file exactly as its last writer meant it. Quiet on purpose: an ended turn is the normal case.
+    @discardableResult
+    private static func release(_ idea: IdeaInfo, logger: Logger) async -> Bool {
+        guard var fresh = await loadIdeaWithRetry(ideaFile(idea)),
+              fresh.state == .running, isMine(fresh.claimedBy) else { return false }
         fresh.state = .idle
-        do { try await FileLoader.saveIdea(fresh, at: ideaFile(idea)) }
-        catch { logger.warning("ideas: release save failed for `\(idea.id)`: \(error)") }
+        fresh.claimedBy = nil
+        do {
+            try await FileLoader.saveIdea(fresh, at: ideaFile(idea))
+            return true
+        } catch {
+            logger.warning("ideas: release save failed for `\(idea.id)` at \(idea.instanceId): \(error)")
+            return false
+        }
+    }
+
+    // MARK: - Boot reconciliation (a claim cannot outlive the process that made it)
+
+    /// Only THIS machine's dead turns are released — a foreign claim is a live process on another computer and must survive the reboot.
+    static func sweepStaleClaimsAtBoot(
+        logger: Logger,
+        paths: @escaping @Sendable () async throws -> [String] = { try await machineInstancePaths() }
+    ) async {
+        let known: [String]
+        do { known = try await paths() } catch {
+            logger.error("ideas: boot sweep cannot enumerate instances: \(error)")
+            return
+        }
+        var released = 0
+        for path in known {
+            released += await releaseOwnedClaims(at: path, logger: logger)
+        }
+        if released > 0 { logger.info("ideas: boot sweep released \(released) stale claim(s)") }
+    }
+
+    private static func releaseOwnedClaims(at path: String, logger: Logger) async -> Int {
+        let ideas: [IdeaInfo]
+        do { ideas = try await IdeaHandler().collectIdeas(at: path, logger: logger) } catch { return 0 }
+        var released = 0
+        for idea in ideas where idea.state == .running {
+            if await release(idea, logger: logger) { released += 1 }
+        }
+        return released
     }
 
     private static func decideSubtask(_ idea: IdeaInfo, wf: Workflow, ask: @escaping Ask) async throws -> String {
@@ -422,14 +543,15 @@ enum IdeaExecutor {
         return wf
     }
 
-    private static func appendAndSave(_ idea: IdeaInfo, entry: MiniSubtask) async throws -> SubtaskSeat {
-        let fp = ideaFile(idea)
-        guard var fresh = await loadIdeaWithRetry(fp) else {
-            throw IdeaRotateError("idea file unreadable: \(fp.string)")
+    private static func appendAndSave(
+        _ idea: IdeaInfo, entry: MiniSubtask, logger: Logger
+    ) async throws -> SubtaskSeat {
+        guard var fresh = await ownedIdea(idea, what: "append a micro-task to", logger: logger) else {
+            throw IdeaRotateError("the turn lost its seat on `\(idea.id)` — no micro-task is invented for another machine")
         }
         let seat = SubtaskSeat(index: fresh.miniSubtasks.count, id: entry.id, task: entry.task)
         fresh.miniSubtasks.append(entry)
-        try await FileLoader.saveIdea(fresh, at: fp)
+        try await FileLoader.saveIdea(fresh, at: ideaFile(idea))
         return seat
     }
 
@@ -575,15 +697,6 @@ struct IdeaRotateError: Error, CustomStringConvertible {
     let message: String
     init(_ message: String) { self.message = message }
     var description: String { message }
-}
-
-private func ensureMachineStateGitignore(at dir: FilePath) {
-    let fp = dir.appending(".gitignore")
-    if PathIO.isFileExistent(atPath: fp.string) { return }
-    let created = FileManager.default.createFile(atPath: fp.string, contents: Data(machineStateGitignoreRule.utf8))
-    // assert() compiles out in release — without this line a failed shield write is invisible.
-    if !created { log.err("ideas: machine-state shield write failed at \(fp.string) — state under it may try to commit") }
-    assert(created)
 }
 
 private extension String {

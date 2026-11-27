@@ -718,6 +718,10 @@ body {
 
 .idea-picker.open .idea-picker-menu { display: block; animation: slide-down 0.2s ease; }
 
+/* a composer the 30s rebuild re-rendered open paints instantly — the slide belongs to a genuine open, never to a restore */
+.idea-capture.restored .idea-actions,
+.idea-capture.restored .idea-picker.open .idea-picker-menu { animation: none; }
+
 .idea-picker-item {
     display: flex;
     flex-direction: column;

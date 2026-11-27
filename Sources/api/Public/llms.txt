@@ -256,7 +256,14 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   paused separately.
   Idea : { id, text, workflow_id, workflow_name?, created_at (unix ms),
            instance_id, state, last_executed_at? (unix ms, nil = never ran),
-           done_at? (unix ms), steps, mini_subtasks? }
+           done_at? (unix ms), steps, mini_subtasks?,
+           claimed_by? (machine id; absent = unclaimed) }
+  claimed_by = the machine holding the current turn (MachineIdentity.id).
+  Absent means nobody holds the turn (every non-running idea); files written
+  before the field, null, and the interim "" spelling all read as absent.
+  Several computers may share one instances folder and still work in
+  parallel: one turn and one project per machine. A "running" idea with no
+  owner is a DEBUG assert — a release build reads it as unclaimed.
   steps = count of mini_subtasks on disk (the full sediment); mini_subtasks =
   ALL of them, oldest first, as {id, task, result?, output?} (nil when none) —
   the wire never withholds history; the executor's own prompt window (the
@@ -274,8 +281,9 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   + no output is the resumable state "run finished, note not written", so a
   reboot never loses a finished run.
   An unknown result VALUE fails the file's decode (extend MiniSubtaskResult).
-  /ideas.html shows a failed micro-task in red — its own strip and its own
-  trail row — and counts failed steps across the FULL history in its header
+  /ideas.html shows a failed micro-task in red exactly once — its own strip
+  while it is the newest step, its own trail row once a newer step has landed
+  — and counts failed steps across the FULL history in its header
   tag (the count reads the whole mini_subtasks list); the idea itself
   carries no verdict. (The retired idea-level last_result/last_error keys are
   simply ignored by the decoder, so old files load unchanged.)
@@ -297,8 +305,9 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   ONE idea at a time; each tick first reads this machine's engine flag —
   paused means the tick returns before any scan (see the engine routes
   above) — then skips every held project while collecting the pool (the
-  project engine routes above). Any fresh "running" claim (any machine's) holds the
-  seat for the whole tick. Per turn: CLAIM (load-modify-save: state
+  project engine routes above). A fresh "running" claim by THIS machine holds
+  the seat for the whole tick; another machine's live claim closes only its own
+  idea and project. Per turn: CLAIM (load-modify-save: state
   "running" + last_executed_at = now — the claim IS the stamp; it rotates
   the idea to the back for every machine at once), RESUME FIRST — settle any
   window entry a previous turn left between its run and its writes (a missing

@@ -29,6 +29,7 @@ final class IdeaCodableTests: XCTestCase {
         XCTAssertEqual(back.workflowId, idea.workflowId)
         XCTAssertEqual(back.createdAt, idea.createdAt, accuracy: 0.0001)
         XCTAssertEqual(back.state, .idle, "no state chosen = idle, and it survives the trip")
+        XCTAssertNil(back.claimedBy, "no owner chosen = unclaimed, and it survives the trip")
     }
 
     func testWireKeysAreSnakeCase() async throws {
@@ -46,6 +47,7 @@ final class IdeaCodableTests: XCTestCase {
           text: "ship it",
           workflow_id: "nightly-guard",
           created_at: 700000000.0,
+          claimed_by: "",
           status: "new", // stage-2 addition, not schema change
           result: "pending"
         }
@@ -59,7 +61,7 @@ final class IdeaCodableTests: XCTestCase {
     func testLegacyFileDecodesIdleNeverExecuted() async throws {
         let fp = FilePath(tmp).appending("legacy.\(json)")
         try """
-        { text: "old", workflow_id: "w", created_at: 5.0 }
+        { text: "old", workflow_id: "w", created_at: 5.0, claimed_by: "" }
         """.write(toFile: fp.string, atomically: true, encoding: .utf8)
         let back = try await FileLoader.loadIdeaAtPath(fp)
         XCTAssertEqual(back.state, .idle, "no state key = idle, in the rotation")
@@ -68,20 +70,22 @@ final class IdeaCodableTests: XCTestCase {
 
     func testExplicitLegacyActiveDecodesIdle() async throws {
         let fp = FilePath(tmp).appending("legacy-active.\(json)")
-        try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0, state: \"active\" }"
+        try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0, claimed_by: \"\", state: \"active\" }"
             .write(toFile: fp.string, atomically: true, encoding: .utf8)
         let back = try await FileLoader.loadIdeaAtPath(fp)
         XCTAssertEqual(back.state, .idle, "the pre-\"idle\" vocabulary value still decodes")
     }
 
     func testRunningStateRoundTrip() async throws {
-        let idea = Idea(text: "t", workflowId: "w", createdAt: 1, state: .running, lastExecutedAt: 2)
+        let idea = Idea(text: "t", workflowId: "w", createdAt: 1, state: .running, lastExecutedAt: 2,
+                        claimedBy: "machine-1")
         let fp = FilePath(tmp).appending("running.\(json)")
         try await FileLoader.saveIdea(idea, at: fp)
         let raw = try String(contentsOfFile: fp.string, encoding: .utf8)
         XCTAssertTrue(raw.contains("\"running\""), "the executor's claim marker rides the file — raw: \(raw)")
         let back = try await FileLoader.loadIdeaAtPath(fp)
         XCTAssertEqual(back.state, .running)
+        XCTAssertEqual(back.claimedBy, "machine-1", "a running idea carries its owner through the trip")
     }
 
     func testUnknownStateValueIsRejected() async throws {
@@ -118,18 +122,56 @@ final class IdeaCodableTests: XCTestCase {
 
     func testRetiredIdeaLevelVerdictKeysAreIgnored() async throws {
         let fp = FilePath(tmp).appending("retired.\(json)")
-        try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0, last_result: \"failed\", last_error: \"boom\" }"
+        try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0, claimed_by: \"\", last_result: \"failed\", last_error: \"boom\" }"
             .write(toFile: fp.string, atomically: true, encoding: .utf8)
         let back = try await FileLoader.loadIdeaAtPath(fp)
         XCTAssertEqual(back.text, "x", "a file from the retired shape still loads")
         XCTAssertEqual(back.miniSubtasks, [], "the retired keys decode into nothing — micro-tasks are the only verdict seat")
     }
 
+    // MARK: - claimed_by (WHOSE turn it is — several machines may share one synced project folder)
+
+    func testClaimOwnerRoundTrip() async throws {
+        let idea = Idea(text: "t", workflowId: "w", createdAt: 1, state: .running, lastExecutedAt: 2,
+                        claimedBy: "C0F0E0D0-0000-0000-0000-000000000001")
+        let fp = FilePath(tmp).appending("claimed.\(json)")
+        try await FileLoader.saveIdea(idea, at: fp)
+        let raw = try String(contentsOfFile: fp.string, encoding: .utf8)
+        XCTAssertTrue(raw.contains("\"claimed_by\""), "the encoder must snake_case the key — raw: \(raw)")
+        let back = try await FileLoader.loadIdeaAtPath(fp)
+        XCTAssertEqual(back.claimedBy, idea.claimedBy, "the owner survives the trip")
+        XCTAssertEqual(back.state, .running, "the owner rides a running idea")
+    }
+
+    func testMissingOwnerDecodesNil() async throws {
+        let fp = FilePath(tmp).appending("legacy-claim.\(json)")
+        try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0 }"
+            .write(toFile: fp.string, atomically: true, encoding: .utf8)
+        let back = try await FileLoader.loadIdeaAtPath(fp)
+        XCTAssertNil(back.claimedBy, "an old file without claimed_by decodes nil — nobody holds the turn")
+    }
+
+    func testEmptyOwnerDecodesNil() async throws {
+        let fp = FilePath(tmp).appending("empty-owner.\(json)")
+        try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0, claimed_by: \"\" }"
+            .write(toFile: fp.string, atomically: true, encoding: .utf8)
+        let back = try await FileLoader.loadIdeaAtPath(fp)
+        XCTAssertNil(back.claimedBy, "the interim empty-owner spelling is nobody too")
+    }
+
+    func testUnclaimedOwnerIsWrittenAbsentNeverNull() async throws {
+        let fp = FilePath(tmp).appending("unowned.\(json)")
+        try await FileLoader.saveIdea(Idea(text: "t", workflowId: "w", createdAt: 1), at: fp)
+        let raw = try String(contentsOfFile: fp.string, encoding: .utf8)
+        XCTAssertFalse(raw.contains("claimed_by"), "an unclaimed idea writes no owner key at all — raw: \(raw)")
+        XCTAssertFalse(raw.contains("null"), "nil is absent on the wire, never null — raw: \(raw)")
+    }
+
     // MARK: - mini_subtasks (the executor's sediment — one dict per micro-task, no-wipe contract)
 
     func testMissingMiniSubtasksDecodesEmpty() async throws {
         let fp = FilePath(tmp).appending("no-subtasks.\(json)")
-        try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0, mini_subtasks_typo: [\"a\"] }"
+        try "{ text: \"x\", workflow_id: \"w\", created_at: 1.0, claimed_by: \"\", mini_subtasks_typo: [\"a\"] }"
             .write(toFile: fp.string, atomically: true, encoding: .utf8)
         let back = try await FileLoader.loadIdeaAtPath(fp)
         XCTAssertEqual(back.miniSubtasks, [], "no (or mis-keyed) mini_subtasks = empty sediment")

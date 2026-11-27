@@ -85,8 +85,11 @@
     }
 
     function expand(root, holderPath, idx, ids, seen, via) {
-        // only ROOTS carry assignments — the parent check ignores hand-edited mid-line fields
-        if (root.parent_id != null) return;
+        // only ROOTS carry assignments — the parent check ignores hand-edited mid-line fields.
+        // A parent that is not in the holder's folder (deleted upstream, or a copied node file)
+        // does not make the node mid-line: segments() re-roots it, so it keeps root privileges.
+        const folder = idx.byFolder.get(holderPath) || [];
+        if (root.parent_id != null && folder.some(e => e.id === root.parent_id)) return;
         for (const id of (root.assigned_node_ids || [])) {
             if (id === root.id) continue;
             const target = find(id, holderPath, idx);
@@ -189,6 +192,7 @@
         checkResolverAcrossFolders();
         checkResolverEdges();
         checkInactiveHolder();
+        checkOrphanRootAssignments();
         checkTapGrammar();
         checkSegments();
         console.log('All ladder sanity checks passed.');
@@ -263,6 +267,17 @@
         console.assert(JSON.stringify(r.ids) === JSON.stringify(['R1', 'R2', 'A1', 'A2', 'A3']),
             'resolve: a switched-off holder still expands its picks — the fresh panel node wins over the stale ladder copy');
         console.log('OK: inactive holder');
+    }
+
+    // a dangling parent (deleted upstream / copied node file) is a DRAWN root — its standing picks still ride
+    function checkOrphanRootAssignments() {
+        const f = fixture();
+        const orphan = f.entries.map(e =>
+            e.id === 'B1' ? Object.assign({}, e, { parent_id: 'deleted-upstream' }) : e);
+        const r = resolve(orphan.find(e => e.id === 'B1'), orphan);
+        console.assert(JSON.stringify(r.ids) === JSON.stringify(['R1', 'R2', 'A1', 'A2', 'A3', 'B1']),
+            'resolve: a dangling parent is a drawn root — its picks still expand');
+        console.log('OK: orphan root assignments');
     }
 
     function checkTapGrammar() {

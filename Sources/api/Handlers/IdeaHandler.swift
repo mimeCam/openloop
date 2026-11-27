@@ -7,6 +7,9 @@ import Foundation
 #endif
 import shared
 
+private let machineLabelPrefix = "machine · "
+private let machineLabelIdLength = 4
+
 struct IdeaHandler: Sendable {
 
     func getAll(req: Request) async throws -> IdeaListResponse {
@@ -26,15 +29,28 @@ struct IdeaHandler: Sendable {
                 heldProjects[instancePath] = true
             }
         }
-        let queue = queueOrder(all)
-        let paused = pausedIdeas(all)
-        let done = doneIdeas(all)
+        return queueResponse(all, enginePaused: await IdeaExecutor.enginePaused(), projectPauses: heldProjects)
+    }
+
+    /// Internal, not private: the sanity suite pins the wire's three lists (rotation, the fleet's seats, this machine's own).
+    func queueResponse(
+        _ all: [IdeaInfo], enginePaused: Bool, projectPauses: [String: Bool]
+    ) -> IdeaQueueResponse {
         let running = all.filter { $0.state == .running }
-        assert(queue.count + paused.count + done.count + running.count == all.count,
+        return IdeaQueueResponse(ideas: rotation(all, running: running), paused: pausedIdeas(all),
+                                 done: doneIdeas(all), running: running,
+                                 current: running.first { IdeaExecutor.isMine($0.claimedBy) },
+                                 machine: IdeaExecutor.machineIdentity,
+                                 enginePaused: enginePaused, projectPauses: projectPauses)
+    }
+
+    /// This machine's rotation: busy projects last, in the rotation's own order (`sorted` is not stable — two filters).
+    private func rotation(_ all: [IdeaInfo], running: [IdeaInfo]) -> [IdeaInfo] {
+        let closed = IdeaExecutor.foreignClaimedProjects(all, now: Date().timeIntervalSinceReferenceDate)
+        let queue = queueOrder(all)
+        assert(queue.count + pausedIdeas(all).count + doneIdeas(all).count + running.count == all.count,
                "every idea is queued, paused, done, or running")
-        return IdeaQueueResponse(ideas: queue, paused: paused, done: done, current: running.first,
-                                 enginePaused: await IdeaExecutor.enginePaused(),
-                                 projectPauses: heldProjects)
+        return queue.filter { !closed.contains($0.instanceId) } + queue.filter { closed.contains($0.instanceId) }
     }
 
     func create(req: Request) async throws -> IdeaResponse {
@@ -56,7 +72,7 @@ struct IdeaHandler: Sendable {
         try await setState(req: req, .idle)
     }
 
-    /// TODO: refuse the ILLEGAL moves with 409 — resume on `running`, pause on `done`; the UI never offers them, the API does.
+    /// The illegal moves are refused with 409 — the UI never offers them, the API does.
     private func setState(req: Request, _ state: IdeaState) async throws -> Response {
         let instancePath = try await req.validatedInstancePath()
         let ideaId = try req.routeParam("iid")
@@ -65,10 +81,42 @@ struct IdeaHandler: Sendable {
         guard var fresh = await IdeaExecutor.loadIdeaWithRetry(fp) else {
             throw Abort(.notFound, reason: "No idea `\(ideaId)` at this instance")
         }
+        if let reason = refusedMove(fresh, to: state) { throw Abort(.conflict, reason: reason) }
+        assert(state == .paused || state == .idle, "the lever writes only paused or idle — running and done are the executor's alone")
         fresh.state = state
         fresh.doneAt = nil // leaving `done` (a resume, or a pause) retires the stamp — the state is the fact
+        fresh.claimedBy = nil
         try await FileLoader.saveIdea(fresh, at: fp)
         return Response(status: .ok)
+    }
+
+    /// Every 409 the lever can earn, in one place: the UI's disabled lever is the first line, this is the second.
+    private func refusedMove(_ idea: Idea, to state: IdeaState) -> String? {
+        if let holder = IdeaExecutor.foreignLiveHolder(idea, now: Date().timeIntervalSinceReferenceDate) {
+            return "\(machineLabel(holder)) holds this idea's current turn — pause it there, or wait for the turn to finish."
+        }
+        return Self.illegalMove(on: idea, to: state)
+    }
+
+    // TODO: the machine name roster (UX spec §12 rule 4) makes this say `mbp-1` instead.
+    private func machineLabel(_ id: String) -> String {
+        assert(id.notEmpty)
+        return "Machine `\(machineLabelPrefix)\(id.prefix(machineLabelIdLength))`"
+    }
+
+    /// Internal, not private: the sanity suite pins the moves without manufacturing a `Request`.
+    /// A pause on this machine's OWN running idea stays legal on purpose — the user's word outranks the turn (C9).
+    static func illegalMove(on idea: Idea, to state: IdeaState) -> String? {
+        switch state {
+        case .idle:
+            return idea.state == .running
+                ? "This idea is running — resuming it would drop a live turn; wait for the turn to finish." : nil
+        case .paused:
+            return idea.state == .done
+                ? "This idea is done — resume it to bring it back into the rotation; pausing a finished idea means nothing." : nil
+        case .running, .done:
+            return "`\(state.rawValue)` is written by the executor alone — no lever sets it."
+        }
     }
 
     // MARK: - Engine pause / resume (the machine-level lever — distinct from the per-idea one)
@@ -183,13 +231,16 @@ struct IdeaHandler: Sendable {
 
     private func info(file: String, idea: Idea, wfNames: [String: String], at instancePath: String) -> IdeaInfo {
         assert(idea.state == .done || idea.doneAt == nil, "done_at rides only on a done idea — the wire promises it")
+        assert(idea.state == .running ? idea.claimedBy != nil : idea.claimedBy == nil,
+               "claimed_by rides exactly a running idea — the wire promises it")
         return IdeaInfo(id: String(file.dropLast(".\(json)".count)), text: idea.text,
                  workflowId: idea.workflowId, workflowName: wfNames[idea.workflowId],
                  createdAt: idea.createdAt.refToUnixMs, instanceId: instancePath,
                  state: idea.state, lastExecutedAt: idea.lastExecutedAt.map { $0.refToUnixMs },
                  doneAt: idea.doneAt.map { $0.refToUnixMs },
                  steps: idea.miniSubtasks.count,
-                 miniSubtasks: idea.miniSubtasks.isEmpty ? nil : idea.miniSubtasks)
+                 miniSubtasks: idea.miniSubtasks.isEmpty ? nil : idea.miniSubtasks,
+                 claimedBy: idea.claimedBy)
     }
 
     fileprivate func ownWorkflowNames(for instancePath: String) async throws -> [String: String] {
@@ -246,6 +297,8 @@ extension IdeaHandler {
         var doneAt: Int64?
         var steps: Int
         var miniSubtasks: [MiniSubtask]?
+        /// The machine holding the current turn (`MachineIdentity.id`); nil = nobody — a non-running idea carries no owner.
+        var claimedBy: String? = nil
 
         /// The idea's micro-task ledger: nil on the wire means "none recorded yet", never "unknown".
         var ledger: [MiniSubtask] {
@@ -262,6 +315,7 @@ extension IdeaHandler {
             case lastExecutedAt = "last_executed_at"
             case doneAt = "done_at"
             case miniSubtasks = "mini_subtasks"
+            case claimedBy = "claimed_by"
         }
     }
 
@@ -279,12 +333,15 @@ extension IdeaHandler {
         var ideas: [IdeaInfo]
         var paused: [IdeaInfo]
         var done: [IdeaInfo]
+        var running: [IdeaInfo]
+        /// THIS machine's own seat (kept beside `running` until the frontend migrates to the rail).
         var current: IdeaInfo?
+        var machine: MachineIdentity
         var enginePaused: Bool
         var projectPauses: [String: Bool]
 
         enum CodingKeys: String, CodingKey {
-            case ideas, paused, done, current
+            case ideas, paused, done, current, running, machine
             case enginePaused = "engine_paused"
             case projectPauses = "project_pauses"
         }
@@ -348,19 +405,91 @@ extension IdeaHandler {
         try await isolatedSanityCheckDirShape(h, dir: dir)
         try await isolatedSanityCheckWorkflowGate(h, dir: dir)
         isolatedSanityCheckQueueOrder(h)
+        try await isolatedSanityCheckClaimOwnership(h, dir: dir)
         assert(0.0.refToUnixMs == unixMsAtReferenceDate, "reference-date → unix ms conversion")
         print("OK. ISOLATED_RUN_IDEAS (api) completed.")
     }
 }
 
+private func isolatedSanityCheckClaimOwnership(_ h: IdeaHandler, dir: String) async throws {
+    let claimed = FilePath(dir).appending("claimed.\(json)")
+    try await FileLoader.saveIdea(
+        Idea(text: "t", workflowId: "w", createdAt: 1, state: .running, lastExecutedAt: 2, claimedBy: "mbp-1"),
+        at: claimed)
+    let raw = try String(contentsOfFile: claimed.string, encoding: .utf8)
+    assert(raw.contains("\"claimed_by\"") && raw.contains("mbp-1"), "claimed_by rides the file — raw: \(raw)")
+    let back = try await FileLoader.loadIdeaAtPath(claimed)
+    assert(back.claimedBy == "mbp-1" && back.state == .running, "claimed_by survives the roundtrip")
+    let legacyFile = FilePath(dir).appending("legacy.\(json)")
+    try #"{text: "x", workflow_id: "w", created_at: 1.0}"#
+        .write(toFile: legacyFile.string, atomically: true, encoding: .utf8)
+    let legacy = try await FileLoader.loadIdeaAtPath(legacyFile)
+    assert(legacy.claimedBy == nil && legacy.state == .idle,
+           "an old file without claimed_by decodes nil — nobody holds the turn")
+    let emptyFile = FilePath(dir).appending("empty-owner.\(json)")
+    try #"{text: "x", workflow_id: "w", created_at: 1.0, claimed_by: ""}"#
+        .write(toFile: emptyFile.string, atomically: true, encoding: .utf8)
+    let empty = try await FileLoader.loadIdeaAtPath(emptyFile)
+    assert(empty.claimedBy == nil, "the interim empty-owner spelling reads as nobody too")
+    let unowned = FilePath(dir).appending("unowned.\(json)")
+    try await FileLoader.saveIdea(Idea(text: "t", workflowId: "w", createdAt: 1), at: unowned)
+    let unownedRaw = try String(contentsOfFile: unowned.string, encoding: .utf8)
+    assert(!unownedRaw.contains("claimed_by") && !unownedRaw.contains("null"),
+           "an unclaimed idea writes no owner at all — absent, never null — raw: \(unownedRaw)")
+    isolatedSanityCheckQueueWire(h)
+    print("OK. ISOLATED_RUN_IDEAS (api) C4: claimed_by format (rides the file; a missing, null, or empty owner is nobody; a running idea without one is a DEBUG assert).")
+}
+
+/// The wire's three promises: busy projects sort last, `current` is THIS machine's seat, `running` carries every owner.
+private func isolatedSanityCheckQueueWire(_ h: IdeaHandler) {
+    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+    let mine = wireInfo("mine", at: "/p1", state: .running, by: IdeaExecutor.machineId, last: nowMs)
+    let theirs = wireInfo("theirs", at: "/p2", state: .running, by: "other-machine", last: nowMs)
+    let blocked = wireInfo("blocked", at: "/p2", created: 100)
+    let open = wireInfo("open", at: "/p3", created: 5_000)
+    let response = h.queueResponse([mine, theirs, blocked, open], enginePaused: false, projectPauses: [:])
+    assert(response.ideas.map(\.id) == ["open", "blocked"],
+           "busy projects sort last, so ideas[0] is a promise this machine keeps — got \(response.ideas.map(\.id))")
+    assert(response.current?.id == "mine", "current is THIS machine's own seat, never another machine's")
+    assert(response.running.map(\.id) == ["mine", "theirs"], "running carries every live seat in the pool")
+    let wire = String(data: try! JSONEncoder().encode(response), encoding: .utf8) ?? ""
+    assert(wire.contains("\"running\":[") && wire.contains("\"machine\":{") && wire.contains("\"claimed_by\":"),
+           "the wire names the running lane, this machine, and every owner — got \(wire.prefix(240))")
+    isolatedSanityCheckIllegalMoves()
+}
+
+/// The lever's refusals: what a stale tab must never write, and what stays legal on purpose.
+private func isolatedSanityCheckIllegalMoves() {
+    let idle = Idea(text: "t", workflowId: "w", createdAt: 1)
+    assert(IdeaHandler.illegalMove(on: idle, to: .paused) == nil && IdeaHandler.illegalMove(on: idle, to: .idle) == nil,
+           "an idle idea accepts both levers")
+    let running = Idea(text: "t", workflowId: "w", createdAt: 1, state: .running, lastExecutedAt: 1, claimedBy: "other")
+    assert(IdeaHandler.illegalMove(on: running, to: .paused) == nil,
+           "a pause on a running idea stays legal — the user's word outranks the turn (C9)")
+    assert(IdeaHandler.illegalMove(on: running, to: .idle) != nil,
+           "a resume on a running idea would silently drop a live turn — refused")
+    let done = Idea(text: "t", workflowId: "w", createdAt: 1, state: .done, doneAt: 2)
+    assert(IdeaHandler.illegalMove(on: done, to: .idle) == nil, "a done idea resumes back into the rotation")
+    assert(IdeaHandler.illegalMove(on: done, to: .paused) != nil, "a pause on a done idea means nothing — refused")
+}
+
+private func wireInfo(
+    _ id: String, at instance: String, state: IdeaState = .idle,
+    by claimedBy: String? = nil, last: Int64? = nil, created: Int64 = 1
+) -> IdeaHandler.IdeaInfo {
+    IdeaHandler.IdeaInfo(id: id, text: "t", workflowId: "wf", workflowName: nil, createdAt: created,
+                         instanceId: instance, state: state, lastExecutedAt: last, doneAt: nil,
+                         steps: 0, miniSubtasks: nil, claimedBy: claimedBy)
+}
+
 private func isolatedSanityCheckModelRoundtrip(dir: String) async throws {
     let legacy = FilePath(dir).appending("legacy.\(json)")
-    try #"{text: "old", workflow_id: "w", created_at: 5.0}"#
+    try #"{text: "old", workflow_id: "w", created_at: 5.0, claimed_by: ""}"#
         .write(toFile: legacy.string, atomically: true, encoding: .utf8)
     let old = try await FileLoader.loadIdeaAtPath(legacy)
     assert(old.state == .idle && old.lastExecutedAt == nil, "legacy idea decodes idle/never-executed")
     let active = FilePath(dir).appending("active.\(json)")
-    try #"{text: "a", workflow_id: "w", created_at: 5.0, state: "active"}"#
+    try #"{text: "a", workflow_id: "w", created_at: 5.0, claimed_by: "", state: "active"}"#
         .write(toFile: active.string, atomically: true, encoding: .utf8)
     let migrated = try await FileLoader.loadIdeaAtPath(active)
     assert(migrated.state == .idle, "the legacy value `active` decodes idle")
@@ -368,7 +497,7 @@ private func isolatedSanityCheckModelRoundtrip(dir: String) async throws {
         let fresh = FilePath(dir).appending("fresh-\(state.rawValue).\(json)")
         try await FileLoader.saveIdea(
             Idea(text: "t", workflowId: "w", createdAt: 1, state: state, lastExecutedAt: 2,
-                 doneAt: state == .done ? 3 : nil), at: fresh
+                 doneAt: state == .done ? 3 : nil, claimedBy: state == .running ? "mbp-1" : nil), at: fresh
         )
         let back = try await FileLoader.loadIdeaAtPath(fresh)
         assert(back.state == state && back.lastExecutedAt == 2, "\(state.rawValue) survives the save/load trip")
@@ -400,13 +529,13 @@ private func isolatedSanityCheckModelRoundtrip(dir: String) async throws {
                                          MiniSubtask(id: "s3", task: "in flight")],
            "each micro-task carries its OWN verdict through the trip")
     let mixedDicts = FilePath(dir).appending("mixed-dicts.\(json)")
-    try #"{text: "x", workflow_id: "w", created_at: 1.0, mini_subtasks: [{id: "m1", task: "one"}, {id: "m2", task: "dict one", result: "ok"}]}"#
+    try #"{text: "x", workflow_id: "w", created_at: 1.0, claimed_by: "", mini_subtasks: [{id: "m1", task: "one"}, {id: "m2", task: "dict one", result: "ok"}]}"#
         .write(toFile: mixedDicts.string, atomically: true, encoding: .utf8)
     let mixed = try await FileLoader.loadIdeaAtPath(mixedDicts)
     assert(mixed.miniSubtasks == [MiniSubtask(id: "m1", task: "one"), MiniSubtask(id: "m2", task: "dict one", result: .ok)],
            "verdict-less and verdict-carrying dicts decode side by side")
     let bareLegacy = FilePath(dir).appending("bare-legacy.\(json)")
-    try #"{text: "x", workflow_id: "w", created_at: 1.0, mini_subtasks: ["bare one"]}"#
+    try #"{text: "x", workflow_id: "w", created_at: 1.0, claimed_by: "", mini_subtasks: ["bare one"]}"#
         .write(toFile: bareLegacy.string, atomically: true, encoding: .utf8)
     do {
         _ = try await FileLoader.loadIdeaAtPath(bareLegacy)

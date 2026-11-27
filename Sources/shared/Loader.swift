@@ -10,7 +10,66 @@ import ArgumentParser
 
 public struct FileLoader { }
 
+private let log = PrintLog(module: "loader")
+
+/// The blanket `.gitignore` a machine-state folder carries — everything under it is this machine's own, never a repo's.
+private let machineStateGitignoreRule = "*\n"
+
+private let unknownMachineName = "unknown-machine"
+
 public extension FileLoader {
+
+    // MARK: - Machine identity (WHO holds a turn — several computers may share one synced project folder)
+
+    /// Read-through and self-healing: a missing, unreadable or non-UUID stored id is replaced by a freshly minted one.
+    static func loadMachineIdentity() -> MachineIdentity {
+        if let stored = storedMachineIdentity(), UUID(uuidString: stored.id) != nil { return stored }
+        return mintMachineIdentity()
+    }
+
+    static func ensureGitignoreShield(at dir: FilePath) {
+        assert(PathIO.isDirectoryExistent(atPath: dir.string), "the caller provisions the folder before shielding it")
+        let fp = dir.appending(".gitignore")
+        if PathIO.isFileExistent(atPath: fp.string) { return }
+        let created = FileManager.default.createFile(atPath: fp.string, contents: Data(machineStateGitignoreRule.utf8))
+        // assert() compiles out in release — without this line a failed shield write is invisible.
+        if !created { log.err("machine-state shield write failed at \(fp.string) — state under it may try to commit") }
+        assert(created)
+    }
+
+    private static func mintMachineIdentity() -> MachineIdentity {
+        let minted = MachineIdentity(id: UUID().uuidString, name: machineName())
+        do {
+            try persistMachineIdentity(minted)
+        } catch {
+            log.err("machine id: \(error)")
+            assertionFailure("an identity that fails to persist is a different machine on the next boot — \(error)")
+        }
+        return minted
+    }
+
+    private static func storedMachineIdentity() -> MachineIdentity? {
+        guard let data = FileManager.default.contents(atPath: Paths.machineIdFile.string), data.notEmpty else { return nil }
+        return try? dec.decode(MachineIdentity.self, from: data)
+    }
+
+    private static func persistMachineIdentity(_ identity: MachineIdentity) throws {
+        let dir = Paths.machineIdFile.removingLastComponent()
+        guard PathIO.createDirectoryIfNotExists(atPath: dir.string) else {
+            throw ValidationError("Failed to create the machine state folder: \(dir.string)")
+        }
+        ensureGitignoreShield(at: dir)
+        let data = try enc.encode(identity)
+        guard FileManager.default.createFile(atPath: Paths.machineIdFile.string, contents: data) else {
+            throw ValidationError("Failed to write the machine id to file: \(Paths.machineIdFile.string)")
+        }
+    }
+
+    // TODO: the friendly Computer Name on macOS (UX spec §4.1) — the id decides ownership, so the label may change shape without a migration.
+    private static func machineName() -> String {
+        let host = ProcessInfo.processInfo.hostName
+        return host.notEmpty ? host : unknownMachineName
+    }
 
     static func saveInstaneState(_ state: InstanceState) async throws {
         let data = try enc.encode(state)

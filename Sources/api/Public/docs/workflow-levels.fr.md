@@ -45,6 +45,10 @@ Les personas du même niveau ne coopèrent pas entre eux. Ils travaillent indép
 
 Cette isolation est intentionnelle — elle empêche la pensée de groupe et garantit que chaque persona contribue son expertise unique sans être influencé par ses pairs.
 
+## Ce qu'un niveau transmet
+
+Chaque sortie est la seule entrée du niveau suivant, et elle est transmise **telle quelle** — un persona la rédige donc comme un document autonome et abouti. Les faits, les décisions et les prochaines étapes sont énoncés eux-mêmes ; la plomberie qui les a transportés n'apparaît pas. Un persona ne mentionne jamais les fichiers ou dossiers de rapport qu'il a lus, ni leurs noms, ni un en-tête `Author:` / `Inputs:`, et n'écrit jamais « comme indiqué dans <rapport> » — le lecteur n'a pas vu ces fichiers, un pointeur vers eux ne lui apprend rien. Un coéquipier n'est crédité en ligne, par son nom, que lorsque son idée a réellement façonné le travail ; aucun document ni nom de fichier n'est cité.
+
 ## Voir aussi
 
 - [Workflows](workflow.md) — le panorama complet du fonctionnement des workflows

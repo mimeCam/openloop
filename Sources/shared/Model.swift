@@ -157,10 +157,13 @@ public struct Idea: Codable {
     public var doneAt: Double?
     /// The micro-tasks already worked on, oldest first — each entry its id, its text, its turn's own verdict, and the run's minimized note; the file itself is the full history.
     public var miniSubtasks: [MiniSubtask]
+    /// The machine holding the turn (`MachineIdentity.id`); nil = nobody — an idea that is not `running` carries no owner.
+    public var claimedBy: String?
 
     public init(text: String, workflowId: String, createdAt: Double,
                 state: IdeaState = .idle, lastExecutedAt: Double? = nil,
-                doneAt: Double? = nil, miniSubtasks: [MiniSubtask] = []) {
+                doneAt: Double? = nil, miniSubtasks: [MiniSubtask] = [],
+                claimedBy: String? = nil) {
         self.text = text
         self.workflowId = workflowId
         self.createdAt = createdAt
@@ -168,13 +171,14 @@ public struct Idea: Codable {
         self.lastExecutedAt = lastExecutedAt
         self.doneAt = doneAt
         self.miniSubtasks = miniSubtasks
+        self.claimedBy = claimedBy
     }
 
     private enum CodingKeys: String, CodingKey {
-        case text, workflowId, createdAt, state, lastExecutedAt, doneAt, miniSubtasks
+        case text, workflowId, createdAt, state, lastExecutedAt, doneAt, miniSubtasks, claimedBy
     }
 
-    /// Legacy migration: missing `state` key (or the old value "active") decodes idle; missing `mini_subtasks` decodes `[]`; an entry missing its `id`, an unknown state/result VALUE, or a stamp that is not a real date throws. The retired idea-level `last_result`/`last_error` keys are simply ignored — the decoder never reads them.
+    /// Legacy migration: missing `state` key (or the old value "active") decodes idle; missing `mini_subtasks` decodes `[]`; a missing, null, or empty `claimed_by` decodes nil (nobody); an entry missing its `id`, an unknown state/result VALUE, or a stamp that is not a real date throws. The retired idea-level `last_result`/`last_error` keys are simply ignored — the decoder never reads them.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         text = try c.decode(String.self, forKey: .text)
@@ -184,6 +188,9 @@ public struct Idea: Codable {
         lastExecutedAt = try c.decodeStampIfPresent(forKey: .lastExecutedAt)
         doneAt = try c.decodeStampIfPresent(forKey: .doneAt)
         miniSubtasks = try c.decodeIfPresent([MiniSubtask].self, forKey: .miniSubtasks) ?? []
+        claimedBy = try c.decodeIfPresent(String.self, forKey: .claimedBy).flatMap { $0.isEmpty ? nil : $0 }
+        assert(state != .running || claimedBy != nil,
+               "a running idea names the machine holding its turn — `claimed_by` is missing, null, or empty")
     }
 }
 
@@ -228,6 +235,20 @@ public extension Int64 {
 public extension Array where Element == MiniSubtask {
     func windowed(_ n: Int) -> [MiniSubtask] {
         Array(suffix(n))
+    }
+}
+
+// MARK: -
+
+/// `id` alone decides ownership — `name` (the hostname) is a label two machines may share, so it never does.
+public struct MachineIdentity: Codable, Sendable, Equatable {
+
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
     }
 }
 

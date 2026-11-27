@@ -45,6 +45,10 @@ Personas on the same level don't cooperate with each other. They work independen
 
 This isolation is intentional — it prevents groupthink and ensures each persona contributes their unique expertise without being influenced by peers.
 
+## What a level hands down
+
+Each output is the next level's only input, and it is passed along **verbatim** — so a persona writes it as a finished, standalone document. The facts, decisions and next steps are stated themselves; the plumbing that carried them is not. A persona never mentions the report files or folders it read, their filenames, or an `Author:` / `Inputs:` header, and never writes "as stated in <report>" — the reader did not see those files, so a pointer to them says nothing. A teammate is credited inline by name only when their idea materially shaped the work; documents and filenames are never cited.
+
 ## See also
 
 - [Workflows](workflow.md) — the full picture of how workflows work

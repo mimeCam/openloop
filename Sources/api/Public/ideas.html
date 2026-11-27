@@ -192,7 +192,6 @@
                 display: flex;
                 flex-direction: column;
                 gap: 6px;
-                transition: opacity var(--transition-base);
             }
             .idea-trail-row {
                 background: var(--bg-tertiary);
@@ -219,7 +218,7 @@
             }
             @media (prefers-reduced-motion: reduce) {
                 .idea-step-strip { animation: none; }
-                .idea-trail, .idea-steps-toggle .chev { transition: none; }
+                .idea-steps-toggle .chev { transition: none; }
             }
             /* lanes */
             .idea-card--next {

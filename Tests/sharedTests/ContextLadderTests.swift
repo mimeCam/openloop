@@ -3,10 +3,11 @@ import SystemPackage
 import shared
 
 // `Paths.contextLookupDirs` — the persona-context instance ladder: start
-// folder, parents toward home, the user-global share LAST (nearest wins),
-// with the never-twice guard for a worker registered AT the share and for
-// projects nested under it. All entries are instance folders — no
-// `.openloop` suffix (each consumer appends the wrapper itself).
+// folder, parents short of home (home is a trust boundary, not a project),
+// the user-global share LAST (nearest wins), with the never-twice guard for
+// a worker registered AT the share and for projects nested under it. All
+// entries are instance folders — no `.openloop` suffix (each consumer
+// appends the wrapper itself).
 final class ContextLadderTests: XCTestCase {
 
     private var tmp: String!
@@ -45,6 +46,36 @@ final class ContextLadderTests: XCTestCase {
         let walked = dirs(from: global)
         XCTAssertEqual(walked.first?.string, global)
         XCTAssertEqual(walked.filter { $0.string == global }.count, 1)
+    }
+
+    // Home is a trust boundary, not a project stop: the walk ends SHORT of it.
+    // An instance registered AT home is not a legal instance (`w2` refuses it),
+    // so its ladder is empty by design — never a hole to plug.
+    func testHomeFolderIsNotAProjectStop() {
+        let home = FilePath(NSHomeDirectory())
+        let dev = home.appending("dev")
+        let project = dev.appending("project")
+        let walked = Paths.dirsToHome(from: project)
+        XCTAssertEqual(walked.first?.string, project.string, "nearest first")
+        XCTAssertEqual(walked.last?.string, dev.string, "the walk ends at home's child — home itself is never a project stop")
+        XCTAssertFalse(walked.contains(home), "home is the trust boundary — not on the ladder")
+    }
+
+    func testInstanceAtHomeWalksNothing() {
+        let home = FilePath(NSHomeDirectory())
+        XCTAssertTrue(Paths.dirsToHome(from: home).isEmpty,
+                      "home is not a project — an instance registered there has no legal ladder")
+    }
+
+    func testGlobalShareFollowsTheWalk() {
+        let home = FilePath(NSHomeDirectory())
+        let dev = home.appending("dev")
+        let project = dev.appending("project")
+        let walked = Paths.contextLookupDirs(from: project, globalRoot: FilePath("/openloop-ladder-global"))
+        XCTAssertEqual(walked.map(\.string),
+                       [project.string, dev.string, "/openloop-ladder-global"],
+                       "the walk stops short of home and the share still rides last")
+        XCTAssertFalse(walked.contains(home))
     }
 
     func testProjectNestedUnderGlobalShareDoesNotDoubleAppend() {

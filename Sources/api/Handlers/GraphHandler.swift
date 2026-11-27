@@ -500,6 +500,7 @@ private extension GraphHandler {
     func writeConvo(_ parent: GraphRunLog?, id: String, at instancePath: String) throws -> String? {
         guard let parent else { return nil }
         let logs = try GraphStore.fetchRunLogs(nodeId: parent.nodeId, at: instancePath)
+        // Summaries only — the questions never ride into the next turn, hence each summary's self-sufficiency rule.
         let text = GraphStore.runSummaries(GraphStore.runChain(of: parent, in: logs))
         return try writeIfNotEmpty(text, in: try runDir(id), name: "convo.md")
     }
@@ -897,9 +898,11 @@ private func runSummary(
 }
 
 // Filter, not narrate: the output is the answer's own reply at the ask's depth — a plain-wording rule only, facts and depth stay.
+// Self-sufficient: the summary travels alone (convo.md carries it without the question) — it must name what the question only implied.
 private let summaryInstruction = """
     You are filtering the ANSWER below, with the QUESTION's ask as the filter: keep what serves that ask, at the depth the ask needs, and drop the rest of the ANSWER — other topics, unrelated repo changes, detail beyond the ask. Keep every change the ANSWER states about existing behavior — dropped checks, changed order, changed defaults — even when tucked into a trade-off aside: that is part of what the turn delivered, and later turns must not assume the old behavior still holds.
     The output is the filtered answer itself, written as the direct reply to the QUESTION — the answering agent's own reply at that depth, in its voice and stance: plain text, terse and dense, written for a 12-year-old reader — everyday words, short sentences, every technical term explained in plain words at first use; the wording simplifies, the facts and their names stay as they are.
+    The filtered answer travels without the QUESTION — it must stand on its own. Where the reply leans on the question, carry the question's reference/context in, e.g.: name the site, file, person, or other thing the QUESTION asks about by its actual name or value wherever the reply would otherwise say only "this", "it", "the site", or "the file". Enrich from the QUESTION only to resolve such references — never to add facts the ANSWER does not state.
     The first line is the most reusable sentence of the reply: its key fact or decision point.
     """
 // Delta vs convo.md — without it the summarizer re-compresses each turn's recap into the next convo.md, compounding every turn.

@@ -213,6 +213,7 @@
     }
 
     // MARK: subtask strip — the wire's last element is the newest micro-task
+    const STEPS_ON_THE_STRIP = 1;
 
     function subtasksOf(idea) {
         const list = idea.mini_subtasks ?? [];
@@ -228,10 +229,19 @@
         return step.result === 'failed';
     }
 
+    /** @param {FixtureIdea} idea */
+    function ledgerCut(idea) {
+        const ledger = subtasksOf(idea);
+        const trail = ledger.slice(0, -STEPS_ON_THE_STRIP);
+        const newest = ledger.at(-STEPS_ON_THE_STRIP);
+        assertIdeas(trail.every(step => step !== newest), 'trail: the strip owns the newest micro-task — no trail row carries it');
+        return { trail, newest };
+    }
+
     function stripHtml(idea, lane) {
-        const steps = subtasksOf(idea);
-        if (!steps.length) return lane === 'current' ? decidingStripHtml() : '';
-        return latestStripHtml(steps[steps.length - 1], lane === 'current', lane);
+        const newest = ledgerCut(idea).newest;
+        if (newest === undefined) return lane === 'current' ? decidingStripHtml() : '';
+        return latestStripHtml(newest, lane);
     }
 
     function decidingStripHtml() {
@@ -245,7 +255,8 @@
         return step.output ? `<span class="${cls}">${esc(step.output)}</span>` : '';
     }
 
-    function latestStripHtml(latest, live, lane) {
+    function latestStripHtml(latest, lane) {
+        const live = lane === 'current';
         const failed = failedStep(latest);
         const skin = live ? ' idea-step-strip--executing' : (failed ? ' idea-step-strip--failed' : '');
         const role = live ? ' role="status"' : '';
@@ -257,40 +268,46 @@
         </div>`;
     }
 
-    // MARK: trail — newest first, numbered from the first ever; the wire carries the full ledger, so shown == total
-    function hiddenSteps(idea) {
-        return idea.steps - 1;
+    // MARK: trail — the ledger minus the strip's newest step; the count and the rows read ONE cut
+    // TODO: window the trail behind an explicit "show all" past ~30 steps — never a silent truncation, never a "N of M" caption
+    const TRAIL_FIRST_NUMBER = 1;
+    const TRAIL_FAILED_MARK = '<span class="idea-trail-failed-mark" title="this micro-task failed">✗</span>';
+
+    /** @param {FixtureIdea} idea */
+    function trailRegionId(idea) { return `trail-${idea.id}`; }
+
+    /** @param {{ task: string, result?: 'ok'|'failed', output?: string }} step @param {number} number */
+    function trailRowHtml(step, number) {
+        assertIdeas(Number.isInteger(number) && number >= TRAIL_FIRST_NUMBER,
+            `trail: a row is numbered off its own ledger position — got ${number}`);
+        const failed = failedStep(step);
+        const cls = failed ? ' idea-trail-row--failed' : '';
+        const outcome = outcomeHtml(step, 'idea-trail-outcome');
+        return `<div class="idea-trail-row${cls}"><span class="idea-trail-idx">#${number}</span><span class="idea-trail-text">${failed ? TRAIL_FAILED_MARK : ''}${esc(taskOf(step))}${outcome}</span></div>`;
     }
 
-    function hasSubtasks(idea) {
-        return subtasksOf(idea).length > 0;
-    }
-
+    /** @param {FixtureIdea} idea */
     function trailRowsHtml(idea) {
-        const ledger = subtasksOf(idea);
-        const totalSteps = idea.steps;
-        return ledger.slice().reverse().map((step, i) => {
-            const failed = failedStep(step);
-            const cls = failed ? ' idea-trail-row--failed' : '';
-            const mark = failed ? '<span class="idea-trail-failed-mark" title="this micro-task failed">✗</span>' : '';
-            const outcome = outcomeHtml(step, 'idea-trail-outcome');
-            return `<div class="idea-trail-row${cls}"><span class="idea-trail-idx">#${totalSteps - i}</span><span class="idea-trail-text">${mark}${esc(taskOf(step))}${outcome}</span></div>`;
-        }).join('');
+        const numbered = ledgerCut(idea).trail.map((step, idx) => trailRowHtml(step, idx + TRAIL_FIRST_NUMBER));
+        return numbered.reverse().join('');
     }
 
+    /** @param {FixtureIdea} idea */
     function trailToggleHtml(idea) {
-        if (!hasSubtasks(idea)) return '';
-        const n = hiddenSteps(idea);
+        const hiddenSteps = ledgerCut(idea).trail.length;
+        if (!hiddenSteps) return '';
         const open = expandedIdeas.has(idea.id);
-        return `<button type="button" class="idea-steps-toggle" aria-expanded="${open}" aria-controls="trail-${esc(idea.id)}">
-            <span>${n} more ▾</span><svg class="chev" width="8" height="5" viewBox="0 0 8 5" fill="none" aria-hidden="true"><path d="M1 1l3 3 3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        return `<button type="button" class="idea-steps-toggle" aria-expanded="${open}" aria-controls="${esc(trailRegionId(idea))}">
+            <span>${hiddenSteps} more ▾</span><svg class="chev" width="8" height="5" viewBox="0 0 8 5" fill="none" aria-hidden="true"><path d="M1 1l3 3 3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         </button>`;
     }
 
+    /** @param {FixtureIdea} idea */
     function trailHtml(idea) {
-        if (!hasSubtasks(idea)) return '';
+        const rows = trailRowsHtml(idea);
+        if (!rows) return '';
         const open = expandedIdeas.has(idea.id);
-        return `<div class="idea-trail" id="trail-${esc(idea.id)}" role="region" aria-label="Micro-task history" ${open ? '' : 'hidden'}>${trailRowsHtml(idea)}</div>`;
+        return `<div class="idea-trail" id="${esc(trailRegionId(idea))}" role="region" aria-label="Micro-task history" ${open ? '' : 'hidden'}>${rows}</div>`;
     }
 
     function cardFor(idea) {
@@ -413,6 +430,7 @@
         paintSlot(card.querySelector('.idea-card-meta-left'), spec.badge + heldChipHtml(idea) + wfChipHtml(idea) + projectChipHtml(idea));
         paintSlot(card.querySelector('.idea-card-date-slot'), dateSlotHtml(idea, lane));
         paintSlot(card.querySelector('.idea-trail-slot'), trailHtml(idea));
+        assertTrailPair(card);
         const prevLane = card.dataset.lane;
         if (lane === 'current' && prevLane && prevLane !== lane) beacon.ping(card);
         card.dataset.lane = lane;
@@ -422,7 +440,7 @@
     /** @param {HTMLButtonElement} btn */
     function toggleTrail(btn) {
         const card = btn.closest('.idea-card');
-        if (!(card instanceof HTMLElement)) return;
+        if (!(card instanceof HTMLElement)) throw new Error('trail: the toggle rode outside a card — the paint keys the door by its card');
         const id = card.dataset.ideaId;
         if (id === undefined) throw new Error('trail: a toggled card lost its idea id — the paint is keyed by it');
         if (expandedIdeas.has(id)) expandedIdeas.delete(id);
@@ -438,12 +456,19 @@
         return /** @type {Lane} */ (lane);
     }
 
+    /** @param {HTMLElement} card */
+    function assertTrailPair(card) {
+        assertIdeas(Boolean(card.querySelector('.idea-steps-toggle')) === Boolean(card.querySelector('.idea-trail')),
+            'trail: the door and its region are painted together — an aria-controls may never dangle');
+    }
+
     /** @param {HTMLElement} card @param {string} id */
     function repaintTrail(card, id) {
         const idea = payloadById.get(id);
         if (idea === undefined) throw new Error(`No cached payload for idea \`${id}\` — the trail cannot repaint.`);
         paintSlot(card.querySelector('.idea-card-date-slot'), dateSlotHtml(idea, laneOf(card)));
         paintSlot(card.querySelector('.idea-trail-slot'), trailHtml(idea));
+        assertTrailPair(card);
     }
 
     // MARK: column skeleton
@@ -745,6 +770,42 @@
         console.assert(false, `gate: ${label}`);
     }
 
+    /** a scratch card host — appended so computed faces read, removed so no check leaks markup into the page
+     * @param {(host: HTMLElement) => void} body */
+    function withHost(body) {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        try { body(host); } finally { host.remove(); }
+    }
+
+    function deepIdea() { return sanityFixture().ideas[1]; }
+
+    const VERDICT_STEP = { older: 0, newest: 1 };
+
+    /** @param {string} id @param {number} failedAt */
+    function twoStepVerdict(id, failedAt) {
+        /** @type {{ id: string, task: string, result?: 'ok'|'failed', output?: string }[]} */
+        const steps = [{ id: `${id}1`, task: 'step one' }, { id: `${id}2`, task: 'step two' }];
+        steps[failedAt].result = 'failed';
+        return { ...deepIdea(), id, steps: steps.length, mini_subtasks: steps };
+    }
+
+    function oneStepIdea() {
+        const mini_subtasks = [{ id: 'o1', task: 'only' }];
+        return { ...deepIdea(), id: 'one', steps: mini_subtasks.length, mini_subtasks };
+    }
+
+    function xssLedgerIdea() {
+        const mini_subtasks = [{ id: 'e1', task: '<img src=x onerror=alert(1)>' }, { id: 'e2', task: 'ok', result: 'ok' }];
+        return { ...deepIdea(), id: 'xss', steps: mini_subtasks.length, mini_subtasks };
+    }
+
+    function runningIdea() {
+        const idea = sanityRunningFixture().current;
+        if (idea === undefined) throw new Error('fixture: the running fixture carries no current claim');
+        return idea;
+    }
+
     function checkWireGate() {
         assertQueueShape(sanityFixture());
         assertQueueShape(sanityRunningFixture());
@@ -774,63 +835,102 @@
     }
 
     function checkFailedStepPaint() {
-        const host = document.createElement('div');
-        document.body.appendChild(host);
-        const base = { ...sanityFixture().ideas[1], id: 'doomed', steps: 2,
-                       mini_subtasks: [{ id: 'f1', task: 'did fine', result: 'ok' }, { id: 'f2', task: 'the step that died', result: 'failed' }] };
-        const card = paintedCard(base, 'rot');
-        host.append(card);
-        const strip = card.querySelector('.idea-step-strip');
-        console.assert(strip.classList.contains('idea-step-strip--failed'), 'verdict: the failed newest micro-task paints its strip red');
-        console.assert(strip.textContent.includes('✗') && strip.textContent.includes('the step that died'),
-            'verdict: the strip marks and names the failed micro-task');
-        expandedIdeas.add('doomed');
-        paintedCard(base, 'rot');
-        const rows = Array.from(card.querySelectorAll('.idea-trail-row'));
-        console.assert(rows.length === 2 && rows[0].classList.contains('idea-trail-row--failed') && rows[0].textContent.includes('✗'),
-            'verdict: the failed micro-task paints its OWN trail row red');
-        console.assert(rows.length === 2 && !rows[1].classList.contains('idea-trail-row--failed'),
-            'verdict: a healthy micro-task in the same window stays neutral');
-        expandedIdeas.delete('doomed');
-        const xss = { ...base, id: 'xss-step', mini_subtasks: [{ id: 'x1', task: '<img src=x onerror=alert(1)>', result: 'failed' }] };
-        const xssCard = paintedCard(xss, 'rot');
-        host.append(xssCard);
-        console.assert(!xssCard.querySelector('.idea-step-strip img'), 'verdict: raw micro-task text never reaches the DOM');
-        const healthy = paintedCard({ ...sanityFixture().ideas[0], id: 'healthy-step', mini_subtasks: [{ id: 'h1', task: 'fine', result: 'ok' }] }, 'next');
-        host.append(healthy);
-        console.assert(!healthy.querySelector('.idea-step-strip--failed'), 'verdict: an ok micro-task paints nothing red');
-        const inFlight = paintedCard({ ...sanityFixture().ideas[0], id: 'in-flight-step', mini_subtasks: [{ id: 'i1', task: 'running now' }] }, 'next');
-        host.append(inFlight);
-        console.assert(!inFlight.querySelector('.idea-step-strip--failed'), 'verdict: an in-flight micro-task paints nothing red');
-        console.assert(!card.querySelector('.idea-error') && !xssCard.querySelector('.idea-error'),
-            'verdict: no idea-level error block exists any more');
-        host.remove();
+        withHost(host => {
+            const newest = twoStepVerdict('doomed', VERDICT_STEP.newest);
+            const card = host.appendChild(paintedCard(newest, 'rot'));
+            assertFailedStrip(card);
+            assertFailureStaysOnStrip(card, newest);
+            assertOlderFailurePaintsRow(host, twoStepVerdict('sick', VERDICT_STEP.older));
+            assertOtherVerdicts(host);
+        });
         console.log('OK: checkFailedStepPaint');
     }
 
+    /** @param {HTMLElement} card */
+    function assertFailedStrip(card) {
+        const strip = need(card.querySelector('.idea-step-strip'), 'the failed strip');
+        console.assert(strip.classList.contains('idea-step-strip--failed'), 'verdict: the failed newest micro-task paints its strip red');
+        console.assert(strip.textContent.includes('✗') && strip.textContent.includes('step two'),
+            'verdict: the strip marks and names the failed micro-task');
+    }
+
+    /** @param {HTMLElement} card @param {FixtureIdea} idea */
+    function assertFailureStaysOnStrip(card, idea) {
+        expandedIdeas.add(idea.id);
+        paintedCard(idea, 'rot');
+        const rows = Array.from(card.querySelectorAll('.idea-trail-row'));
+        console.assert(rows.length === idea.steps - STEPS_ON_THE_STRIP && !rows[0].classList.contains('idea-trail-row--failed'),
+            'verdict: a failed newest step rings the alarm once — the trail holds the one healthy step, neutral');
+        expandedIdeas.delete(idea.id);
+    }
+
+    /** @param {HTMLElement} host @param {FixtureIdea} idea */
+    function assertOlderFailurePaintsRow(host, idea) {
+        const card = host.appendChild(paintedCard(idea, 'rot'));
+        expandedIdeas.add(idea.id);
+        paintedCard(idea, 'rot');
+        const row = need(card.querySelector('.idea-trail-row'), 'the older failed step\'s trail row');
+        console.assert(!card.querySelector('.idea-step-strip--failed'), 'verdict: an older failure leaves the strip neutral');
+        console.assert(row.classList.contains('idea-trail-row--failed') && row.textContent.includes('✗') && row.textContent.includes('#1'),
+            'verdict: the older failed micro-task paints its OWN trail row red, numbered #1');
+        expandedIdeas.delete(idea.id);
+    }
+
+    /** @param {HTMLElement} host */
+    function assertOtherVerdicts(host) {
+        const xssCard = host.appendChild(paintedCard(xssLedgerIdea(), 'rot'));
+        console.assert(!xssCard.querySelector('img') && needText(xssCard, 'the escaping ledger card').includes('<img src=x'),
+            'verdict: raw micro-task text never reaches the DOM raw — it rides as text');
+        const ok = host.appendChild(paintedCard({ ...sanityFixture().ideas[0], id: 'healthy-step', mini_subtasks: [{ id: 'h1', task: 'fine', result: 'ok' }] }, 'next'));
+        console.assert(!ok.querySelector('.idea-step-strip--failed'), 'verdict: an ok micro-task paints nothing red');
+        const live = host.appendChild(paintedCard({ ...sanityFixture().ideas[0], id: 'in-flight-step', mini_subtasks: [{ id: 'i1', task: 'running now' }] }, 'next'));
+        console.assert(!live.querySelector('.idea-step-strip--failed'), 'verdict: an in-flight micro-task paints nothing red');
+        assertNoErrorBlock(xssCard, ok, live);
+    }
+
+    /** @param {...HTMLElement} cards */
+    function assertNoErrorBlock(...cards) {
+        console.assert(cards.every(card => !card.querySelector('.idea-error')), 'verdict: no idea-level error block exists any more');
+    }
+
     function checkOutcomePaint() {
-        const host = document.createElement('div');
-        document.body.appendChild(host);
-        const noted = { ...sanityFixture().ideas[1], id: 'noted', steps: 2,
-                        mini_subtasks: [{ id: 'n1', task: 'did one', result: 'ok' },
-                                        { id: 'n2', task: 'did two', result: 'ok', output: 'all done — two is wired' }] };
-        const card = paintedCard(noted, 'rot');
-        host.append(card);
-        const strip = card.querySelector('.idea-step-outcome');
-        console.assert(Boolean(strip) && strip.textContent.includes('all done'),
-            'outcome: the newest step\'s note paints on the strip');
-        expandedIdeas.add('noted');
-        paintedCard(noted, 'rot');
+        withHost(host => {
+            /** @type {{ id: string, task: string, result?: 'ok'|'failed', output?: string }[]} */
+            const ledger = [{ id: 'n1', task: 'did one', result: 'ok', output: 'first note' },
+                            { id: 'n2', task: 'did two', result: 'ok', output: 'all done — two is wired' }];
+            /** @type {FixtureIdea} */
+            const noted = { ...deepIdea(), id: 'noted', steps: ledger.length, mini_subtasks: ledger };
+            const card = host.appendChild(paintedCard(noted, 'rot'));
+            assertStripOutcome(card);
+            assertTrailOutcome(card, noted);
+            assertNoOutcome(host);
+        });
+        console.log('OK: checkOutcomePaint');
+    }
+
+    /** @param {HTMLElement} card */
+    function assertStripOutcome(card) {
+        const strip = need(card.querySelector('.idea-step-outcome'), 'the strip outcome');
+        console.assert(strip.textContent.includes('all done'), 'outcome: the newest step\'s note paints on the strip');
+    }
+
+    /** @param {HTMLElement} card @param {FixtureIdea} idea */
+    function assertTrailOutcome(card, idea) {
+        expandedIdeas.add(idea.id);
+        paintedCard(idea, 'rot');
         const outcomes = Array.from(card.querySelectorAll('.idea-trail-outcome'));
-        console.assert(outcomes.length === 1 && outcomes[0].textContent.includes('all done'),
-            'outcome: a note paints under its own trail row — and only where one exists');
-        expandedIdeas.delete('noted');
-        const plain = paintedCard({ ...sanityFixture().ideas[0], id: 'plain', mini_subtasks: [{ id: 'pl1', task: 'bare' }] }, 'next');
-        host.append(plain);
+        console.assert(outcomes.length === idea.steps - STEPS_ON_THE_STRIP && outcomes[0].textContent.includes('first note'),
+            'outcome: a note paints under its own older trail row — and only where one exists');
+        console.assert(!outcomes.some(outcome => outcome.textContent.includes('all done')),
+            'outcome: the newest step\'s note stays on the strip, out of the trail');
+        expandedIdeas.delete(idea.id);
+    }
+
+    /** @param {HTMLElement} host */
+    function assertNoOutcome(host) {
+        const plain = host.appendChild(paintedCard({ ...sanityFixture().ideas[0], id: 'plain', mini_subtasks: [{ id: 'pl1', task: 'bare' }] }, 'next'));
         console.assert(!plain.querySelector('.idea-step-outcome') && !plain.querySelector('.idea-trail-outcome'),
             'outcome: an entry without a note renders no outcome line');
-        host.remove();
-        console.log('OK: checkOutcomePaint');
     }
 
     function checkLaneSplit() {
@@ -945,30 +1045,47 @@
     }
 
     function checkRunningPaint() {
-        const host = document.createElement('div');
-        document.body.appendChild(host);
-        const card = paintedCard(sanityRunningFixture().current, 'current');
-        host.append(card);
-        const strip = card.querySelector('.idea-step-strip--executing');
-        console.assert(Boolean(strip), 'running: the latest-step strip renders');
+        withHost(host => {
+            const card = host.appendChild(paintedCard(sanityRunningFixture().current, 'current'));
+            assertRunningStrip(card);
+            assertRunningTrail(card);
+            assertNoSediment(host);
+        });
+        console.log('OK: checkRunningPaint');
+    }
+
+    /** @param {HTMLElement} card */
+    function assertRunningStrip(card) {
+        const strip = need(card.querySelector('.idea-step-strip--executing'), 'the executing strip');
         console.assert(strip.getAttribute('role') === 'status', 'running: the arriving sentence is announced once');
         console.assert(strip.textContent.includes('“Wire the toggle”'), 'running: the newest micro-task rides verbatim, quoted');
-        console.assert(card.querySelector('.idea-card-date').textContent.startsWith('since'), 'running: the live card reads "since" (the claim time)');
-        const toggle = card.querySelector('.idea-steps-toggle');
-        console.assert(Boolean(toggle) && toggle.textContent.includes('2 more'), 'running: the toggle counts the steps the strip does not own');
-        expandedIdeas.add('a');
-        paintedCard(sanityRunningFixture().current, 'current');
+        console.assert(need(card.querySelector('.idea-card-date'), 'the running card\'s date').textContent.startsWith('since'),
+            'running: the live card reads "since" (the claim time)');
+        const hiddenSteps = runningIdea().steps - STEPS_ON_THE_STRIP;
+        console.assert(need(card.querySelector('.idea-steps-toggle'), 'the running card\'s toggle').textContent.includes(`${hiddenSteps} more`),
+            'running: the toggle counts the steps the strip does not own');
+    }
+
+    /** @param {HTMLElement} card */
+    function assertRunningTrail(card) {
+        const idea = runningIdea();
+        const hiddenSteps = idea.steps - STEPS_ON_THE_STRIP;
+        expandedIdeas.add(idea.id);
+        paintedCard(idea, 'current');
         const rows = Array.from(card.querySelectorAll('.idea-trail-row')).map(r => r.textContent);
-        console.assert(rows.length === 3 && rows[0].includes('#3') && rows[0].includes('Wire the toggle'),
-            'running: the ledger is the full history — its head row reconciles with the strip');
-        expandedIdeas.delete('a');
+        console.assert(rows.length === hiddenSteps && rows[0].includes(`#${hiddenSteps}`) && rows[0].includes('step two'),
+            `running: the trail opens on the step before the strip's — got ${rows.length} rows`);
+        console.assert(!rows.some(row => row.includes('Wire the toggle')), 'running: the strip\'s own step is in no trail row');
+        expandedIdeas.delete(idea.id);
+    }
+
+    /** @param {HTMLElement} host */
+    function assertNoSediment(host) {
         const firstStep = { ...sanityRunningFixture().current, steps: 0, mini_subtasks: undefined };
-        const firstCard = paintedCard(firstStep, 'current');
-        console.assert(firstCard.querySelector('.idea-step-strip--deciding'), 'running: no sediment yet — the first-step ask renders');
-        console.assert(firstCard.querySelector('.idea-trail') === null, 'running: no sediment — no dead trail');
-        console.assert(firstCard.querySelector('.idea-steps-toggle') === null, 'running: no sediment — no dead toggle');
-        host.remove();
-        console.log('OK: checkRunningPaint');
+        const card = host.appendChild(paintedCard(firstStep, 'current'));
+        console.assert(card.querySelector('.idea-step-strip--deciding'), 'running: no sediment yet — the first-step ask renders');
+        console.assert(card.querySelector('.idea-trail') === null && card.querySelector('.idea-steps-toggle') === null,
+            'running: no sediment — no dead trail, no dead toggle');
     }
 
     function checkStateButtons() {
@@ -997,26 +1114,61 @@
     }
 
     function checkTrail() {
-        const host = document.createElement('div');
-        document.body.appendChild(host);
-        const fixture = sanityFixture();
-        const card = paintedCard(fixture.ideas[1], 'rot');
-        host.append(card);
-        const toggle = card.querySelector('.idea-steps-toggle');
-        console.assert(Boolean(toggle), 'trail: a stepped card grows a toggle');
-        console.assert(toggle.textContent.includes('11 more'), "trail: the count is the full history minus the strip's one");
-        console.assert(card.querySelector('.idea-trail').hidden, 'trail: collapsed until asked');
-        expandedIdeas.add('c');
-        paintedCard(fixture.ideas[1], 'rot');
-        console.assert(!card.querySelector('.idea-trail').hidden, 'trail: unfolds in place');
-        const idxs = Array.from(card.querySelectorAll('.idea-trail-idx')).map(e => e.textContent);
-        const countdown = Array.from({ length: 12 }, (_, i) => `#${12 - i}`).join(',');
-        console.assert(idxs.join(',') === countdown, `trail: the whole ledger, newest first, numbered from the first ever — got ${idxs.join(',')}`);
-        console.assert(!card.querySelector('.idea-trail-caption'), 'trail: nothing is withheld — no "3 of N" caption');
-        console.assert(!paintedCard(fixture.ideas[0], 'next').querySelector('.idea-steps-toggle'), 'trail: zero steps — no dead control');
-        expandedIdeas.delete('c');
-        host.remove();
+        withHost(host => {
+            const card = host.appendChild(paintedCard(deepIdea(), 'rot'));
+            const toggle = need(card.querySelector('.idea-steps-toggle'), 'the trail toggle');
+            const hiddenSteps = deepIdea().steps - STEPS_ON_THE_STRIP;
+            console.assert(toggle.textContent.includes(`${hiddenSteps} more`), "trail: the count is the ledger minus the strip's own step");
+            console.assert(card.querySelector('.idea-trail').hidden, 'trail: collapsed until asked');
+            assertUnfoldsInPlace(card);
+            console.assert(!paintedCard(sanityFixture().ideas[0], 'next').querySelector('.idea-steps-toggle'), 'trail: zero steps — no dead control');
+        });
         console.log('OK: checkTrail');
+    }
+
+    /** @param {HTMLElement} card */
+    function assertUnfoldsInPlace(card) {
+        const idea = deepIdea();
+        expandedIdeas.add(idea.id);
+        paintedCard(idea, 'rot');
+        console.assert(!need(card.querySelector('.idea-trail'), 'the unfolded trail').hidden, 'trail: unfolds in place');
+        console.assert(!card.querySelector('.idea-trail-caption'), 'trail: nothing is withheld — no "N of M" caption');
+        expandedIdeas.delete(idea.id);
+    }
+
+    function checkTrailCut() {
+        withHost(host => {
+            const idea = deepIdea();
+            const card = host.appendChild(paintedCard(idea, 'rot'));
+            expandedIdeas.add(idea.id);
+            paintedCard(idea, 'rot');
+            assertCutShape(card, idea);
+            assertNoRepeat(card, idea);
+            expandedIdeas.delete(idea.id);
+        });
+        console.log('OK: checkTrailCut');
+    }
+
+    /** @param {HTMLElement} card @param {FixtureIdea} idea */
+    function assertCutShape(card, idea) {
+        const cut = idea.steps - STEPS_ON_THE_STRIP;
+        const rows = card.querySelectorAll('.idea-trail-row');
+        const idxs = Array.from(card.querySelectorAll('.idea-trail-idx')).map(e => e.textContent);
+        const toggle = need(card.querySelector('.idea-steps-toggle'), 'the trail toggle').textContent;
+        console.assert(rows.length === cut, `cut: the trail holds the ledger minus the strip's step — got ${rows.length} of ${idea.steps}`);
+        console.assert(toggle.includes(`${rows.length} more`), 'cut: the door promises exactly the rows behind it');
+        console.assert(idxs[0] === `#${cut}` && idxs.at(-1) === '#1',
+            `cut: the rows run #${cut} down to #1 — got ${idxs.join(',')}`);
+    }
+
+    /** @param {HTMLElement} card @param {FixtureIdea} idea */
+    function assertNoRepeat(card, idea) {
+        const ledger = subtasksOf(idea);
+        const newest = taskOf(ledger.at(-STEPS_ON_THE_STRIP));
+        const texts = Array.from(card.querySelectorAll('.idea-trail-text')).map(e => needText(e, 'a trail row\'s text'));
+        const strip = needText(card.querySelector('.idea-step-strip-body'), 'the strip body');
+        console.assert(strip.includes(newest), `cut: the newest step rides the strip — got ${strip}`);
+        console.assert(!texts.some(text => text.includes(newest)), 'cut: the newest step is in no trail row — one step, one place');
     }
 
     function checkHeldPaint() {
@@ -1048,25 +1200,34 @@
     }
 
     function checkSettledLanes() {
-        const host = document.createElement('div');
-        document.body.appendChild(host);
-        const card = paintedCard(sanityFixture().paused[0], 'paused');
-        host.append(card);
-        const strip = card.querySelector('.idea-step-strip');
-        console.assert(Boolean(strip) && strip.textContent.includes('Last step') && strip.textContent.includes('“paused two”'),
+        withHost(host => {
+            const card = host.appendChild(paintedCard(sanityFixture().paused[0], 'paused'));
+            assertSettledStrip(card);
+            assertSmallestTrail(card);
+        });
+        console.log('OK: checkSettledLanes');
+    }
+
+    /** @param {HTMLElement} card */
+    function assertSettledStrip(card) {
+        const strip = need(card.querySelector('.idea-step-strip'), 'the settled strip');
+        console.assert(strip.textContent.includes('Last step') && strip.textContent.includes('“paused two”'),
             'settled: the newest subtask rides the strip, labeled as history');
         console.assert(!strip.hasAttribute('role') && !strip.classList.contains('idea-step-strip--executing'),
             'settled: no live-region role, no executing skin — stale cards must not announce');
-        console.assert(Boolean(card.querySelector('.idea-steps-toggle')) &&
-            card.querySelector('.idea-steps-toggle').textContent.includes('1 more'),
+        const hiddenSteps = sanityFixture().paused[0].steps - STEPS_ON_THE_STRIP;
+        console.assert(need(card.querySelector('.idea-steps-toggle'), 'the settled toggle').textContent.includes(`${hiddenSteps} more`),
             'settled: the toggle counts the sediment the strip does not own');
-        expandedIdeas.add('p');
-        paintedCard(sanityFixture().paused[0], 'paused');
+    }
+
+    /** @param {HTMLElement} card */
+    function assertSmallestTrail(card) {
+        const settled = sanityFixture().paused[0];
+        expandedIdeas.add(settled.id);
+        paintedCard(settled, 'paused');
         const idxs = Array.from(card.querySelectorAll('.idea-trail-idx')).map(e => e.textContent);
-        console.assert(idxs.join(',') === '#2,#1', `settled: the ledger is the full history, newest first — got ${idxs.join(',')}`);
-        expandedIdeas.delete('p');
-        host.remove();
-        console.log('OK: checkSettledLanes');
+        console.assert(idxs.join(',') === '#1', `settled: the smallest real trail — one row, #1 — got ${idxs.join(',')}`);
+        expandedIdeas.delete(settled.id);
     }
 
     // MARK: the finished shelf — DONE cards wear the state, offer no lever, and stay out of every other lane
@@ -1099,35 +1260,66 @@
     }
 
     function checkSingleStepLedger() {
-        const host = document.createElement('div');
-        document.body.appendChild(host);
-        const one = { ...sanityFixture().ideas[1], id: 'one', steps: 1, mini_subtasks: [{ id: 'o1', task: 'only' }] };
-        const card = paintedCard(one, 'rot');
-        host.append(card);
-        console.assert(card.querySelector('.idea-steps-toggle').textContent.includes('0 more'),
-            'ledger: one step ever — "0 more", the explicit zero that says complete');
-        expandedIdeas.add('one');
-        paintedCard(one, 'rot');
-        console.assert(!card.querySelector('.idea-trail').hidden && card.querySelectorAll('.idea-trail-row').length === 1,
-            'ledger: "0 more" still opens the one-row story');
-        expandedIdeas.delete('one');
-        host.remove();
+        withHost(host => {
+            const idea = oneStepIdea();
+            const card = host.appendChild(paintedCard(idea, 'rot'));
+            expandedIdeas.add(idea.id);
+            paintedCard(idea, 'rot');
+            assertNoDoorForOneStep(card);
+            expandedIdeas.delete(idea.id);
+        });
         console.log('OK: checkSingleStepLedger');
     }
 
+    /** @param {HTMLElement} card */
+    function assertNoDoorForOneStep(card) {
+        console.assert(card.querySelector('.idea-steps-toggle') === null, 'ledger: one step ever — no door that opens nothing');
+        console.assert(card.querySelector('.idea-trail') === null, 'ledger: no region either, so no aria-controls dangles');
+        console.assert(need(card.querySelector('.idea-step-strip-body'), 'the only step').textContent.includes('only'),
+            'ledger: the single headline stays on the strip');
+    }
+
+    function checkTrailBorn() {
+        withHost(host => {
+            const card = host.appendChild(paintedCard(oneStepIdea(), 'rot'));
+            assertSecondStepGrowsDoor(card);
+        });
+        console.log('OK: checkTrailBorn');
+    }
+
+    /** @param {HTMLElement} card */
+    function assertSecondStepGrowsDoor(card) {
+        const mini_subtasks = [{ id: 'o1', task: 'only' }, { id: 'o2', task: 'and another' }];
+        const two = { ...oneStepIdea(), steps: mini_subtasks.length, mini_subtasks };
+        const hiddenSteps = mini_subtasks.length - STEPS_ON_THE_STRIP;
+        paintedCard(two, 'rot');
+        console.assert(need(card.querySelector('.idea-steps-toggle'), 'the newborn door').textContent.includes(`${hiddenSteps} more`),
+            'born: the second step grows the door');
+        expandedIdeas.add(two.id);
+        paintedCard(two, 'rot');
+        console.assert(need(card.querySelector('.idea-trail-idx'), 'the newborn trail\'s first row').textContent === '#1',
+            'born: the step that was the headline becomes #1 — nothing renumbers under the eye');
+        expandedIdeas.delete(two.id);
+    }
+
     function checkSubtaskEscaping() {
-        const host = document.createElement('div');
-        document.body.appendChild(host);
-        const xss = { ...sanityFixture().ideas[1], id: 'xss', steps: 2, mini_subtasks: [{ id: 'e1', task: '<img src=x onerror=alert(1)>' }, { id: 'e2', task: 'ok', result: 'ok' }] };
-        const card = paintedCard(xss, 'rot');
-        host.append(card);
-        console.assert(!card.querySelector('.idea-step-strip img'), 'esc: strip subtask text never reaches the DOM raw');
-        expandedIdeas.add('xss');
-        paintedCard(xss, 'rot');
-        console.assert(!card.querySelector('.idea-trail img'), 'esc: trail subtask text never reaches the DOM raw');
-        expandedIdeas.delete('xss');
-        host.remove();
+        withHost(host => {
+            const idea = xssLedgerIdea();
+            const card = host.appendChild(paintedCard(idea, 'rot'));
+            console.assert(!card.querySelector('.idea-step-strip img'), 'esc: strip subtask text never reaches the DOM raw');
+            expandedIdeas.add(idea.id);
+            paintedCard(idea, 'rot');
+            assertEscapedTrail(card);
+            expandedIdeas.delete(idea.id);
+        });
         console.log('OK: checkSubtaskEscaping');
+    }
+
+    /** @param {HTMLElement} card */
+    function assertEscapedTrail(card) {
+        const text = needText(card.querySelector('.idea-trail-text'), 'the older step\'s trail text');
+        console.assert(!card.querySelector('.idea-trail img'), 'esc: trail subtask text never reaches the DOM raw');
+        console.assert(text.includes('<img src=x'), 'esc: the payload is present as text — the check passes on presence, not absence');
     }
 
     function checkStillPoll() {
@@ -1147,21 +1339,37 @@
     }
 
     function checkDrawerSurvivesPoll() {
-        const host = document.createElement('div');
-        document.body.appendChild(host);
-        const idea = sanityRunningFixture().current;
-        const card = paintedCard(idea, 'current');
-        host.append(card);
-        expandedIdeas.add('a');
-        const grew = { ...idea, steps: 4, mini_subtasks: [...(idea?.mini_subtasks ?? []), { id: 'r4', task: 'step four' }] };
-        paintedCard(grew, 'current');
-        console.assert(!card.querySelector('.idea-trail').hidden && card.querySelectorAll('.idea-trail-row').length === 4,
-            'poll: an open drawer stays open through a changing poll');
-        console.assert(card.querySelector('.idea-step-strip').textContent.includes('step four'),
-            'poll: a changed newest subtask does repaint the strip');
-        expandedIdeas.delete('a');
-        host.remove();
+        const running = runningIdea();
+        withHost(host => {
+            const card = host.appendChild(paintedCard(running, 'current'));
+            expandedIdeas.add(running.id);
+            assertGrownLedger(card);
+            expandedIdeas.delete(running.id);
+        });
         console.log('OK: checkDrawerSurvivesPoll');
+    }
+
+    /** @param {HTMLElement} card */
+    function assertGrownLedger(card) {
+        const running = runningIdea();
+        const mini_subtasks = [...subtasksOf(running), { id: 'r4', task: 'step four' }];
+        const grew = { ...running, steps: mini_subtasks.length, mini_subtasks };
+        const hiddenSteps = mini_subtasks.length - STEPS_ON_THE_STRIP;
+        paintedCard(grew, 'current');
+        const rows = Array.from(card.querySelectorAll('.idea-trail-row')).map(r => r.textContent);
+        console.assert(!need(card.querySelector('.idea-trail'), 'the open trail').hidden && rows.length === hiddenSteps,
+            `poll: an open drawer stays open through a changing poll — got ${rows.length} rows`);
+        assertRotatedTopRow(card, rows);
+    }
+
+    /** @param {HTMLElement} card @param {string[]} rows */
+    function assertRotatedTopRow(card, rows) {
+        console.assert(rows[0].includes(`#${rows.length}`) && rows[0].includes('Wire the toggle'),
+            'poll: the previous newest rotates into the trail as its new top row');
+        console.assert(need(card.querySelector('.idea-step-strip'), 'the repainted strip').textContent.includes('step four'),
+            'poll: a changed newest subtask does repaint the strip');
+        console.assert(need(card.querySelector('.idea-steps-toggle'), 'the toggle').textContent.includes(`${rows.length} more`),
+            'poll: the door re-counts with the ledger');
     }
 
     function checkToggleRepaint() {
@@ -1175,7 +1383,7 @@
         console.assert(Boolean(card.querySelector('.idea-lever-btn')), 'toggle: the pause/resume lever survives the trail toggle');
         console.assert(card.querySelector('.idea-steps-toggle').getAttribute('aria-expanded') === 'true',
             'toggle: the flip lands on aria-expanded');
-        expandedIdeas.delete('p');
+        expandedIdeas.delete(fixture.paused[0].id);
         host.remove();
         console.log('OK: checkToggleRepaint');
     }
@@ -1464,6 +1672,13 @@
     /** @param {Element | null} candidate @param {string} what @returns {HTMLElement} */
     function need(candidate, what) { if (!(candidate instanceof HTMLElement)) throw new Error('ideas sanity: missing ' + what); return candidate; }
 
+    /** @param {Element | null} candidate @param {string} what @returns {string} */
+    function needText(candidate, what) {
+        const text = need(candidate, what).textContent;
+        if (text === null) throw new Error(`ideas sanity: ${what} carries no text`);
+        return text;
+    }
+
     async function checkCountdownWiring() {
         const realFetch = window.fetch, liveCountdown = countdown;
         let calls = 0;
@@ -1517,13 +1732,12 @@
         console.log('OK: checkToggleResets');
     }
 
-    // in run order — awaited one by one
     const SANITY_CHECKS = [
         checkWireGate, checkFailedStepPaint, checkOutcomePaint, checkLaneSplit, checkZonePaint, checkQueuePaint,
         checkCardPaint, checkBeaconOnCurrentEntry, checkRunningPaint, checkStateButtons, checkHeldPaint, checkDonePaint,
-        checkTrail, checkSettledLanes, checkSingleStepLedger, checkSubtaskEscaping, checkStillPoll, checkDrawerSurvivesPoll,
-        checkToggleRepaint, checkTagCounts, checkEnginePaint, checkCellFaces, checkCellRooms, checkCellContract,
-        checkCountdownWiring, checkToggleResets,
+        checkTrail, checkTrailCut, checkTrailBorn, checkSettledLanes, checkSingleStepLedger, checkSubtaskEscaping,
+        checkStillPoll, checkDrawerSurvivesPoll, checkToggleRepaint, checkTagCounts, checkEnginePaint, checkCellFaces,
+        checkCellRooms, checkCellContract, checkCountdownWiring, checkToggleResets,
     ];
 
     async function sanityCheckList() {

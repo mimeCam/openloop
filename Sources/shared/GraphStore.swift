@@ -768,8 +768,13 @@ public struct GraphStore {
             seen: inout Set<String>,
             expanding: inout Set<String>
         ) {
-            // only ROOTS carry assignments — the parent check ignores hand-edited mid-line fields
-            guard root.parentId == nil else { return }
+            // only ROOTS carry assignments — the parent check ignores hand-edited mid-line fields.
+            // A parent that is not in the node's own folder (deleted upstream, or a copied node
+            // file) does not make it mid-line: the canvas re-roots it, so it keeps root privileges.
+            if let parent = root.parentId,
+               nodes(at: instancePath).contains(where: { $0.id == parent }) {
+                return
+            }
             guard expanding.insert(root.id).inserted else { return }
             for id in root.assignedNodeIds where id != root.id {
                 guard let target = find(id, from: instancePath) else {
@@ -1231,6 +1236,7 @@ public struct GraphStore {
         return head.id
     }
 
+    /// Summaries only — the prompts never ride along, so every summary must stand on its own (see the summarizer's prompt).
     public static func runSummaries(_ chain: [GraphRunLog]) -> String {
         chain.compactMap(\.summary).joined(separator: summaryFence)
     }
