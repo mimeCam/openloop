@@ -125,6 +125,65 @@ public struct Paths {
         Foundation.exit(1)
     }
 
+    /// Is `path` a project folder strictly INSIDE the user's home? Home is a
+    /// trust boundary: one worker is registered per project folder, and every
+    /// later consumer (`w2`, the docker-based agent launchers) refuses to run
+    /// outside `$HOME`. Symlinks are resolved first — a shortcut inside home
+    /// that points at a folder outside it does NOT count, because the OS
+    /// reports the real folder and that is the path that gets registered.
+    /// `$HOME` itself is not a project either: an instance registered there
+    /// has an empty ladder by design (`dirsToHome`), so it is refused the
+    /// same way as any other path.
+    public static func isInsideHome(
+        _ path: FilePath,
+        home: FilePath = FilePath(NSHomeDirectory())
+    ) -> Bool {
+        let homeComponents = (PathIO.realPath(atPath: home.string) ?? home.string)
+            .split(separator: "/")
+        let pathComponents = (PathIO.realPath(atPath: path.string) ?? path.string)
+            .split(separator: "/")
+
+        // Component equality, never a substring test: `/home/alice` must not
+        // count `/home/aliceb` as inside it.
+        guard pathComponents.count > homeComponents.count else { return false }
+        return Array(pathComponents.prefix(homeComponents.count)) == Array(homeComponents)
+    }
+
+    /// Refuse, early and with a message, a project that does not live under
+    /// the user's home — before any folder is provisioned or a service unit
+    /// is written. Without this guard `openloop` happily registers a worker
+    /// at e.g. `/var/local/ios`: registration succeeds, and the failure only
+    /// surfaces later (`w2` and the docker wrappers refuse, so nothing runs).
+    public static func exitIfOutsideHome() {
+        let cur = curDir
+        guard !isInsideHome(cur) else { return }
+
+        let home = FilePath(NSHomeDirectory())
+        var msg = """
+
+        openloop: refusing to start — this folder is not inside your home directory.
+
+          folder: \(cur.string)
+          home:   \(home.string)
+        """
+        if let pwd = ProcessInfo.processInfo.environment["PWD"], pwd != cur.string {
+            msg += "\n  shell:  \(pwd)   (a symlink — \"folder\" above is where it really points)"
+        }
+        msg += """
+
+        openloop registers one worker per project folder and records that folder as the
+        worker's working directory. Every later consumer — `w2` and the docker-based
+        agent launchers — runs only inside $HOME, so an instance registered here could
+        never execute a workflow.
+
+        Move the project under $HOME (or run openloop from a folder that really lives
+        there) and try again.
+        """
+
+        FileHandle.standardError.write((msg + "\n").data(using: .utf8) ?? Data())
+        Foundation.exit(1)
+    }
+
     public static func dirsToHome() -> [FilePath] {
         dirsToHome(from: curDir)
     }
@@ -414,6 +473,18 @@ public extension PathIO {
 
     static func isDescendantPath(_ decoded: String) -> Bool {
         decoded.notEmpty && decoded.first != "/" && !decoded.split(separator: "/").contains("..")
+    }
+
+    /// The real path with every symlink unfolded — the same answer the OS
+    /// gives for the current folder (`getcwd`). `nil` when the path cannot be
+    /// resolved (missing, permission denied); callers fall back to the path
+    /// exactly as given.
+    static func realPath(atPath path: String) -> String? {
+        path.withCString { cPath in
+            guard let resolved = realpath(cPath, nil) else { return nil }
+            defer { free(resolved) }
+            return String(cString: resolved)
+        }
     }
 }
 

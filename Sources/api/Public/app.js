@@ -10,6 +10,10 @@ document.addEventListener('DOMContentLoaded', function() {
     /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number, mount: (el: HTMLElement, opts?: { took?: number | null, epochMs?: number | null }) => HTMLElement }} RunTimerKit */
     const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
     if (!runTimerKit) throw new Error('app: runtimer.js failed to load — the run timer is required wiring, not an optional skin');
+    // ── the view switch — OpenLoopViewSwitch (viewswitch.js) ──
+    /** @typedef {{ mount: (options?: { onChange?: (view: string) => void }) => () => void, countUnread: (scope: ParentNode, data: { instances: object[] }) => void }} ViewSwitchKit */
+    const viewSwitchKit = /** @type {Window & { OpenLoopViewSwitch: ViewSwitchKit }} */ (/** @type {unknown} */ (window)).OpenLoopViewSwitch;
+    if (!viewSwitchKit) throw new Error('app: viewswitch.js failed to load — the switch is required wiring, not an optional skin');
     const launchHint = 'To launch an instance, run <code>openloop</code> from your project folder in the terminal';
 
     const instancePollSeconds = 30;
@@ -279,6 +283,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     async function fetchInstances(isAutoRefresh = false) {
         refreshIdeasEngine();
+        // TODO(poll guard): an open editor or an expanded instance freezes the rail's counts too — the poll resumes only once the guard lifts
         if (isAutoRefresh && (currentInlineEditor || expandedInstances.size > 0)) {
             countdownChip.reset();
             return;
@@ -293,7 +298,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const data = await response.json();
 
             assertContract(Array.isArray(data.instances), 'fetchInstances: .instances is contract-guaranteed (InstanceListResponse)');
-            updateNotifBubble(data.instances);
+            viewSwitchKit.countUnread(document, data);
             runningBadge.update(data.instances);
             mountFleetSeat(fleetSeat, seatEpochMs(data.instances)); // same payload, same poll — the seat is the badge's how-long twin
 
@@ -560,7 +565,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
     /** @param {ParentNode} scope */
     function markRestoredComposers(scope) {
-        scope.querySelectorAll('.idea-capture.open').forEach(cap => cap.classList.add('restored'));
+        scope.querySelectorAll('.idea-capture.open').forEach(cap => {
+            cap.classList.add('restored');
+            observeIdeaSize(cap); // the write replaced the node — the drag's listener rides the new one
+        });
     }
 
     /** @param {string} html @param {HTMLElement} [scope] */
@@ -1606,6 +1614,9 @@ document.addEventListener('DOMContentLoaded', function() {
     const ideaDrafts = new Map();
     /** @type {Map<string, IdeaWorkflow[]>} */
     const ideaWorkflows = new Map();
+    /** the height the user dragged the composer to (px) — keyed by instance path, replayed by every rebuild */
+    /** @type {Map<string, number>} */
+    const ideaSizes = new Map();
     const NO_IDEA_DRAFT = Object.freeze({ text: '', workflowId: '' });
     const NO_WORKFLOW_ID = '';
 
@@ -1717,11 +1728,62 @@ document.addEventListener('DOMContentLoaded', function() {
     function ideaRowHtml(path, draft, open) {
         assertContract(typeof draft.text === 'string' && typeof draft.workflowId === 'string', 'ideaRowHtml: a draft carries text + workflowId strings');
         return `<div class="idea-capture${open ? ' open' : ''}" data-instance-path="${esc(path)}">
-            ${ideaBulbSvg}<textarea class="idea-text" rows="2" placeholder="Type a raw idea…" aria-label="Raw idea for ${esc(path)}">${esc(draft.text)}</textarea>
+            ${ideaBulbSvg}<textarea class="idea-text" rows="2"${ideaTextHeightAttr(path, open)} placeholder="Type a raw idea…" aria-label="Raw idea for ${esc(path)}">${esc(draft.text)}</textarea>
             <div class="idea-actions">${ideaWorkflowPickerHtml(path, draft.workflowId)}${ideaSubmitBtnHtml(path)}</div>
             <span class="idea-saved-note" aria-live="polite">✓ Queued</span>
             <div class="idea-error" hidden></div>
         </div>`;
+    }
+
+    /** the drag's echo: a stored height rides ONLY an open row — a closed napkin is the 36px strip again
+     * @param {string} path @param {boolean} open */
+    function ideaTextHeightAttr(path, open) {
+        const px = open ? ideaSizes.get(path) : undefined;
+        return px === undefined ? '' : ` style="height:${px}px"`;
+    }
+
+    /** @param {HTMLElement} cap */
+    function paintIdeaSize(cap) {
+        const px = ideaSizes.get(ideaPathOf(cap));
+        if (px !== undefined) ideaTextArea(cap).style.height = `${px}px`;
+    }
+
+    /** the napkin's height dies with its text — the next idea starts at the composer's own size
+     * @param {HTMLElement} cap */
+    function forgetIdeaSize(cap) {
+        ideaSizes.delete(ideaPathOf(cap));
+        ideaTextArea(cap).style.height = '';
+    }
+
+    // the drag's one recorder: the browser writes the inline height while the corner moves, this writes the map —
+    // every rebuild reads the map back, so the field the user stretched stays stretched across the 30s re-render
+    /** @type {ResizeObserver | undefined} */
+    let ideaSizeObserver;
+
+    /** @param {HTMLTextAreaElement} text */
+    function rememberIdeaHeight(text) {
+        const px = Number.parseFloat(text.style.height);
+        if (!Number.isFinite(px)) return; // the un-dragged composer carries no inline height
+        const cap = ideaCapOf(text);
+        if (cap.classList.contains('open')) ideaSizes.set(ideaPathOf(cap), Math.round(px));
+    }
+
+    /** @param {HTMLElement} cap */
+    function observeIdeaSize(cap) {
+        if (typeof ResizeObserver === 'undefined') return; // the drag still works; only its replay is lost
+        if (ideaSizeObserver === undefined) {
+            const observer = new ResizeObserver(entries => {
+                for (const entry of entries) {
+                    const el = entry.target;
+                    if (!(el instanceof HTMLTextAreaElement)) continue;
+                    if (!el.isConnected) { observer.unobserve(el); continue; } // the rebuild replaced it — let it go
+                    rememberIdeaHeight(el);
+                }
+            });
+            ideaSizeObserver = observer;
+        }
+        const text = cap.querySelector('.idea-text');
+        if (text instanceof HTMLTextAreaElement) ideaSizeObserver.observe(text);
     }
 
     function ideaPickerLabelHtml(selected) {
@@ -1887,6 +1949,8 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         const path = ideaPathOf(cap);
         if (ideaStateOf(path) === 'none') ideaDrafts.set(path, emptyIdeaDraft());
+        paintIdeaSize(cap);
+        observeIdeaSize(cap);
         fillIdeaWorkflows(cap);
     }
 
@@ -1932,6 +1996,7 @@ document.addEventListener('DOMContentLoaded', function() {
         assertContract(text instanceof HTMLTextAreaElement, 'discardIdeaDraft: Escape arrives from the textarea');
         const cap = ideaCapOf(text);
         ideaDrafts.delete(ideaPathOf(cap));
+        forgetIdeaSize(cap);
         text.value = '';
         resetIdeaPicker(cap);
         hideIdeaError(cap);
@@ -1942,6 +2007,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function discardEmptyIdeaDraft(cap) {
         if (ideaTextArea(cap).value.trim() || ideaPickerValue(cap)) return;
         ideaDrafts.delete(ideaPathOf(cap));
+        forgetIdeaSize(cap);
         cap.classList.remove('open');
     }
 
@@ -1982,6 +2048,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function ideaSavedPulse(cap) {
         ideaDrafts.delete(ideaPathOf(cap));
         ideaTextArea(cap).value = '';
+        forgetIdeaSize(cap);
         resetIdeaPicker(cap);
         cap.classList.remove('open');
         cap.classList.add('saved');
@@ -2034,23 +2101,6 @@ document.addEventListener('DOMContentLoaded', function() {
         const btn = cap.querySelector('.idea-submit-btn');
         assertContract(btn instanceof HTMLButtonElement, 'ideaSubmitBtnOf: the row always carries its submit button');
         return btn;
-    }
-
-    let lastNotifTotal = 0;
-
-    function updateNotifBubble(instances) {
-        const badge = document.getElementById('notif-badge');
-        const count = document.getElementById('notif-count');
-        if (!badge || !count) return;
-        const total = instances.reduce((sum, d) => sum + (d.unreadNotifications || 0), 0);
-        count.textContent = total > 99 ? '99+' : String(total);
-        badge.classList.toggle('has-unread', total > 0);
-        if (total > lastNotifTotal) {
-            badge.classList.remove('badge-pop');
-            void badge.offsetWidth;
-            badge.classList.add('badge-pop');
-        }
-        lastNotifTotal = total;
     }
 
     // MARK: ideas engine
@@ -2293,8 +2343,11 @@ document.addEventListener('DOMContentLoaded', function() {
         return cd;
     }
 
+    /** @param {HTMLElement} chip @returns {HTMLElement | null} */
+    function chipDigitsIn(chip) { return chip.querySelector('.countdown-chip-digits'); }
+
     function wireHeaderSeats() {
-        countdownChip = makeCountdownChip(chipBtn, document.getElementById('refreshCountdown'), { held: sanityDoorOpen });
+        countdownChip = makeCountdownChip(chipBtn, chipDigitsIn(chipBtn), { held: sanityDoorOpen });
         runningBadge = makeRunningBadge(); // before the first fetch — fetchInstances already feeds it
         fleetSeat = makeFleetSeat(); // same order, same reason — the seat rides the badge's feed
     }
@@ -2604,6 +2657,14 @@ document.addEventListener('DOMContentLoaded', function() {
             openHelpPanel(currentHelpDoc);
         }
     });
+
+    const HOST_PANE_SELECTOR = '[data-view-pane]';
+    /** @returns {boolean} */
+    function hostAlreadyMountedTheSwitch() { return document.querySelector(HOST_PANE_SELECTOR) !== null; }
+
+    const checkViewSwitch = hostAlreadyMountedTheSwitch()
+        ? () => console.log('OK: checkViewSwitch — the host mounted the switch; the guest adds no second listener')
+        : viewSwitchKit.mount();
 
     async function fetchMarkdown(filename) {
         const langResponse = await fetch(`/docs/${filename}.${currentLang}.md`);
@@ -4435,7 +4496,9 @@ document.addEventListener('DOMContentLoaded', function() {
     const ISOLATED_RUN = false;
     const sanityRequested = new URLSearchParams(window.location.search).has('sanity');
     const sanityDoorOpen = ISOLATED_RUN || sanityRequested;
-    /** @typedef {{ run: (checks: () => void | Promise<void>, makeStub: () => typeof fetch) => Promise<void>, verdictOf: (mirror: string) => { passed: true } | { passed: false, reason: string }, checkViewport: () => void, mode: () => 'phone' | 'desktop', mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, roomProbe: (props: string[], render: (host: HTMLElement) => Element[]) => RoomFaces, assertRoomSplit: (faces: RoomFaces, ink: string[]) => void, assertCardReads: (faces: RoomFaces, what: string) => void, assertLightPinTwin: (kitClass: string, props: string[]) => void, ROOMS: Room[] }} SanityKit */
+    /** @typedef {{ key: 'running' | 'pass' | 'fail', title: string, chipTitle: string }} DoorState */
+    /** @typedef {(() => void | Promise<void>)[]} CheckList */
+    /** @typedef {{ mode: () => 'phone' | 'desktop', MOBILE_BP: number, door: (spec: { seat: string, rest: (state: DoorState) => void, stub: () => typeof fetch, checks: CheckList, settle?: () => void | Promise<void> }) => Promise<void>, mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, roomProbe: (props: string[], render: (host: HTMLElement) => Element[]) => RoomFaces, assertRoomSplit: (faces: RoomFaces, ink: string[], what: string) => void, assertCardReads: (faces: RoomFaces, what: string) => void, assertLightPinTwin: (kitClass: string, props: string[], what: string) => void, ROOMS: Room[] }} SanityKit */
     const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
     if (!sanityKit) throw new Error('app: sanity.js failed to load — the mirror is required wiring, not an optional skin');
 
@@ -4540,6 +4603,8 @@ document.addEventListener('DOMContentLoaded', function() {
             ideaDrafts.delete(IDEA_PATH);
             ideaDrafts.delete(IDEA_PATH2);
             ideaWorkflows.delete(IDEA_PATH);
+            ideaSizes.delete(IDEA_PATH);
+            ideaSizes.delete(IDEA_PATH2);
         }
     }
 
@@ -4665,6 +4730,30 @@ document.addEventListener('DOMContentLoaded', function() {
             console.assert(document.activeElement !== host.querySelector('.idea-text'), 'ideaSeat: nothing focused in the cell — no focus is stolen');
         });
         console.log('OK: checkIdeaSeatRestore');
+    }
+
+    // MARK: sanity — the drag
+    async function checkIdeaDragHeight() {
+        await withIdeaHost(host => {
+            ideaWorkflows.set(IDEA_PATH, IDEA_WORKFLOWS);
+            renderIdeaRows([[IDEA_PATH, { text: 'a long idea', workflowId: '' }]], host);
+            const text = host.querySelector('.idea-text');
+            console.assert(getComputedStyle(text).resize === 'vertical',
+                'ideaDrag: the open composer wears graph.html\'s resize policy — the corner is draggable');
+            text.style.height = '180px';
+            rememberIdeaHeight(text);
+            replaceTree(ideaCaptureRowHtml(IDEA_PATH), host);
+            console.assert(host.querySelector('.idea-text').style.height === '180px',
+                'ideaDrag: a dragged height survives the rebuild — the field the user stretched stays stretched');
+            host.querySelector('.idea-text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            console.assert(host.querySelector('.idea-text').style.height === '',
+                'ideaDrag: Escape throws the height away with the napkin — the next idea starts at the composer\'s size');
+            replaceTree(ideaCaptureRowHtml(IDEA_PATH), host);
+            const closed = host.querySelector('.idea-text');
+            console.assert(closed.style.height === '' && getComputedStyle(closed).resize === 'none',
+                'ideaDrag: the closed napkin keeps its 36px strip and grows no corner grip');
+        });
+        console.log('OK: checkIdeaDragHeight');
     }
 
     async function checkEngineToolbar() {
@@ -4933,25 +5022,37 @@ document.addEventListener('DOMContentLoaded', function() {
     /** @param {HTMLElement} node @returns {HTMLElement} */
     function stripDepthTint(node) { node.style.removeProperty('background-color'); return node; }
 
-    /** @param {Element} node @returns {string[]} */
-    function cellFace(node) {
-        const cs = getComputedStyle(node);
-        return CELL_FACE.map(prop => cs.getPropertyValue(prop));
+    /** @param {Element} seat @param {Element} kit @param {string[]} props @returns {string[]} */
+    function faceDrift(seat, kit, props) {
+        const mine = getComputedStyle(seat), want = getComputedStyle(kit);
+        return props.filter(prop => mine.getPropertyValue(prop) !== want.getPropertyValue(prop));
     }
 
     /** @param {string} name @param {Element} seat @param {Element} kit */
     function assertCellFace(name, seat, kit) {
         console.assert(seat.isConnected && kit.isConnected, `cell: ${name} and its kit reference must be in the document — a detached node reads empty strings`);
-        const mine = cellFace(seat), want = cellFace(kit);
-        const drift = CELL_FACE.filter((_, i) => mine[i] !== want[i]);
+        const drift = faceDrift(seat, kit, CELL_FACE);
         console.assert(drift.length === 0, `cell: ${name} is the bare kit — differs on ${drift.join(', ')}`);
     }
 
-    /** @param {Element} seat @returns {HTMLElement} */
-    function bareKitBeside(seat) {
+    /** @param {string} kitClass @returns {HTMLElement} */
+    function bareKit(kitClass) {
         const kit = document.createElement('div');
-        kit.className = CELL_CLASS;
+        kit.className = kitClass;
+        return kit;
+    }
+
+    /** @param {Element} seat @param {string} kitClass @returns {HTMLElement} */
+    function bareKitBeside(seat, kitClass) {
+        const kit = bareKit(kitClass);
         seat.after(kit);
+        return kit;
+    }
+
+    /** @param {HTMLElement} host @param {string} kitClass @returns {HTMLElement} */
+    function bareKitIn(host, kitClass) {
+        const kit = bareKit(kitClass);
+        host.append(kit);
         return kit;
     }
 
@@ -4969,7 +5070,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const { host, node: row } = renderedNode(homeRowHtml(), '.instance-row', 'home node');
         stripDepthTint(row);
         console.assert(row.className === 'cell instance-row', 'cell: the home row wears the kit class first — geometry is the seat\'s');
-        assertCellFace('the home row', row, bareKitBeside(row));
+        assertCellFace('the home row', row, bareKitBeside(row, CELL_CLASS));
         host.remove();
         assertOfferInk();
         console.log('OK: checkCellSeat');
@@ -4978,7 +5079,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function assertOfferInk() {
         const { host, node: offer } = renderedNode(renderCreateGlobalCell(), '.create-global-row', 'create-global offer');
         console.assert(offer.className === 'cell cell--still instance-row create-global-row', 'cell: the offer wears the kit class, then its pose, then geometry');
-        const cs = getComputedStyle(offer), kit = getComputedStyle(bareKitBeside(offer));
+        const cs = getComputedStyle(offer), kit = getComputedStyle(bareKitBeside(offer, CELL_CLASS));
         console.assert(cs.borderTopStyle === 'dashed' && cs.backgroundColor !== kit.backgroundColor,
             'cell: the offer keeps its dashed hairline + amber wash — state ink stays page-side');
         console.assert(cs.transform === 'none' && cs.boxShadow === kit.boxShadow,
@@ -4991,7 +5092,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const faces = new Map(CARD_SEATS.map(seat => [seat, probeOf(seat)]));
         for (const [seat, face] of faces) assertSeatRooms(face, seat);
         assertRoomsAnswer(faces.get(BARE_SEAT));
-        sanityKit.assertLightPinTwin(CELL_CLASS, CELL_PROPS);
+        sanityKit.assertLightPinTwin(CELL_CLASS, CELL_PROPS, 'cell rooms');
         console.log(`OK: cell rooms (${sanityKit.ROOMS.join(' · ')} — ${CARD_SEATS.length} home seats · the bare kit in both)`);
     }
 
@@ -5005,7 +5106,7 @@ document.addEventListener('DOMContentLoaded', function() {
         host.innerHTML = seat.html();
         const node = sanityKit.mustFind(host, seat.sel, 'cell rooms');
         stripDepthTint(node);
-        return [node, bareKitBeside(node)];
+        return [node, bareKitBeside(node, CELL_CLASS)];
     }
 
     /** @param {RoomFaces} face @param {CardSeat} seat */
@@ -5024,7 +5125,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function assertRoomsAnswer(face) {
         console.assert(face !== undefined, `cell rooms: the home row is a declared seat — ${BARE_SEAT.sel}`);
         if (face === undefined) return;
-        sanityKit.assertRoomSplit(face, CELL_INK);
+        sanityKit.assertRoomSplit(face, CELL_INK, 'cell rooms');
         sanityKit.assertCardReads(face, 'home row');
     }
 
@@ -5036,16 +5137,25 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    /** @param {string} file @returns {CSSStyleRule[] | null} */
-    function linkedRules(file) {
+    /** @param {string} file @param {string} what @returns {CSSRule[] | null} */
+    function sheetRules(file, what) {
         const sheet = [...document.styleSheets].find(s => s.ownerNode instanceof HTMLLinkElement && s.ownerNode.href.endsWith(file));
-        if (!sheet) throw new Error(`cell: ${file} is not linked — the page lost a kit sheet`);
+        if (!sheet) throw new Error(`${what}: ${file} is not linked — the page lost a kit sheet`);
         try {
-            return [...sheet.cssRules].map(rule => /** @type {CSSStyleRule} */ (rule)).filter(rule => Boolean(rule.selectorText));
+            return [...sheet.cssRules];
         } catch (error) {
             if (error instanceof DOMException) return null;
             throw error;
         }
+    }
+
+    /** @param {CSSRule[]} rules @returns {CSSRule[]} */
+    function flatRules(rules) { return rules.flatMap(rule => rule instanceof CSSMediaRule ? [...rule.cssRules] : [rule]); }
+
+    /** @param {string} file @param {string} what @returns {CSSStyleRule[] | null} */
+    function linkedRules(file, what) {
+        const rules = sheetRules(file, what);
+        return rules === null ? null : flatRules(rules).filter(rule => rule instanceof CSSStyleRule);
     }
 
     /** @param {CSSStyleRule} rule @returns {string[]} */
@@ -5058,7 +5168,7 @@ document.addEventListener('DOMContentLoaded', function() {
             `cell: ${selector} cancels the lift — a kit pose, never a page :hover`);
     }
 
-    /** the compound that carries :hover — `.a .b:hover` → `.b` */
+    /** the compound that carries :hover — `.a .b:hover` → `.b` @param {string} selector */
     function hoverSubject(selector) { return selector.slice(0, selector.indexOf(':hover')).split(' ').pop(); }
 
     /** @param {CSSStyleRule[]} kit @param {CSSStyleRule[]} page */
@@ -5078,26 +5188,175 @@ document.addEventListener('DOMContentLoaded', function() {
 
     /** @returns {{ kit: CSSStyleRule[], page: CSSStyleRule[] } | null} */
     function readableSheets() {
-        const kit = linkedRules(KIT_SHEET), page = linkedRules(PAGE_SHEET);
+        const kit = linkedRules(KIT_SHEET, 'cell'), page = linkedRules(PAGE_SHEET, 'cell');
         if (kit !== null && page !== null) return { kit, page };
         console.log('SKIP: the pose contract — this engine refuses a linked sheet\'s cssRules (file://)');
         return null;
     }
 
-    function assertKitLoadsFirst() {
+    /** @param {string} kitSheet @param {string} what */
+    function assertKitLoadsFirst(kitSheet, what) {
         const order = sheetOrder();
-        const kit = order.indexOf(KIT_SHEET), page = order.indexOf(PAGE_SHEET);
+        const kit = order.indexOf(kitSheet), page = order.indexOf(PAGE_SHEET);
         console.assert(kit !== -1 && page !== -1 && kit < page,
-            `cell: ${KIT_SHEET} loads before ${PAGE_SHEET} — the page's ink wins by source order (got ${order.join(' → ')})`);
+            `${what}: ${kitSheet} loads before ${PAGE_SHEET} — the page's ink wins by source order (got ${order.join(' → ')})`);
     }
 
     function checkCellSheet() {
-        assertKitLoadsFirst();
+        assertKitLoadsFirst(KIT_SHEET, 'cell');
         const sheets = readableSheets();
         if (sheets === null) return;
         assertNoPageHover(sheets.kit, sheets.page);
         assertKitPoseOrder(sheets.kit);
         console.log('OK: checkCellSheet');
+    }
+
+    // MARK: sanity — the header rail
+    const HDR_CLASS = 'hdr';
+    const HDR_SHEET = 'header.css';
+    const HDR_FACE = ['padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-bottom-width', 'border-bottom-style', 'border-bottom-color',
+        'background-color', 'position', 'top', 'z-index', 'border-radius', 'box-shadow', 'overflow'];
+    const HDR_TOKENS = ['--hdr-surface', '--hdr-seam', '--hdr-blur'];
+    const HDR_INK = ['background-color', 'border-bottom-color', 'backdrop-filter', ...HDR_TOKENS];
+    const HDR_PROPS = [...HDR_FACE, 'backdrop-filter', ...HDR_TOKENS];
+    const HDR_BASE = Object.freeze({
+        desktop: Object.freeze({ padY: '12px', padX: '24px' }),
+        phone: Object.freeze({ padY: '10px', padX: '16px' }),
+    });
+    const HDR_PLANE = 'rgb(255, 255, 255)', HDR_SEAM = 'rgba(0, 0, 0, 0.06)', HDR_LAYER = '100';
+    const HDR_SEAM_WIDTH = '1px', HDR_SEAM_STYLE = 'solid', HDR_POSITION = 'sticky', HDR_TOP = '0px';
+    const HDR_TOLERANCE_PX = 1;
+    /** the only selectors a display rule in header.css may carry — the bar or a slot; a seat's visibility is the seat's */
+    const HDR_SLOT_SELECTOR = /^\.hdr(?:-(?:left|center|right))?(?::empty)?$/;
+
+    /** @returns {{ readonly padY: string, readonly padX: string }} */
+    function hdrBaseline() { return HDR_BASE[sanityKit.mode()]; }
+
+    /** @returns {Promise<void>} */
+    function nextPaint() { return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))); }
+
+    /** @returns {string} */
+    function railHeight() { return getComputedStyle(document.documentElement).getPropertyValue('--hdr-h'); }
+
+    function checkHeaderSeat() {
+        const seat = sanityKit.mustFind(document, 'header.hdr', 'header');
+        const bare = bareKitBeside(seat, HDR_CLASS);
+        const drift = faceDrift(seat, bare, HDR_FACE);
+        console.assert(drift.length === 0, `header: home's <header> is the bare kit beside it — differs on ${drift.join(', ')}`);
+        bare.remove();
+        assertHeaderPad(seat);
+        assertHeaderPlane(seat);
+        console.log('OK: checkHeaderSeat');
+    }
+
+    /** @param {HTMLElement} seat */
+    function assertHeaderPad(seat) {
+        const cs = getComputedStyle(seat), want = hdrBaseline();
+        console.assert(cs.paddingTop === want.padY && cs.paddingBottom === want.padY && cs.paddingLeft === want.padX && cs.paddingRight === want.padX,
+            `header: padding is ${want.padY} ${want.padX} on ${sanityKit.mode()} — read ${cs.paddingTop} ${cs.paddingRight} ${cs.paddingBottom} ${cs.paddingLeft}`);
+    }
+
+    /** @param {HTMLElement} seat */
+    function assertHeaderPlane(seat) {
+        const cs = getComputedStyle(seat);
+        console.assert(cs.backgroundColor === HDR_PLANE && cs.borderBottomWidth === HDR_SEAM_WIDTH && cs.borderBottomStyle === HDR_SEAM_STYLE && cs.borderBottomColor === HDR_SEAM,
+            `header: a ${HDR_PLANE} plane over one ${HDR_SEAM} hairline — read ${cs.backgroundColor} / ${cs.borderBottomWidth} ${cs.borderBottomStyle} ${cs.borderBottomColor}`);
+        console.assert(cs.position === HDR_POSITION && cs.top === HDR_TOP && cs.zIndex === HDR_LAYER,
+            `header: sticky at the top, layer ${HDR_LAYER} — read ${cs.position} ${cs.top} ${cs.zIndex}`);
+    }
+
+    // MARK: the rail's rooms
+    function checkHeaderRooms() {
+        const faces = sanityKit.roomProbe(HDR_PROPS, host => [bareKitIn(host, HDR_CLASS), bareKitIn(host, HDR_CLASS)]);
+        sanityKit.assertRoomSplit(faces, HDR_INK, 'header rooms');
+        sanityKit.assertLightPinTwin(HDR_CLASS, HDR_PROPS, 'header rooms');
+        console.log(`OK: header rooms (${sanityKit.ROOMS.join(' · ')} — the bare rail in both)`);
+    }
+
+    function checkHeaderSheet() {
+        assertKitLoadsFirst('button.css', 'button');
+        assertKitLoadsFirst(HDR_SHEET, 'header');
+        assertKitLoadsFirst('viewswitch.css', 'view switch');
+        const kit = sheetRules(HDR_SHEET, 'header'), page = linkedRules(PAGE_SHEET, 'header');
+        console.assert(kit !== null && page !== null, `header: ${HDR_SHEET} and ${PAGE_SHEET} cssRules read — an engine that refuses them proves no sheet contract`);
+        if (kit === null || page === null) return;
+        assertNoPageHeaderRules(page);
+        assertHeaderBreakpoint(kit);
+        assertHeaderDisplayRules(kit);
+        console.log('OK: checkHeaderSheet');
+    }
+
+    /** @param {CSSStyleRule[]} page */
+    function assertNoPageHeaderRules(page) {
+        const wrong = page.filter(rule => selectorsOf(rule).some(s => /\.hdr\b/.test(s) || /\.view-switch\b/.test(s) || /\.toolbar\b/.test(s)));
+        console.assert(wrong.length === 0,
+            `header: ${PAGE_SHEET} selects no .hdr or .view-switch rule and keeps no .toolbar rule — the rail is the kit's (${wrong.map(rule => rule.selectorText).join(', ')})`);
+    }
+
+    /** @param {CSSRule[]} kit */
+    function assertHeaderBreakpoint(kit) {
+        const media = kit.filter(rule => rule instanceof CSSMediaRule).map(rule => rule.conditionText);
+        const want = `(max-width: ${sanityKit.MOBILE_BP}px)`;
+        const got = media.length === 0 ? 'none' : media.join(' · ');
+        console.assert(media.length === 1 && media[0] === want,
+            `header: ${HDR_SHEET} carries exactly one @media ${want} — CSS cannot read panel.js's MOBILE_BP, this pin reads for it (got ${got})`);
+    }
+
+    /** @param {CSSRule[]} kit */
+    function assertHeaderDisplayRules(kit) {
+        const styled = flatRules(kit).filter(rule => rule instanceof CSSStyleRule);
+        const wrong = styled.filter(rule => rule.style.display !== '' && !selectorsOf(rule).every(s => HDR_SLOT_SELECTOR.test(s)));
+        console.assert(wrong.length === 0,
+            `header: ${HDR_SHEET} sets display on the bar or an empty slot only — a seat's visibility is the seat's (${wrong.map(rule => rule.selectorText).join(', ')})`);
+    }
+
+    async function checkHeaderContract() {
+        const hdr = sanityKit.mustFind(document, 'header.hdr', 'header'), center = sanityKit.mustFind(hdr, '.hdr-center', 'header');
+        console.assert(center.querySelector('nav.view-switch') !== null, 'header: the centre slot carries the view switch');
+        assertCurrentView(center, 'index');
+        assertCentreBreath(hdr, center);
+        assertRailHeight(hdr);
+        const once = railHeight();
+        await nextPaint();
+        console.assert(railHeight() === once, 'header: --hdr-h holds across a frame — the observer never sizes its own rail (no ResizeObserver loop)');
+        console.log('OK: checkHeaderContract');
+    }
+
+    /** @param {HTMLElement} center @param {string} view */
+    function assertCurrentView(center, view) {
+        const current = center.querySelector('.view-switch [aria-current="page"]');
+        console.assert(current instanceof HTMLAnchorElement && current.dataset.view === view,
+            `header: the current seat names this page — ${view}`);
+    }
+
+    /** @param {HTMLElement} hdr @param {HTMLElement} center */
+    function assertCentreBreath(hdr, center) {
+        switch (sanityKit.mode()) {
+            case 'phone': return assertPhoneLadder(hdr, center);
+            case 'desktop': return assertMidlineCentre(center);
+        }
+    }
+
+    /** @param {HTMLElement} center */
+    function assertMidlineCentre(center) {
+        const rect = center.getBoundingClientRect(), mid = window.innerWidth / 2;
+        console.assert(getComputedStyle(center).display !== 'none' && Math.abs((rect.left + rect.right) / 2 - mid) <= HDR_TOLERANCE_PX,
+            `header: the centre switch sits on the page midline (${mid}) — the same x on every page (read ${rect.left}–${rect.right})`);
+    }
+
+    /** @param {HTMLElement} hdr @param {HTMLElement} center */
+    function assertPhoneLadder(hdr, center) {
+        const left = sanityKit.mustFind(hdr, '.hdr-left', 'header'), right = sanityKit.mustFind(hdr, '.hdr-right', 'header');
+        const gap = parseFloat(getComputedStyle(hdr).rowGap), l = left.getBoundingClientRect(), c = center.getBoundingClientRect(), r = right.getBoundingClientRect();
+        console.assert(getComputedStyle(center).display !== 'none'
+            && Math.abs(c.top - l.bottom - gap) <= HDR_TOLERANCE_PX && Math.abs(r.top - c.bottom - gap) <= HDR_TOLERANCE_PX,
+            `header: phone reads left · centre · right one row-gap apart (${gap}px) — the switch takes the middle row`);
+    }
+
+    /** @param {HTMLElement} hdr */
+    function assertRailHeight(hdr) {
+        console.assert(railHeight() === `${hdr.offsetHeight}px`,
+            `header: --hdr-h is the rail's real height on ${sanityKit.mode()} — read ${railHeight()}, the rail is ${hdr.offsetHeight}px`);
     }
 
     // ── Sanity: the log copy button goes through the shared clipboard dialect (API with an
@@ -5235,62 +5494,20 @@ document.addEventListener('DOMContentLoaded', function() {
     // in run order — awaited one by one
     const SANITY_CHECKS = [
         checkCountdownChip, checkRunningBadge, checkRunTimer, checkFleetSeatWiring, checkBindArmedDelete,
-        checkIdeaRowMarkup, checkIdeaDraftPersistence, checkIdeaSeatRestore, checkIdeaSubmitTransitions,
-        checkIdeaDiscardTransitions, checkExpandedCellsSurviveRender,
+        checkIdeaRowMarkup, checkIdeaDraftPersistence, checkIdeaSeatRestore, checkIdeaDragHeight,
+        checkIdeaSubmitTransitions, checkIdeaDiscardTransitions, checkExpandedCellsSurviveRender,
         checkHighlightMatchEscapes, checkPathSelectorEscapes, checkDelegatedInstanceActions,
-        checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkLogCopyButton, checkEngineToolbar,
+        checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkHeaderSeat, checkHeaderRooms, checkHeaderSheet, checkHeaderContract, checkViewSwitch,
+        checkLogCopyButton, checkEngineToolbar,
         checkIdeasCellToggle, checkArrowIsolation,
     ];
 
-    async function sanityCheckList() {
-        console.assert(SANITY_CHECKS.every(check => typeof check === 'function'), 'sanity: SANITY_CHECKS carries runnable checks only');
-        sanityKit.checkViewport();
-        for (const check of SANITY_CHECKS) await check();
-    }
-
-    // TODO(harness): lift this door face into sanity.js — ideas.js carries the twin, workflow-log.js wants it too.
-    // MARK: the door's face — the mirror is the only source of truth
-    const SANITY_TITLE = 'Self-check';
-    const SANITY_HINT = 'Hermetic — no network.';
-    const SANITY_CHIP_TITLE = 'Self-check — no polling';
-    const SANITY_PASS_TITLE = 'All checks passed';
-    const SANITY_FAIL_TITLE = 'Self-check failed';
-    const APP_NAME = 'openloop';
-
-    /** @returns {string} */
-    function sanityCadence() { return `sanity · ${window.innerWidth}px · ${sanityKit.mode()}`; }
-
-    /** @param {string} tabState */
-    function restSanityChrome(tabState) {
-        chipBtn.title = SANITY_CHIP_TITLE;
-        sanityKit.mustFind(document, '#ideas-engine-btn', 'sanity').hidden = true;
-        document.title = `${tabState} · ${APP_NAME}`;
-    }
-
-    /** @param {string} title @param {string} [reason] */
-    function paintSanityPose(title, reason) {
-        const chrome = { title, hints: [SANITY_HINT], cadence: sanityCadence() };
-        const html = placeholderModule.html(reason === undefined
-            ? { pose: 'loading', ...chrome }
-            : { pose: 'fail', ...chrome, msg: reason });
-        console.assert(typeof html === 'string' && html !== '', 'sanity: the placeholder kit paints markup, never nothing');
-        sanityKit.mustFind(document, '#content', 'sanity').innerHTML = html;
-    }
-
-    // TODO(kit): rest the ring on pass — the stillness is the verdict; placeholder.css needs a resting state for its loading pose.
-    function paintSanityVerdict() {
-        const mirror = sanityKit.mustFind(document, '#sanity', 'sanity').textContent;
-        if (mirror === null) throw new Error('sanity: #sanity carries no text — the mirror never wrote, so there is no verdict to read');
-        const verdict = sanityKit.verdictOf(mirror);
-        console.assert(verdict.passed || typeof verdict.reason === 'string', 'sanity: a failed verdict names its wound');
-        if (verdict.passed) { paintSanityPose(SANITY_PASS_TITLE); restSanityChrome(SANITY_PASS_TITLE); return; }
-        paintSanityFailure(verdict.reason);
-    }
-
-    /** @param {string} reason */
-    function paintSanityFailure(reason) {
-        paintSanityPose(SANITY_FAIL_TITLE, reason);
-        restSanityChrome(SANITY_FAIL_TITLE);
+    // TODO(harness): workflow-log.js and graph.js still call sanityKit.run() with their own non-twin lists (bookended awaits + seats.runSanityChecks()); migrating them to the door is a separate change.
+    // MARK: the door — sanity.js paints the face and runs the opening; this page settles its own chrome, names the seat and hands over its list
+    /** @param {DoorState} state */
+    function restSanityChrome(state) {
+        chipBtn.title = state.chipTitle;
+        ideasEngineSeat.hidden = true;
     }
 
     /** @returns {typeof fetch} */
@@ -5300,19 +5517,10 @@ document.addEventListener('DOMContentLoaded', function() {
         })));
     }
 
-    async function runSanityChecks() {
-        restSanityChrome(SANITY_TITLE);
-        paintSanityPose(SANITY_TITLE);
-        try { await sanityKit.run(sanityCheckList, hermeticFetch); }
-        catch (error) {
-            paintSanityFailure(`A check threw — ${error instanceof Error ? error.message : String(error)}`);
-            throw error;
-        }
-        paintSanityVerdict();
-    }
+    const DOOR_SPEC = { seat: '#content', rest: restSanityChrome, stub: hermeticFetch, checks: SANITY_CHECKS };
 
     wireHeaderSeats();
-    if (sanityDoorOpen) runSanityChecks(); else fetchInstances();
+    if (sanityDoorOpen) sanityKit.door(DOOR_SPEC); else fetchInstances();
 
     // ── Sanity: search must not lie about collapsed parent/Global sections — run with #sanity-search.
     // Builds a synthetic picker (parentInstanceData pre-seeded, no network); asserts throw → the run stops there.

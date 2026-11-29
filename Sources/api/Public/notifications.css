@@ -1,0 +1,406 @@
+/* .ntf-room is the dark room and a SUBTREE scope, never :root — the all-in-one page's :root is the light room its ideas and projects panes wear */
+.ntf-room {
+    --bg-canvas:      #0f1117;
+    --bg-card:        #16181f;
+    --bg-card-hover:  #1b1e27;
+    --border-card:    rgba(255, 255, 255, 0.08); /* = .room-dark's --hdr-seam (header.css) — change both */
+    --accent-green:   #34c759;
+    --accent-amber:   #f59e0b;
+    --accent-red:     #ff453a;
+    --accent-red-deep: #d70015; /* armed fill — white text passes 4.5:1 (the graph.html Danger-zone trio; button.css's danger contract) */
+    --accent-red-soft: #ff6961; /* danger label + count badge text */
+    --accent-blue:    #0a84ff;
+    --text-primary:   #f0f0f5;
+    --text-muted:     #8e8ea0;
+    --text-faint:     #4a4a5a; /* separators only — 2.0:1 carries nothing functional */
+    --chrome-bg:      rgba(15, 17, 23, 0.92); /* = .room-dark's --hdr-surface (header.css) — change both */
+    --column-max:     720px;
+    /* search-hit wash — match highlighting (the chip's warn pose shares --accent-amber) */
+    --search-hl-wash: rgba(255, 178, 36, 0.18);
+    --search-hl-text: #ffd60a;
+    /* the quiet moments — placeholder.css derives these at :root; re-derive them here or the empty state ships dark ink on the dark sheet */
+    --ph-icon-ink:         var(--text-muted);
+    --ph-load-ink:         var(--accent-green);
+    --ph-title-ink:        var(--text-primary);
+    --ph-hint-ink:         var(--text-muted);
+    --ph-fail-ink:         var(--accent-red-soft);
+    --ph-action-ink:       var(--accent-blue);
+    --ph-action-hover-ink: var(--accent-blue);
+    --ph-action-border:    rgba(10, 132, 255, 0.4);
+    /* the typing surface — field.css derives these at :root too */
+    --field-ink:             var(--text-primary);
+    --field-placeholder-ink: var(--text-muted);
+    /* the room's own face and type scale — the same three declarations on both carriers, so a row reads 14px on either page */
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: Inter, -apple-system, sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+}
+/* the host's pane only — [data-view-pane] is the all-in-one page's marker; the standalone page carries none */
+[data-view-pane].ntf-room {
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+    box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.18);
+}
+/* the host's inline rule republishes these two tokens */
+.ntf-stage {
+    max-width: var(--stage-w, var(--column-max));
+    margin: 0 auto;
+    padding: var(--page-pad, 0 16px);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; } /* = styles.css on the host — byte-identical there, the only reset on the standalone */
+.ntf-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex-wrap: wrap;
+    font-weight: 600;
+    font-size: 14px; /* the ideas pane's title weight and step */
+    color: var(--text-primary);
+}
+.ntf-title svg { color: var(--accent-green); } /* 3.3:1 on the light rail (a graphic's floor), 8.5:1 on the dark one */
+.ntf-scope {
+    font-family: 'JetBrains Mono', monospace;
+    font-weight: 400;
+    font-size: 14px;
+    color: var(--text-muted);
+}
+/* rail icon squares — the skin is button.css's .btn (data-size="sm" on the seat); the sheet keeps the square, the reveal and the "search is open" pose */
+.mark-all-btn,
+.search-toggle {
+    width: var(--btn-h-sm);
+    padding-inline: 0;
+}
+/* the mark-all seat reserves its box — a read-state flip must never move the rail (visibility + opacity, never display) */
+.mark-all-btn { visibility: hidden; opacity: 0; }
+.mark-all-btn.visible { visibility: visible; opacity: 1; }
+.search-toggle { display: none; }
+/* the ?sanity=1 door rests the polling seats — the kit sheets outrank the UA's [hidden], so this rule carries the door's intent */
+#ntf-running-badge[hidden],
+#ntf-running-timer[hidden] { display: none; }
+.search-toggle[aria-expanded="true"] {
+    color: var(--accent-blue);
+    border-color: rgba(10, 132, 255, 0.28);
+}
+/* the poll chip's dark face — scoped: unscoped it would re-ink the ideas pane's chip on the all-in-one page */
+.ntf-room .countdown-chip {
+    --chip-ink: var(--text-muted);
+    --chip-border: var(--border-card);
+    --chip-track: rgba(255, 255, 255, 0.1);
+    --chip-accent: var(--accent-green);
+    --chip-wash: rgba(52, 199, 89, 0.18);
+    --chip-shadow: none;
+    --chip-warn-ink: var(--accent-amber);
+    --chip-danger-ink: var(--accent-red);
+    --chip-danger-border: rgba(255, 69, 58, 0.35);
+    --chip-font: 'JetBrains Mono', monospace;
+    --chip-hover-border: rgba(52, 199, 89, 0.3);
+}
+
+/* MARK: filter deck */
+/* --hdr-h is the kit's (header.css :root carries the floor, header.js publishes the real one) — read it plain, never a page-side fallback */
+.filter-bar {
+    position: sticky;
+    top: var(--hdr-h);
+    z-index: 9;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: var(--column-max);
+    margin: 8px auto 12px;
+    padding: 12px 16px;
+    background: var(--chrome-bg);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border-card);
+    border-radius: 10px; /* the house ladder: 16 the sheet · 10 the deck and the rows · 8 the controls · 6 the chips · 3 the highlight */
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+.filter-wrap { position: relative; display: flex; align-items: center; }
+/* the skin is field.css's (.field) — the seat keeps its size, the glyph/kbd/✕ pockets and the room's blue accent */
+#filter-input {
+    --field-accent: var(--accent-blue);
+    flex: 1 1 auto;
+    width: 100%;
+    height: 36px;
+    padding: 0 30px 0 32px;
+}
+/* desktop voice — the phone wears field.css's 16px/44px diet (an id-level 13px would otherwise out-rank the kit's class rule) */
+@media (min-width: 769px) {
+    #filter-input { font-size: 13px; }
+}
+/* WebKit paints its own ✕ on type=search — .filter-x already owns the job */
+#filter-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+/* muted, never faint — instructional copy reads (AA ≥4.5:1) */
+.filter-glyph { position: absolute; left: 9px; color: var(--text-muted); pointer-events: none; }
+.filter-kbd {
+    position: absolute;
+    right: 8px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: var(--text-muted);
+    border: 1px solid var(--border-card);
+    border-radius: 6px;
+    padding: 1px 5px;
+    pointer-events: none;
+}
+.filter-wrap.armed .filter-kbd { display: none; }
+@media (hover: none) { .filter-kbd { display: none; } }
+/* clear ✕ — visible only when armed (fade 100ms, still Tab-reachable) */
+.filter-x {
+    position: absolute;
+    right: 6px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 20px;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.1s ease, visibility 0.1s;
+}
+.filter-x:hover { color: var(--text-primary); }
+.filter-x:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; border-radius: 6px; }
+/* the reveal comes last — the lower-specificity :hover / :focus-visible states precede it (no-descending-specificity) */
+.filter-wrap.armed .filter-x { opacity: 1; visibility: visible; }
+
+/* Running-tasks badge — the skin lives in runningbadge.css; this dark room re-inks one token and rhymes its corner with the 8px instrument chrome. */
+/* the corner is geometry, not ink — it stays unscoped so both rooms rhyme */
+.running-badge { --rb-radius: 8px; }
+/* the live ink is a room decision: unscoped, --rb-live-ink on a light rail resolves to 3.3:1 for an 11px digit */
+.ntf-room .running-badge { --rb-live-ink: var(--accent-green); }
+
+.list {
+    max-width: var(--column-max);
+    margin: 0 auto;
+    padding: 0 0 40px; /* the stage owns the horizontal inset — a second one here reads 656px of column */
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+/* the .empty* family and .error-banner live in the shared placeholder kit (placeholder.css) */
+/* color + wash only — zero metric change so wrapped lines never twitch */
+mark.hl {
+    background: var(--search-hl-wash);
+    color: var(--search-hl-text);
+    border-radius: 3px;
+    padding: 0 2px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+.filter-status {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--text-muted);
+    text-align: right;
+    padding: 0 2px;
+}
+.filter-status .filter-clear {
+    border: none;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    font: inherit;
+    color: var(--text-muted);
+}
+.filter-status .filter-clear:hover { color: var(--text-primary); text-decoration: underline; }
+.filter-status .filter-clear:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; border-radius: 6px; }
+.list.fade-in { animation: list-breathe 0.15s ease; }
+@keyframes list-breathe { from { opacity: 0; } to { opacity: 1; } }
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+/* a notification row is the house's card — .cell answers fill · hairline · corner · shadow; the seat keeps geometry and state ink only */
+.notif {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 16px;
+    border-left: 3px solid transparent; /* the state spine — geometry the kit does not own */
+}
+/* unread = the blue spine + a wash that fades into the cell's OWN token, never a literal fill */
+.notif.unread {
+    border-left-color: var(--accent-blue);
+    background: linear-gradient(90deg, rgba(10, 132, 255, 0.07), var(--cell-surface) 40%);
+}
+/* still, not lifting — a record with its own links and buttons; a list where every row lifts is a list that trembles */
+.notif-icon {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    font-size: 14px;
+    background: var(--bg-card-hover);
+}
+.notif-icon.ok { color: var(--accent-green); }
+.notif-icon.fail { color: var(--accent-red); }
+.notif-body { flex: 1; min-width: 0; }
+.notif-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    row-gap: 2px;
+}
+.notif-path {
+    font-family: 'JetBrains Mono', monospace;
+    font-weight: 500;
+    font-size: 15px;
+    color: var(--text-primary);
+}
+.notif-sep { color: var(--text-faint); font-weight: 400; }
+.notif-title { font-weight: 600; font-size: 15px; }
+.notif-title a { color: var(--text-primary); text-decoration: none; }
+.notif-title a:hover { color: var(--accent-blue); text-decoration: underline; }
+.notif-kind { color: var(--text-muted); }
+.notif-status { font-weight: 500; }
+.notif-status.ok { color: var(--accent-green); }
+.notif-status.fail { color: var(--accent-red); }
+.notif-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 3px;
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: 'JetBrains Mono', monospace;
+}
+.notif-meta > * + *::before {
+    content: '·';
+    color: var(--text-faint);
+    margin-right: 10px;
+}
+/* user's ask — wraps up to 3 lines, honoring their line breaks; over-threshold asks clamp with a soft fade + "show more" (grammar cloned from graph.html's .wl-bubble-text.truncated / .wl-expand-btn) */
+.notif-prompt {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-muted);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere; /* the modern break-word — a long token wraps instead of widening the row */
+}
+.notif-prompt.truncated {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 60%, transparent 100%);
+}
+.notif-prompt.expanded {
+    -webkit-line-clamp: unset;
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+.notif-more {
+    display: inline-block;
+    margin-top: 6px;
+    border: none;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: 11px;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+.notif-more:hover { color: var(--text-primary); text-decoration: underline; }
+.notif-more:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; border-radius: 6px; }
+.notif-open {
+    flex-shrink: 0;
+    align-self: center;
+    font-size: 11px;
+    color: var(--text-muted);
+    text-decoration: none;
+    border: 1px solid var(--border-card);
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+.notif-open:hover { color: var(--accent-blue); border-color: var(--accent-blue); }
+.mark-read-btn {
+    flex-shrink: 0;
+    align-self: center;
+    border: none;
+    background: none;
+    cursor: pointer;
+    font-size: 11px;
+    font-family: inherit;
+    padding: 4px 6px;
+}
+.mark-read-btn:hover { text-decoration: underline; }
+/* the rule follows the lower-specificity :hover state (no-descending-specificity) */
+.notif.unread .mark-read-btn { color: var(--accent-blue); }
+
+/* MARK: mobile — search demoted to a summoned sheet, 44px targets (panel.css's contract) */
+@media (max-width: 768px) {
+    .search-toggle { display: inline-flex; }
+    .filter-bar {
+        position: fixed;
+        inset: var(--hdr-h) 0 auto 0;
+        max-width: none;
+        margin: 0;
+        border-radius: 0 0 10px 10px;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 32px -8px rgba(0, 0, 0, 0.55);
+        opacity: 0;
+        visibility: hidden;
+        transform: translateY(-6px);
+        pointer-events: none;
+        transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s;
+    }
+    body.search-open .filter-bar {
+        opacity: 1;
+        visibility: visible;
+        transform: none;
+        pointer-events: auto;
+    }
+    .list { padding-top: 16px; }
+    /* 16px + the 44px floor are field.css's diet — the pockets re-inset for the bigger chrome */
+    #filter-input {
+        height: 44px;
+        padding: 0 40px 0 38px;
+    }
+    .filter-glyph { left: 12px; }
+    .filter-kbd { display: none; }
+    .filter-x { right: 0; width: 44px; height: 44px; font-size: 15px; line-height: 44px; }
+    .notif-more {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 12px 0;
+    }
+    .notif-open,
+    .mark-read-btn {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+    }
+    .notif-title a {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+}
+/* rail priority ladder as width shrinks — title + pill + actions always survive */
+@media (max-width: 480px) { .ntf-scope { display: none; } }
+@media (max-width: 420px) { #ntf-running-timer { display: none; } }
+@media (max-width: 360px) { .running-badge { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+    .filter-bar { transition: none; }
+}

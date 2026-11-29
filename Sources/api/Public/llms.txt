@@ -629,10 +629,12 @@ notification_kinds marker row written in the same transaction as the insert
        summarization → status "failed" (never "answered"). Duplicate → 409.
   POST /api/instances/:id/graph/sessions/:sid/runs/:rid/retry → Run.
        Failed tips only (400), no children (409), not in flight (409).
-       A failed run that still holds output (seed / interrupted summary)
-       retries the summarization only. Re-executed turns get the same
-       union MCP scope and the same generic `_bottom_` shape as the run
-       route above.
+       A failed run that still holds a REAL answer (seed / interrupted
+       summary) retries the summarization only; a run that died before it
+       answered — the swept "interrupted" placeholder, never a real reply —
+       re-asks the agent first, then summarizes and analyzes the fresh reply.
+       Re-executed turns get the same union MCP scope and the same generic
+       `_bottom_` shape as the run route above.
   DELETE /api/instances/:id/graph/sessions/:sid/runs/:rid → { logs:[…] }
        One turn splices out with the same semantics as the node-route DELETE
        above (follow-ups move up to the deleted run's parent; an emptied

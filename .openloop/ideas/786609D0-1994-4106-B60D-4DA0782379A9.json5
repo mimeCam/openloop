@@ -1,0 +1,21 @@
+{
+  "workflow_id" : "api-work",
+  "created_at" : 817645137.116533,
+  "last_executed_at" : 817651131.696485,
+  "state" : "idle",
+  "text" : "it is a time to delete \"new.html\" - ideas.html + notifications.html + index.html are reusing the same header - hence there is really no need for the `new.html`.  We also need to evaluate header needs & greatly simplify & standardise it. for instance I see remnant \"notifications button badge\" on the left - while good UIX would suggest to simply show \"badge <number>\" next to `Notifications` button (1 of 3 buttons in a central switcher) - kinda like it is done on iPhone. I see \"countdown <time>\" buttons appear on left & right side of header in various views - makes no sense. Hence Im saying to list all the needs of pages and standardise for a unified experiences across 3 main web views. Also any extra info views that each page may need - shall be presented as an extension to a header - kinda like a notifications.html presents search bar.",
+  "mini_subtasks" : [
+    {
+      "output" : "Done — unread count is one badge on the Notifications seat; home bell and title pill retired; all three gates green.\n↳ Stage the unstaged badge half with the staged kit scaffolding in one commit — committing only the staged half ships a switch with no badge and turns the gate red.\nRemaining:\n- Exit gesture (n → 0) unshipped; viewswitch.css TODO needs async-aware restore assertions first.\n- .notif-link.has-unread still green while the badge is red.\n- No true 375 px phone leg; 200 % zoom manual-only.",
+      "id" : "188CF402-EA0D-4594-A4C1-99A7E33D2E26",
+      "result" : "ok",
+      "task" : "Move the unread count onto the Notifications button of the central view switcher as a small badge — the iPhone-style count — and retire the leftover bell on the home header and the count pill in the notifications title, so the same number has one home across the three views."
+    },
+    {
+      "output" : "Open — badge set unified, gates green, but nothing staged or committed; the index still holds the switch without its count.\n\n↳ Stage and commit the landing set as one — else the index ships the switch without its count and the staged check stays red.\n\nRemaining:\n- `_check_staged.sh` red by design; index holds the old bell tree.\n- `.gitignore` lacks `node_modules`; stage by path only.\n- `app.js` `|| 0` hides a missing unread field; poll guard freezes the count.\n- No push runs `_check_js.sh`/`_check_css.sh`",
+      "id" : "FDE01460-DECA-4293-9119-BCA4D7D2CF55",
+      "result" : "ok",
+      "task" : "Close the split on the Notifications badge — bring the badge work together with the shared switch pieces it was built on and land them as one, so the switch can never ship without its count and the checks stay green."
+    }
+  ]
+}

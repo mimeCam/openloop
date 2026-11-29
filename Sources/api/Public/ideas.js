@@ -9,6 +9,7 @@
     const KIT_PILL_PHONE_FLOOR = 44; // idealever.css's ≤768px hit-area floor
     const chipTitle = `Refresh now · auto-refreshes every ${pollSeconds}s`;
     const chipFailTitle = `Couldn't refresh — retrying every ${pollSeconds}s`;
+    const RAIL = 'header.hdr';
     const listEl = document.getElementById('ideasList');
     if (!(listEl instanceof HTMLElement)) throw new Error('ideas: #ideasList missing — the queue list is required markup');
     const tagEl = document.getElementById('queueTag');
@@ -37,8 +38,11 @@
     const expandedIdeas = new Set();
     const payloadById = new Map();
     let painted = false;
-    let queueSec, seatLine, hingeLine, nextHinge, waitingHinge, pausedSec, pausedCaption, pausedCards;
+    let queueSec, queueNote, track, trackLane, seatLine, pausedSec, pausedCaption, pausedCards;
     let doneSec, doneCaption, doneCards;
+    /** @typedef {{ reducedMotion: () => boolean }} PanelKit */
+    const panel = /** @type {Window & { OpenLoopPanel: PanelKit }} */ (/** @type {unknown} */ (window)).OpenLoopPanel;
+    if (!panel) throw new Error('ideas: panel.js failed to load — the reveal\'s motion policy is required wiring, not an optional skin');
 
     function shortPath(path) {
         return path.split('/').pop();
@@ -105,6 +109,9 @@
         for (const [key, kind] of REQUIRED_IDEA_FIELDS) {
             if (typeof idea[key] !== kind) throw new Error(`Server idea field \`${key}\` is missing or not a ${kind}.`);
         }
+        if (idea.last_executed_at !== undefined && typeof idea.last_executed_at !== 'number') {
+            throw new Error('Server idea field `last_executed_at` is not a number.');
+        }
         assertState(idea.state);
         assertSubtasksShape(idea);
         if (idea.steps !== subtasksOf(idea).length) throw new Error('Server idea `steps` contradicts its micro-task ledger.');
@@ -124,24 +131,43 @@
         }
     }
 
-    function splitLanes(data) {
-        const rest = data.ideas.slice(1).reverse();
-        return {
-            next: data.ideas[0],
-            current: data.current,
-            ranEarlier: rest.filter(i => i.last_executed_at !== undefined),
-            waiting: rest.filter(i => i.last_executed_at === undefined),
-            done: data.done,
-            paused: data.paused
-        };
+    // MARK: the track cut — one lane, left → right: the idea that ran just before · the seat · [0] as UP NEXT · the rest in server order
+    /** @typedef {{ before?: FixtureIdea, current?: FixtureIdea, upcoming: FixtureIdea[] }} TrackCut */
+    const NEVER_RAN = -Infinity;
+
+    /** @param {FixtureIdea} idea */
+    function ranAt(idea) {
+        if (idea.last_executed_at === undefined) return NEVER_RAN;
+        return idea.last_executed_at;
+    }
+
+    /** @param {FixtureIdea[]} ideas @returns {FixtureIdea | undefined} */
+    function newestRan(ideas) {
+        const [first, ...rest] = ideas.filter(idea => idea.last_executed_at !== undefined);
+        if (first === undefined) return undefined;
+        return rest.reduce((newest, idea) => ranAt(idea) > ranAt(newest) ? idea : newest, first);
+    }
+
+    /** @param {{ ideas: FixtureIdea[], current?: FixtureIdea }} data @returns {TrackCut} */
+    function trackOf(data) {
+        assertIdeas(Array.isArray(data.ideas), 'trackOf: the cut reads the wire\'s ideas array');
+        const [head] = data.ideas;
+        const lastRun = newestRan(data.ideas);
+        const before = lastRun === head ? undefined : lastRun;
+        return { before, current: data.current, upcoming: data.ideas.filter(idea => idea !== before) };
     }
 
     // MARK: card paint — every lane maps explicitly; Record<Lane,…> flags a gap at check time, assertLane at run time
-    /** @typedef {'next'|'current'|'paused'|'done'|'rot'} Lane */
+    /** @typedef {'before'|'next'|'current'|'paused'|'done'|'rot'} Lane */
     /** @typedef {{ classes: string, badge: string, ink: string[] }} LaneSpec */
 
     /** @type {Record<Lane, LaneSpec>} */
     const LANES = {
+        before: {
+            classes: 'cell idea-card',
+            badge: '<span class="idea-slot-badge idea-slot-badge--before">LAST TURN</span>',
+            ink: []
+        },
         next: {
             classes: 'cell idea-card idea-card--next',
             badge: '<span class="idea-slot-badge idea-slot-badge--next">UP NEXT</span>',
@@ -446,6 +472,7 @@
         if (expandedIdeas.has(id)) expandedIdeas.delete(id);
         else expandedIdeas.add(id);
         repaintTrail(card, id);
+        rememberOpen();
     }
 
     /** @param {HTMLElement} card @returns {Lane} */
@@ -471,6 +498,74 @@
         assertTrailPair(card);
     }
 
+    // MARK: the memory — the open cards (the kit is optional: ideas.html loads none)
+    /** @typedef {{ read: () => Record<string, unknown>, patch: (partial: Record<string, unknown>) => void }} MemoryKit */
+    /** @typedef {{ restore: (stored: unknown) => void }} IdeasMemory */
+    const stateKit = /** @type {Window & { OpenLoopState?: MemoryKit }} */ (/** @type {unknown} */ (window)).OpenLoopState;
+    const OPEN = 'open';
+    (/** @type {Window & { OpenLoopIdeas: IdeasMemory }} */ (/** @type {unknown} */ (window))).OpenLoopIdeas = { restore: restoreOpen };
+
+    /** @param {unknown} stored @returns {string[]} */
+    function openIdsOf(stored) {
+        if (stored === undefined) return [];
+        const whole = Array.isArray(stored) && stored.every(id => typeof id === 'string');
+        console.assert(whole, `open: the stored list is not a list of ids — healed to closed — read '${String(JSON.stringify(stored)).slice(0, 60)}'`);
+        return whole ? [...new Set(/** @type {string[]} */ (stored))] : [];
+    }
+
+    /** @param {unknown} stored */
+    function restoreOpen(stored) {
+        expandedIdeas.clear();
+        for (const id of openIdsOf(stored)) expandedIdeas.add(id);
+        for (const [id, card] of Object.entries(cards)) if (payloadById.has(id)) repaintTrail(card, id);
+        rememberOpen();
+        revealOnPaint = expandedIdeas.size > 0;
+    }
+
+    function rememberOpen() {
+        if (!stateKit) return;
+        const list = [...expandedIdeas];
+        if (JSON.stringify(stateKit.read()[OPEN]) === JSON.stringify(list)) return;
+        stateKit.patch({ [OPEN]: list });
+        console.assert(JSON.stringify(stateKit.read()[OPEN]) === JSON.stringify(list), `open: rememberOpen() wrote the open list to the model — read '${JSON.stringify(stateKit.read()[OPEN])}'`);
+    }
+
+    // /api/ideas answers the whole queue in one response — the prune reads an id absent from the payload as gone; a paged road would close cards silently
+    function pruneOpen() {
+        for (const id of expandedIdeas) if (!payloadById.has(id)) expandedIdeas.delete(id);
+        rememberOpen();
+    }
+
+    // MARK: the landing reveal — the ONE move the page owns: a restored open card lands under the rail on the paint that restored it, once (the track's revealSeat owns the other axis)
+    const OPEN_TRAIL = '.idea-trail:not([hidden])'; // the open state IS the trail's missing `hidden` (trailHtml) — never a second flag
+    const REVEAL_GAP_PX = 16; // design's air under the seam: the card's own top inset, two 8-pt units, and a 6px sliver of the card above it
+    let revealOnPaint = false; // armed by restoreOpen(), spent by the next paint, whatever its pose — one restore, one attempt
+
+    function revealOpenCard() {
+        if (!revealOnPaint) return;
+        revealOnPaint = false; // spent whatever happens next — a hidden pane, an empty pose or a failed one never re-arms it
+        if (listEl.hidden) return; // a hidden pane reads zero rects — a later swap to ideas opens at its top
+        const trail = listEl.querySelector(OPEN_TRAIL);
+        if (trail === null) return; // pruneOpen() closed every remembered card, or the remembered one hides no steps — this paint carries no open face to land on
+        landUnderRail(cardOfTrail(trail));
+    }
+
+    /** @param {Element} trail @returns {HTMLElement} — the paint slots every trail inside its own card (paintedCard); a bare trail is a broken paint */
+    function cardOfTrail(trail) {
+        const card = trail.closest('.idea-card');
+        if (!(card instanceof HTMLElement)) throw new Error('reveal: the open trail rides outside a card — the paint slots every trail inside one');
+        return card;
+    }
+
+    /** @param {HTMLElement} card */
+    function landUnderRail(card) {
+        assertIdeas(card.isConnected, 'reveal: the landing reads a laid-out card — a detached one carries no rects to land on');
+        const rail = document.querySelector(RAIL);
+        if (!(rail instanceof HTMLElement)) throw new Error(`reveal: ${RAIL} is missing — the rail is required wiring, not an optional skin`);
+        // a landing is a placement, not a journey: 'instant' like the host's own page open, and the rail's live height on the frame it lands
+        window.scrollTo({ top: card.getBoundingClientRect().top + window.scrollY - rail.offsetHeight - REVEAL_GAP_PX, behavior: 'instant' });
+    }
+
     // MARK: column skeleton
     function el(tag, cls = '', text) {
         const node = document.createElement(tag);
@@ -481,15 +576,34 @@
 
     function buildSkeleton() {
         listEl.replaceChildren();
-        queueSec = el('div');
-        seatLine = el('div', 'idea-seat-idle', '⏳ Between ideas — the next tick (~60 s) claims the least-recently-touched.');
-        seatLine.setAttribute('role', 'status');
-        hingeLine = el('div', 'idea-lane-caption', '── ran earlier · newest first ──');
-        nextHinge = el('div', 'idea-lane-caption', '── up next ──');
-        waitingHinge = el('div', 'idea-lane-caption', '── waiting · never ran ──');
+        buildTrack();
         buildDoneSection();
         buildPausedSection();
         listEl.append(queueSec, doneSec, pausedSec, el('p', 'ideas-stage2', 'One idea at a time · round-robin · least-recently-touched first — the runner works while you don’t.'));
+    }
+
+    // MARK: the rotation track — the scroller and its lane are built once (buildTrack); a poll only re-orders the lane in place (settleLane)
+    const TRACK_LABEL = 'Idea rotation track';
+    const IDLE_SEAT = 'idle';
+    const SEAT_SELECTOR = '.idea-card--current, .idea-seat-idle';
+    const RESIZE_REVEAL_MS = 150;
+
+    function buildTrack() {
+        track = el('div', 'idea-track');
+        track.tabIndex = 0;
+        track.setAttribute('role', 'region');
+        track.setAttribute('aria-label', TRACK_LABEL);
+        trackLane = track.appendChild(el('div', 'idea-track-lane'));
+        seatLine = trackLane.appendChild(buildSeatLine());
+        queueSec = el('div');
+        queueNote = queueSec.appendChild(el('p', 'idea-none-queued'));
+        queueSec.append(track);
+    }
+
+    function buildSeatLine() {
+        const seat = el('div', 'idea-seat-idle', '⏳ Between ideas — the next tick (~60 s) claims the least-recently-touched.');
+        seat.setAttribute('role', 'status');
+        return seat;
     }
 
     function buildDoneSection() {
@@ -508,44 +622,104 @@
         pausedSec.append(pausedCaption, pausedCards);
     }
 
-    function paintQueue(lanes) {
-        queueSec.replaceChildren();
-        if (!lanes.next && !lanes.current) {
-            const below = [lanes.done.length && `${lanes.done.length} finished`, lanes.paused.length && `${lanes.paused.length} paused`]
-                .filter(Boolean).join(', ');
-            queueSec.append(el('div', 'idea-none-queued', `Nothing queued${below ? ` — ${below} below.` : '.'}`));
-        }
-        queueSec.append(lanes.current ? paintedCard(lanes.current, 'current') : seatLine);
-        const roadHasPast = lanes.ranEarlier.length > 0;
-        if (roadHasPast) {
-            queueSec.append(hingeLine);
-            lanes.ranEarlier.forEach(i => queueSec.append(paintedCard(i, 'rot')));
-        }
-        if (lanes.next) {
-            if (roadHasPast) queueSec.append(nextHinge);
-            queueSec.append(paintedCard(lanes.next, 'next'));
-        }
-        if (lanes.waiting.length) {
-            if (roadHasPast) queueSec.append(waitingHinge);
-            lanes.waiting.forEach(i => queueSec.append(paintedCard(i, 'rot')));
-        }
+    /** @param {TrackCut} cut @returns {{ nodes: HTMLElement[], seat: HTMLElement }} */
+    function trackNodes(cut) {
+        const [head, ...rest] = cut.upcoming;
+        const before = cut.before ? [paintedCard(cut.before, 'before')] : [];
+        const seat = cut.current ? paintedCard(cut.current, 'current') : seatLine;
+        const next = head ? [paintedCard(head, 'next')] : [];
+        return { nodes: [...before, seat, ...next, ...rest.map(i => paintedCard(i, 'rot'))], seat };
+    }
+
+    /** @param {TrackCut} cut @param {{ ideas: FixtureIdea[], done: FixtureIdea[], paused: FixtureIdea[] }} data */
+    function paintQueue(cut, data) {
+        const leftCards = cut.before === undefined ? 0 : 1;
+        assertIdeas(cut.upcoming.length + leftCards === data.ideas.length,
+            `paintQueue: the cut deals every queued idea once — ${cut.upcoming.length} right of the seat, ${leftCards} left, ${data.ideas.length} queued`);
+        paintQueueNote(cut, data);
+        const { nodes, seat } = trackNodes(cut);
+        settleLane(nodes);
+        revealSeat(seat);
+    }
+
+    /** @param {TrackCut} cut @param {{ done: FixtureIdea[], paused: FixtureIdea[] }} data */
+    function paintQueueNote(cut, data) {
+        const below = [data.done.length && `${data.done.length} finished`, data.paused.length && `${data.paused.length} paused`]
+            .filter(Boolean).join(', ');
+        queueNote.hidden = Boolean(cut.upcoming.length || cut.current);
+        queueNote.textContent = `Nothing queued${below ? ` — ${below} below.` : '.'}`;
+    }
+
+    // TODO: a card a lane change MOVES is still re-inserted (its strip-in re-runs, a lever focused inside it blurs) — preserve focus and animation only if the flicker is reported
+    /** @param {HTMLElement[]} nodes */
+    function settleLane(nodes) {
+        assertIdeas(new Set(nodes).size === nodes.length, 'settleLane: one node, one slot — the lane never holds a card twice');
+        nodes.forEach((node, i) => {
+            const at = trackLane.children[i];
+            if (at === node) return;
+            if (at === undefined) trackLane.append(node);
+            else trackLane.insertBefore(node, at);
+        });
+        [...trackLane.children].slice(nodes.length).forEach(gone => gone.remove());
     }
 
     // MARK: the finished shelf — DONE ideas, newest-finished first; the executor never schedules them again
-    function paintDone(lanes) {
-        doneSec.hidden = !lanes.done.length;
+    function paintDone(data) {
+        doneSec.hidden = !data.done.length;
         if (doneSec.hidden) return;
-        doneCaption.textContent = `── done · out of the rotation (${lanes.done.length}) ──`;
+        doneCaption.textContent = `── done · out of the rotation (${data.done.length}) ──`;
         doneCards.replaceChildren();
-        lanes.done.forEach(i => doneCards.append(paintedCard(i, 'done')));
+        data.done.forEach(i => doneCards.append(paintedCard(i, 'done')));
     }
 
-    function paintPaused(lanes) {
-        pausedSec.hidden = !lanes.paused.length;
+    function paintPaused(data) {
+        pausedSec.hidden = !data.paused.length;
         if (pausedSec.hidden) return;
-        pausedCaption.textContent = `── paused · out of the rotation (${lanes.paused.length}) ──`;
+        pausedCaption.textContent = `── paused · out of the rotation (${data.paused.length}) ──`;
         pausedCards.replaceChildren();
-        lanes.paused.forEach(i => pausedCards.append(paintedCard(i, 'paused')));
+        data.paused.forEach(i => pausedCards.append(paintedCard(i, 'paused')));
+    }
+
+    // MARK: the reveal — the ONE move the track owns: the seat centred on the first paint and on every lane change, never on a still poll
+    /** @param {HTMLElement} seat */
+    function revealSeat(seat) {
+        const key = seat === seatLine ? IDLE_SEAT : cardId(seat);
+        const firstPaint = track.dataset.seat === undefined;
+        const seatChanged = track.dataset.seat !== key;
+        track.dataset.seat = key;
+        if (firstPaint || (seatChanged && inScrollport(seat))) revealInTrack(seat);
+    }
+
+    /** @param {HTMLElement} card @returns {string} */
+    function cardId(card) {
+        const id = card.dataset.ideaId;
+        if (id === undefined) throw new Error('cardId: a painted card carries no idea id — cardFor() sets it once and nothing clears it');
+        return id;
+    }
+
+    /** @param {HTMLElement} seat */
+    function inScrollport(seat) {
+        const r = seat.getBoundingClientRect();
+        const s = track.getBoundingClientRect();
+        return r.right > s.left && r.left < s.right;
+    }
+
+    /** @param {HTMLElement} seat */
+    function revealInTrack(seat) {
+        assertIdeas(track.isConnected, 'revealInTrack: a detached scroller reads zero rects — the reveal needs the page\'s own track');
+        const r = seat.getBoundingClientRect();
+        const s = track.getBoundingClientRect();
+        const seatCentre = r.left + r.width / 2;
+        const trackCentre = s.left + track.clientWidth / 2;
+        track.scrollTo({ left: track.scrollLeft + seatCentre - trackCentre, behavior: panel.reducedMotion() ? 'auto' : 'smooth' });
+    }
+
+    function revealSeatOnResize() {
+        const trackIsLive = track !== undefined && track.isConnected;
+        if (!trackIsLive) return;
+        const seat = trackLane.querySelector(SEAT_SELECTOR);
+        if (!(seat instanceof HTMLElement)) throw new Error('revealSeatOnResize: the lane carries neither a seated claim nor the idle chair — every paint leaves one');
+        revealInTrack(seat);
     }
 
     function updateTag(data) {
@@ -557,7 +731,12 @@
         if (failed) parts.push(`${failed} failed step${failed === 1 ? '' : 's'}`);
         if (data.done.length) parts.push(`${data.done.length} done`);
         if (data.paused.length) parts.push(`${data.paused.length} paused`);
-        tagEl.textContent = parts.join(' · ');
+        writeTagIfMoved(parts.join(' · '));
+    }
+
+    /** @param {string} text */
+    function writeTagIfMoved(text) {
+        if (tagEl.textContent !== text) tagEl.textContent = text;
     }
 
     function cachePayloads(data) {
@@ -570,15 +749,27 @@
 
     function paint(data) {
         markHeld(data);
-        const lanes = splitLanes(data);
+        const cut = trackOf(data);
         updateTag(data);
         paintEngine(data);
         cachePayloads(data);
-        if (!lanes.next && !lanes.current && !lanes.paused.length && !lanes.done.length) return renderEmptyTotal();
+        pruneOpen();
+        if (isEmptyQueue(cut, data)) renderEmptyTotal();
+        else paintLanes(cut, data);
+        revealOpenCard(); // whatever the pose — the empty pose has no open trail, so it spends the attempt and moves nothing
+    }
+
+    /** @param {TrackCut} cut @param {{ done: FixtureIdea[], paused: FixtureIdea[] }} data */
+    function isEmptyQueue(cut, data) {
+        return !cut.upcoming.length && !cut.current && !data.paused.length && !data.done.length;
+    }
+
+    /** @param {TrackCut} cut @param {{ ideas: FixtureIdea[], done: FixtureIdea[], paused: FixtureIdea[] }} data */
+    function paintLanes(cut, data) {
         if (!painted) buildSkeleton();
-        paintQueue(lanes);
-        paintDone(lanes);
-        paintPaused(lanes);
+        paintQueue(cut, data);
+        paintDone(data);
+        paintPaused(data);
         painted = true;
     }
 
@@ -591,6 +782,7 @@
     }
 
     function renderEmptyTotal() {
+        console.assert(expandedIdeas.size === 0, `open: the empty pose leaves nothing open — pruneOpen() runs before it — read ${[...expandedIdeas].join(',')}`);
         listEl.innerHTML = emptyStateHtml();
         painted = false;
     }
@@ -631,16 +823,26 @@
     }
 
     // MARK: fetch + poll
-    async function fetchQueue() {
-        const fetchTimeoutMs = 5000;
-        const response = await fetch('/api/ideas', { signal: AbortSignal.timeout(fetchTimeoutMs) });
+    const fetchTimeoutMs = 5000;
+    const queueEndpoint = '/api/ideas';
+    const fleetEndpoint = '/api/instances';
+    /** @param {string} endpoint */
+    async function fetchJson(endpoint) {
+        const response = await fetch(endpoint, { signal: AbortSignal.timeout(fetchTimeoutMs) });
         if (!response.ok) throw new Error(await serverReason(response));
         return response.json();
     }
 
+    // Status, not content: the second .then argument swallows the fetch's own rejection alone — a count-contract throw stays unhandled and surfaces.
+    /** @returns {Promise<void>} */
+    function refreshUnreadCount() {
+        return fetchJson(fleetEndpoint).then(data => switchKit.countUnread(document, data), () => {});
+    }
+
     async function refresh() {
+        refreshUnreadCount();
         try {
-            const data = await fetchQueue();
+            const data = await fetchJson(queueEndpoint);
             assertQueueShape(data);
             paint(data);
             countdown.reset();
@@ -654,6 +856,7 @@
     function paintError(err) {
         if (painted) return;
         listEl.innerHTML = errorStateHtml(err instanceof Error ? err.message : String(err));
+        revealOpenCard(); // the failed pose is a paint too — it spends the attempt, so a queue that arrives 30s later never yanks the page
     }
 
     /** @param {HTMLButtonElement} chip @returns {HTMLElement} */
@@ -683,6 +886,8 @@
     function startPolling() {
         countdown = makeCountdown(chipBtn);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+        let resizeTimer = 0;
+        window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = window.setTimeout(revealSeatOnResize, RESIZE_REVEAL_MS); });
         engineToggle.addEventListener('click', toggleEngine);
         listEl.addEventListener('click', e => {
             if (!(e.target instanceof Element)) return;
@@ -697,7 +902,9 @@
     const ISOLATED_RUN = false;
     const sanityRequested = new URLSearchParams(window.location.search).has('sanity');
     const sanityDoorOpen = ISOLATED_RUN || sanityRequested;
-    /** @typedef {{ run: (checks: () => void | Promise<void>, makeStub: () => typeof fetch) => Promise<void>, verdictOf: (mirror: string) => { passed: true } | { passed: false, reason: string }, checkViewport: () => void, mode: () => 'phone' | 'desktop', mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, roomProbe: (props: string[], render: (host: HTMLElement) => Element[]) => RoomFaces, assertRoomSplit: (faces: RoomFaces, ink: string[]) => void, assertCardReads: (faces: RoomFaces, what: string) => void, assertLightPinTwin: (kitClass: string, props: string[]) => void, ROOMS: Room[] }} SanityKit */
+    /** @typedef {{ key: 'running' | 'pass' | 'fail', title: string, chipTitle: string }} DoorState */
+    /** @typedef {(() => void | Promise<void>)[]} CheckList */
+    /** @typedef {{ mode: () => 'phone' | 'desktop', door: (spec: { seat: string, rest: (state: DoorState) => void, stub: () => typeof fetch, checks: CheckList, settle?: () => void | Promise<void> }) => Promise<void>, mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, roomProbe: (props: string[], render: (host: HTMLElement) => Element[]) => RoomFaces, assertRoomSplit: (faces: RoomFaces, ink: string[], what: string) => void, assertCardReads: (faces: RoomFaces, what: string) => void, assertLightPinTwin: (kitClass: string, props: string[], what: string) => void, ROOMS: Room[] }} SanityKit */
     /** @typedef {'light' | 'dark'} Room */
     const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
     if (!sanityKit) throw new Error('ideas: sanity.js failed to load — the mirror is required wiring, not an optional skin');
@@ -818,6 +1025,8 @@
         mustThrow('a rotating idea in the finished lane', () => assertQueueShape({ ...sanityFixture(), done: [ideas[0]] }));
         mustThrow('a steps count that contradicts its micro-task ledger', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[1], steps: 1 }] }));
         mustThrow('a missing required key', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: undefined }] }));
+        mustThrow('a null claim stamp — the wire omits the key, never null', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[1], last_executed_at: null }] }));
+        mustThrow('a non-numeric claim stamp', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[1], last_executed_at: 'soon' }] }));
         mustThrow('a missing engine flag', () => { const { engine_paused: _, ...bare } = sanityFixture(); assertQueueShape(bare); });
         mustThrow('a non-boolean engine flag', () => assertQueueShape({ ...sanityFixture(), engine_paused: 'yes' }));
         mustThrow('a missing project-pauses map', () => { const { project_pauses: _, ...bare } = sanityFixture(); assertQueueShape(bare); });
@@ -933,71 +1142,314 @@
             'outcome: an entry without a note renders no outcome line');
     }
 
-    function checkLaneSplit() {
-        const lanes = splitLanes(sanityFixture());
-        console.assert(lanes.next.id === 'a', 'queue: [0] stays the least-recently-touched — the server array is the contract');
-        console.assert(lanes.ranEarlier.map(i => i.id).join(',') === 'b,c', 'queue: ran-earlier paints newest-ran first');
-        console.assert(lanes.waiting.length === 0, 'queue: ideas that ran never land in the waiting zone');
-        console.assert(lanes.paused.length === 1 && lanes.paused[0].id === 'p', 'queue: paused never mix into the rotation');
-        console.assert(lanes.done.length === 0, 'queue: a fixture with no finished ideas paints no shelf');
-        const shelf = splitLanes(sanityDoneFixture());
-        console.assert(shelf.done.map(i => i.id).join(',') === 'd2,d1', 'queue: the finished lane keeps the server\'s newest-finished order');
-        const after = sanityFixture();
-        after.ideas = [after.ideas[1], after.ideas[2], { ...after.ideas[0], last_executed_at: 999 }];
-        const reran = splitLanes(after);
-        console.assert(reran.next.id === 'c', 'queue: the next claim is the new head');
-        console.assert(reran.ranEarlier.map(i => i.id).join(',') === 'a,b', 'queue: the just-finished idea tops the ran-earlier lane, the one before it follows');
-        const fresh = sanityFixture();
-        fresh.ideas = [
-            { ...fresh.ideas[0], id: 'n1', created_at: 10 },
-            { ...fresh.ideas[0], id: 'n2', created_at: 20 },
-            { ...fresh.ideas[0], id: 'n3', created_at: 30 }
-        ];
-        console.assert(splitLanes(fresh).waiting.map(i => i.id).join(',') === 'n3,n2', 'queue: never-ran recruits wait newest-added first');
-        console.log('OK: checkLaneSplit');
+    // MARK: the track's checks — the cut is pure; the lane, the geometry and the reveal each own their host (a detached scroller reads zeros)
+    const OVERFLOW_RECRUITS = 6;
+    const SCROLL_PARKED = 120;
+    const TRACK_CARD_W_PX = 336;
+    const TRACK_CARD_W_PHONE_MIN_PX = 240;
+    const PHONE_PEEK_MIN_PX = 40;
+    const EDGE_TOLERANCE_PX = 0.5;
+    const CENTRE_TOLERANCE_PX = 1;
+    const TICK_MS = 1000;
+    const RETIRE_AFTER_CLAIM_MS = 1;
+    const REVEAL_TICKS = 4;
+
+    /** @param {string} id @param {number} [ranAtMs] */
+    function stamped(id, ranAtMs) {
+        const idea = { ...sanityFixture().ideas[0], id };
+        if (ranAtMs !== undefined) idea.last_executed_at = ranAtMs;
+        return idea;
     }
 
-    function checkZonePaint() {
-        const saved = { queueSec, seatLine, hingeLine, nextHinge, waitingHinge };
-        const host = document.createElement('div');
-        document.body.appendChild(host);
-        queueSec = host;
-        seatLine = el('div', 'idea-seat-idle');
-        hingeLine = el('div', 'idea-lane-caption', 'ran earlier');
-        nextHinge = el('div', 'idea-lane-caption', 'up next');
-        waitingHinge = el('div', 'idea-lane-caption', 'waiting');
-        try {
-            paintQueue(splitLanes(sanityFixture()));
-            console.assert(host.firstChild === seatLine, 'lanes: the idle seat holds the top slot');
-            console.assert(host.textContent.includes('ran earlier') && host.contains(nextHinge) && !host.contains(waitingHinge),
-                'lanes: signposts for ran-earlier + up next, none for an empty waiting zone');
-            paintQueue(splitLanes(sanityRunningFixture()));
-            console.assert(host.firstElementChild instanceof HTMLElement &&
-                host.firstElementChild.classList.contains('idea-card--current'), 'lanes: the RUNNING card opens the page');
-            console.assert(!host.contains(seatLine), 'lanes: a live claim swaps the seat line out');
-            const road = sanityFixture();
-            road.ideas = [
-                { ...road.ideas[0], id: 'n1', created_at: 10 },
-                { ...road.ideas[0], id: 'n2', created_at: 20 },
-                { ...road.ideas[0], id: 'n3', created_at: 30 }
-            ];
-            paintQueue(splitLanes(road));
-            console.assert(host.firstChild === seatLine && host.children.length === 4,
-                'lanes: the short road — seat + UP NEXT + waiting cards, cards paint even without signposts');
-            console.assert(host.children[1].classList.contains('idea-card--next'), 'lanes: the head card wears the next lane');
-            console.assert(host.children[2].className === LANES.rot.classes && host.children[3].className === LANES.rot.classes,
-                'lanes: the waiting recruits paint as plain rot cards below the head');
-            console.assert(!host.contains(hingeLine) && !host.contains(nextHinge) && !host.contains(waitingHinge),
-                'lanes: the short road shows no signposts');
-        } finally {
-            host.remove();
-            queueSec = saved.queueSec;
-            seatLine = saved.seatLine;
-            hingeLine = saved.hingeLine;
-            nextHinge = saved.nextHinge;
-            waitingHinge = saved.waitingHinge;
+    /** @param {ReturnType<typeof sanityFixture>} fixture @param {number} count */
+    function withRecruits(fixture, count) {
+        fixture.ideas.push(...Array.from({ length: count }, (_, i) => stamped(`r${i + 1}`)));
+        return fixture;
+    }
+
+    /** @param {TrackCut} cut @returns {string} */
+    function cutSignature(cut) {
+        const id = idea => idea === undefined ? '-' : idea.id;
+        const queue = cut.upcoming.length === 0 ? '-' : cut.upcoming.map(i => i.id).join(',');
+        return `${id(cut.before)} · ${id(cut.current)} · ${queue}`;
+    }
+
+    function checkTrackCut() {
+        const cut = cutSignature(trackOf(sanityFixture()));
+        console.assert(cut === 'b · - · a,c', `track: the newest stamp takes the left slot, [0] leads the right side in server order — got ${cut}`);
+        const live = cutSignature(trackOf(sanityRunningFixture()));
+        console.assert(live === 'b · a · c', `track: a live claim takes the seat — the lane reads before · current · next — got ${live}`);
+        const unseated = cutSignature(trackOf({ ...sanityRunningFixture(), current: undefined }));
+        console.assert(unseated === 'b · - · c', `track: no live claim — the seat line takes the center — got ${unseated}`);
+        assertHeadEdges();
+        assertStampEdges();
+        assertShelvesStayOut();
+        console.log('OK: checkTrackCut');
+    }
+
+    function assertHeadEdges() {
+        const never = cutSignature(trackOf({ ideas: [stamped('n1'), stamped('n2'), stamped('n3')] }));
+        console.assert(never === '- · - · n1,n2,n3', `track: nothing ever ran — no left card, the queue verbatim — got ${never}`);
+        const solo = cutSignature(trackOf({ ideas: [stamped('solo', 900)] }));
+        console.assert(solo === '- · - · solo', `track: one idle idea that ran last is the head → UP NEXT wins, no left card — got ${solo}`);
+        const led = cutSignature(trackOf({ ideas: [stamped('A', 999), stamped('B', 100), stamped('C')] }));
+        console.assert(led === '- · - · A,B,C', `track: a head that ran last keeps its slot — UP NEXT is the stronger claim, no card duplicates — got ${led}`);
+    }
+
+    function assertStampEdges() {
+        const foreign = cutSignature(trackOf({ ideas: [stamped('B'), stamped('A', 100), stamped('C', 10)] }));
+        console.assert(foreign === 'A · - · B,C', `track: the left slot is the newest stamp wherever the server parked it — rotation() parks foreign-claimed projects at the tail whatever their stamp, so a tail scan would name C — got ${foreign}`);
+        const tied = cutSignature(trackOf({ ideas: [stamped('t0'), stamped('t1', 50), stamped('t2', 50)] }));
+        console.assert(tied === 't1 · - · t0,t2', `track: equal stamps keep the server's first — got ${tied}`);
+        const empty = cutSignature(trackOf({ ideas: [] }));
+        console.assert(empty === '- · - · -', `track: nothing queued, nothing seated — got ${empty}`);
+        const alone = cutSignature(trackOf({ ideas: [], current: runningIdea() }));
+        console.assert(alone === '- · a · -', `track: a live claim with nothing behind it opens the track at the left edge — got ${alone}`);
+    }
+
+    function assertShelvesStayOut() {
+        const fixture = sanityDoneFixture();
+        console.assert(fixture.done.map(i => i.id).join(',') === 'd2,d1', 'track: the finished shelf keeps the server\'s newest-finished order');
+        console.assert(fixture.paused.length === 1 && fixture.paused[0].id === 'p', 'track: the parked shelf keeps its one idea');
+        const shelf = new Set([...fixture.done, ...fixture.paused].map(i => i.id));
+        const aboard = trackIdeas(trackOf(fixture)).filter(i => shelf.has(i.id));
+        console.assert(aboard.length === 0, `track: no shelf idea ever boards the track — got ${aboard.map(i => i.id).join(',')}`);
+    }
+
+    /** @param {TrackCut} cut @returns {FixtureIdea[]} */
+    function trackIdeas(cut) {
+        return [...cut.upcoming, cut.before, cut.current].filter(idea => idea !== undefined);
+    }
+
+    /** @param {() => void | Promise<void>} body */
+    async function withOwnTrack(body) {
+        const saved = trackLets();
+        const host = document.body.appendChild(el('div', 'ideas-column'));
+        try { buildTrack(); host.append(queueSec); await body(); }
+        finally { host.remove(); restoreTrackLets(saved); }
+    }
+
+    /** @typedef {{ queueSec: HTMLElement, queueNote: HTMLElement, track: HTMLElement, trackLane: HTMLElement, seatLine: HTMLElement }} TrackLets */
+
+    /** @returns {TrackLets} */
+    function trackLets() { return { queueSec, queueNote, track, trackLane, seatLine }; }
+
+    /** @param {TrackLets} saved */
+    function restoreTrackLets(saved) { ({ queueSec, queueNote, track, trackLane, seatLine } = saved); }
+
+    /** @returns {string} */
+    function laneSignature() {
+        return [...trackLane.children].map(node => node === seatLine ? 'seat' : `${cardId(node)}:${node.dataset.lane}`).join(' ');
+    }
+
+    async function checkTrackOrder() {
+        await withOwnTrack(() => {
+            const fixture = sanityFixture();
+            paintQueue(trackOf(fixture), fixture);
+            console.assert(laneSignature() === 'b:before seat a:next c:rot', `track: idle — LAST TURN · the empty seat · UP NEXT · the rest — got ${laneSignature()}`);
+            assertOneSlotPerIdea();
+            assertStillLane(fixture);
+            paintQueue(trackOf(sanityRunningFixture()), sanityRunningFixture());
+            console.assert(laneSignature() === 'b:before a:current c:next', `track: running — LAST TURN · RUNNING · UP NEXT — got ${laneSignature()}`);
+            assertOneSlotPerIdea();
+            assertEmptyAndLoneSeat();
+            console.assert(!trackLane.querySelector('.idea-lane-caption') && !trackLane.querySelector('.idea-card--next .idea-slot-badge--before'),
+                'track: the captions retired — the badges name the slots, LAST TURN never rides the next card');
+            mustThrow('a painted card without an idea id — never a quiet seat key', () => cardId(el('div', 'idea-card')));
+        });
+        console.log('OK: checkTrackOrder');
+    }
+
+    function assertOneSlotPerIdea() {
+        const ids = [...trackLane.querySelectorAll('.idea-card')].map(card => card.dataset.ideaId);
+        console.assert(new Set(ids).size === ids.length, `track: one card, one slot — got ${ids.join(',')}`);
+    }
+
+    /** @param {ReturnType<typeof sanityFixture>} fixture */
+    function assertStillLane(fixture) {
+        const before = [...trackLane.children];
+        const strip = need(trackLane.querySelector('.idea-step-strip'), 'a painted strip');
+        const observer = new MutationObserver(() => {});
+        strip.dataset.sentinel = 'alive';
+        observer.observe(trackLane, { childList: true });
+        paintQueue(trackOf(fixture), fixture);
+        const mutations = observer.takeRecords();
+        observer.disconnect();
+        console.assert(mutations.length === 0 && [...trackLane.children].every((node, i) => node === before[i]),
+            `still: an unchanged poll re-orders nothing — the lane saw ${mutations.length} childList mutation(s)`);
+        console.assert(strip.dataset.sentinel === 'alive' && strip.isConnected, 'still: an unchanged poll re-injects no strip and detaches no node');
+    }
+
+    function assertEmptyAndLoneSeat() {
+        const bare = { ...sanityFixture(), ideas: [] };
+        paintQueue(trackOf(bare), bare);
+        console.assert(laneSignature() === 'seat' && !queueNote.hidden && queueNote.textContent.includes('Nothing queued'),
+            'track: nothing queued — the note shows above the empty chair');
+        const lone = { ...bare, current: runningIdea() };
+        paintQueue(trackOf(lone), lone);
+        console.assert(laneSignature() === 'a:current' && queueNote.hidden, 'track: a live claim with nothing behind it opens the track at the left edge');
+    }
+
+    async function checkTrackGeometry() {
+        await withOwnTrack(() => {
+            const fixture = withRecruits(sanityFixture(), OVERFLOW_RECRUITS);
+            paintQueue(trackOf(fixture), fixture);
+            assertTrackBox();
+            assertTrailGrowsDown(fixture);
+            track.scrollLeft = SCROLL_PARKED;
+            paintQueue(trackOf(fixture), fixture);
+            console.assert(track.scrollLeft === SCROLL_PARKED, `still: a still poll leaves the scroll where the user put it — got ${track.scrollLeft}`);
+            console.assert(track.tabIndex === 0 && track.getAttribute('role') === 'region' && track.getAttribute('aria-label') === TRACK_LABEL,
+                'a11y: the scroller is a named, focusable region');
+        });
+        console.log('OK: checkTrackGeometry');
+    }
+
+    function assertTrackBox() {
+        console.assert(track.isConnected, 'track: the geometry check owns a connected host — a detached scroller reads zeros and passes green');
+        const face = getComputedStyle(track);
+        console.assert(face.overflowX === 'auto' && face.overflowY === 'hidden' && face.touchAction === 'pan-x',
+            'track: the scroller moves on one axis, and a horizontal swipe is its own');
+        console.assert(track.scrollWidth > track.clientWidth, 'track: the fixture overflows the scrollport');
+        assertCardWidths([...trackLane.children].map(node => node.offsetWidth));
+        console.assert(getComputedStyle(trackLane).alignItems === 'flex-start', 'track: a taller card never stretches its neighbours');
+    }
+
+    /** @param {number[]} widths */
+    function assertCardWidths(widths) {
+        assertIdeas(widths.length > 0, 'track: the width check reads laid-out lane children — an empty lane measures nothing');
+        switch (sanityKit.mode()) {
+            case 'desktop': {
+                const declared = parseFloat(getComputedStyle(track).getPropertyValue('--track-card-w'));
+                console.assert(declared === TRACK_CARD_W_PX && widths.every(w => w === declared), `track: a desktop card is the declared --track-card-w (${TRACK_CARD_W_PX}px) — got ${widths.join(',')}`);
+                return;
+            }
+            case 'phone': {
+                const peek = track.clientWidth - widths[0];
+                console.assert(widths.every(w => w === widths[0]) && widths[0] >= TRACK_CARD_W_PHONE_MIN_PX && widths[0] <= TRACK_CARD_W_PX, `track: phone cards share the clamped width — got ${widths.join(',')}`);
+                console.assert(peek >= PHONE_PEEK_MIN_PX, `track: a phone shows a real peek of the next card — got ${peek}px`);
+            }
         }
-        console.log('OK: checkZonePaint');
+    }
+
+    /** @param {ReturnType<typeof sanityFixture>} fixture */
+    function assertTrailGrowsDown(fixture) {
+        const deep = deepIdea();
+        const card = need(trackLane.querySelector(`[data-idea-id="${deep.id}"]`), 'the deep-idea card');
+        const neighbours = () => [...trackLane.children].filter(node => node !== card).map(node => `${node.offsetTop}:${node.offsetHeight}`).join();
+        const was = card.offsetHeight;
+        const others = neighbours();
+        expandedIdeas.add(deep.id);
+        try {
+            paintQueue(trackOf(fixture), fixture);
+            console.assert(card.offsetHeight > was && neighbours() === others, 'trail: an unfolded trail grows its own card down — the neighbours\' tops and heights stay');
+        } finally { expandedIdeas.delete(deep.id); }
+    }
+
+    /** @returns {{ calls: ScrollToOptions[], reduce: (on: boolean) => void, unstubScroll: () => void, restore: () => void }} */
+    function revealSpy() {
+        const calls = [];
+        const real = window.matchMedia;
+        let reduced = false;
+        track.scrollTo = options => { calls.push(options); };
+        window.matchMedia = query => ({ matches: /reduced-motion/.test(query) ? reduced : real.call(window, query).matches });
+        return {
+            calls,
+            reduce: on => { reduced = on; },
+            unstubScroll: () => { delete track.scrollTo; },
+            restore: () => { window.matchMedia = real; },
+        };
+    }
+
+    async function checkTrackReveal() {
+        assertResizeIgnoresADeadTrack();
+        await withOwnTrack(() => {
+            const pageY = window.scrollY;
+            const spy = revealSpy();
+            try {
+                const next = assertRevealMoments(spy);
+                assertRevealSkipsWhenAway(spy, next);
+                spy.reduce(true);
+                spy.unstubScroll();
+                assertSeatLandsInside(pageY, advance(next));
+            } finally { spy.unstubScroll(); spy.restore(); }
+        });
+        console.log('OK: checkTrackReveal');
+    }
+
+    /** @param {ReturnType<typeof revealSpy>} spy @returns {ReturnType<typeof sanityFixture>} */
+    function assertRevealMoments(spy) {
+        mustThrow('a next tick with no head to claim — never a running card without an id', () => advance({ ...sanityRunningFixture(), ideas: [] }));
+        const [first, second, third, fourth] = ticks(withRecruits(sanityRunningFixture(), OVERFLOW_RECRUITS), REVEAL_TICKS);
+        paintQueue(trackOf(first), first);
+        console.assert(spy.calls.length === 1 && spy.calls[0].behavior === 'smooth', 'reveal: the first paint centres the seat once — a smooth glide');
+        paintQueue(trackOf(first), first);
+        console.assert(spy.calls.length === 1, 'reveal: a still poll reveals nothing');
+        paintQueue(trackOf(second), second);
+        console.assert(spy.calls.length === 2, 'reveal: a lane change into the seat reveals exactly once — the moment the ring fires');
+        spy.reduce(true);
+        paintQueue(trackOf(third), third);
+        console.assert(spy.calls.length === 3 && spy.calls[2].behavior === 'auto', 'reveal: reduced motion jumps, never glides');
+        assertResizeReveals(spy);
+        return fourth;
+    }
+
+    /** @param {ReturnType<typeof revealSpy>} spy */
+    function assertResizeReveals(spy) {
+        spy.calls.length = 0;
+        revealSeatOnResize();
+        console.assert(spy.calls.length === 1 && spy.calls[0].behavior === 'auto', 'reveal: a resize centres the seat exactly once, honouring reduced motion');
+    }
+
+    function assertResizeIgnoresADeadTrack() {
+        console.assert(track === undefined, 'reveal: the checks before this one restored their tracks — the never-painted state is the page\'s own here');
+        revealSeatOnResize();
+        const saved = trackLets();
+        const calls = [];
+        try {
+            buildTrack();
+            track.scrollTo = options => { calls.push(options); };
+            revealSeatOnResize();
+        } finally { restoreTrackLets(saved); }
+        console.assert(calls.length === 0, 'reveal: a resize with no live track centres nothing — never painted, or detached by the empty pose');
+    }
+
+    /** @param {ReturnType<typeof sanityFixture>} fixture @returns {ReturnType<typeof sanityFixture>} */
+    function advance(fixture) {
+        const seated = fixture.current;
+        const [head, ...rest] = fixture.ideas;
+        if (seated === undefined || head === undefined) throw new Error('advance: the next tick needs both a seated claim and a head to claim');
+        const tick = Math.max(ranAt(seated), ...fixture.ideas.map(ranAt)) + TICK_MS;
+        /** @type {FixtureIdea} */
+        const retired = { ...seated, state: 'idle', last_executed_at: tick + RETIRE_AFTER_CLAIM_MS };
+        return { ...fixture, ideas: [...rest, retired], current: { ...head, state: 'running', last_executed_at: tick } };
+    }
+
+    /** @param {ReturnType<typeof sanityFixture>} fixture @param {number} count @returns {ReturnType<typeof sanityFixture>[]} */
+    function ticks(fixture, count) {
+        const states = [fixture];
+        while (states.length < count) states.push(advance(states[states.length - 1]));
+        return states;
+    }
+
+    /** @param {ReturnType<typeof revealSpy>} spy @param {ReturnType<typeof sanityFixture>} seated */
+    function assertRevealSkipsWhenAway(spy, seated) {
+        spy.calls.length = 0;
+        track.scrollLeft = track.scrollWidth;
+        paintQueue(trackOf(seated), seated);
+        console.assert(track.scrollLeft > 0 && spy.calls.length === 0, 'reveal: scrolled away down the queue — a lane change leaves the track where the user put it');
+    }
+
+    /** @param {number} pageY @param {ReturnType<typeof sanityFixture>} seated */
+    function assertSeatLandsInside(pageY, seated) {
+        track.scrollLeft = 0;
+        paintQueue(trackOf(seated), seated);
+        const r = need(trackLane.querySelector('.idea-card--current'), 'the seated card').getBoundingClientRect();
+        const s = track.getBoundingClientRect();
+        console.assert(r.left >= s.left - EDGE_TOLERANCE_PX && r.right <= s.right + EDGE_TOLERANCE_PX, `reveal: the seat ends fully inside the scroller — got ${r.left - s.left}..${r.right - s.left} of ${s.width}`);
+        const off = (r.left + r.right) / 2 - (s.left + track.clientWidth / 2);
+        console.assert(Math.abs(off) <= CENTRE_TOLERANCE_PX || track.scrollLeft === 0, `reveal: the seat ends centred, or rests at the track's left edge (a wide stage cannot scroll before its start) — got ${off}px off at scrollLeft ${track.scrollLeft}`);
+        console.assert(window.scrollY === pageY, 'reveal: the page never moves — the reveal is horizontal only');
     }
 
     function checkQueuePaint() {
@@ -1397,6 +1849,17 @@
         console.log('OK: checkTagCounts');
     }
 
+    function checkTagWritesOnChange() {
+        updateTag(sanityRunningFixture());
+        const written = tagEl.firstChild;
+        updateTag(sanityRunningFixture());
+        console.assert(written !== null && tagEl.firstChild === written,
+            'tag: a still poll leaves the live region\'s text node alone — no announcement of an unchanged summary');
+        updateTag(sanityFixture());
+        console.assert(tagEl.firstChild !== written, 'tag: a moved summary does write — the probe can see a write at all');
+        console.log('OK: checkTagWritesOnChange');
+    }
+
     /** @param {CSSStyleDeclaration} face */
     function pillHeightOk(face) {
         console.assert(face.height.endsWith('px'), `pillHeightOk: computed height is a px reading — read '${face.height}'`);
@@ -1452,13 +1915,15 @@
     /** @typedef {{ canvas: string, nodes: Readings[] }} RoomFace */
     /** @typedef {{ light: RoomFace, dark: RoomFace }} RoomFaces */
     const KIT_SHEET = 'cell.css';
-    const INLINE_SHEET = '(inline)';
+    const PAGE_SHEET = 'ideas.css';
+    const UNLINKED_SHEET = '(inline)';
     const CURRENT_LANE_RULE = '.idea-card--current';
     const BEACON_REST = '--beacon-rest';
     const BEACON_INK = '--beacon-ink';
     const COLOUR_LITERAL = /#[0-9a-f]{3,8}|rgba?\(/i;
     /** @type {Record<Lane, () => HTMLElement>} */
     const LANE_SEATS = {
+        before: () => paintedCard({ ...sanityFixture().ideas[2], id: 'face-before' }, 'before'),
         next: () => paintedCard({ ...sanityFixture().ideas[0], id: 'face-next' }, 'next'),
         current: () => paintedCard({ ...sanityRunningFixture().current, id: 'face-current' }, 'current'),
         paused: () => paintedCard({ ...sanityFixture().paused[0], id: 'face-paused' }, 'paused'),
@@ -1516,9 +1981,9 @@
         const bare = faces[BARE_LANE];
         console.assert(bare !== undefined, `cell rooms: ${BARE_LANE} is a declared lane — the room's answer is read off it`);
         if (bare === undefined) return;
-        sanityKit.assertRoomSplit(bare, CELL_INK);
+        sanityKit.assertRoomSplit(bare, CELL_INK, 'cell rooms');
         sanityKit.assertCardReads(bare, `${BARE_LANE} lane`);
-        sanityKit.assertLightPinTwin(CELL_CLASS, CELL_PROPS);
+        sanityKit.assertLightPinTwin(CELL_CLASS, CELL_PROPS, 'cell rooms');
         console.log(`OK: cell rooms (${sanityKit.ROOMS.join(' · ')} — ${Object.keys(LANES).length} lanes · ${sanityKit.ROOMS.length} rooms)`);
     }
 
@@ -1581,34 +2046,65 @@
     function sheetOrder() {
         return [...document.styleSheets].map(sheet => {
             const node = sheet.ownerNode;
-            return node instanceof HTMLLinkElement ? node.href.slice(node.href.lastIndexOf('/') + 1) : INLINE_SHEET;
+            if (node instanceof HTMLLinkElement) return node.href.slice(node.href.lastIndexOf('/') + 1);
+            assertIdeas(node instanceof HTMLStyleElement, `sheetOrder: a sheet that owns no <link> owns a <style> — got ${node}`);
+            return UNLINKED_SHEET;
         });
     }
 
     function assertKitSheetLoadsFirst() {
         const order = sheetOrder();
-        const kit = order.indexOf(KIT_SHEET);
-        console.assert(kit !== -1 && kit < order.indexOf(INLINE_SHEET),
-            `cell: ${KIT_SHEET} loads before the page's own <style> — the page's ink wins by source order (got ${order.join(' → ')})`);
+        console.assert(precedes(order, KIT_SHEET, PAGE_SHEET),
+            `cell: ${KIT_SHEET} loads before the page's ${PAGE_SHEET} — the page's ink wins by source order (got ${order.join(' → ')})`);
     }
 
-    /** @returns {CSSStyleRule[]} */
-    function inlineRules() {
-        const sheet = [...document.styleSheets].find(s => s.ownerNode instanceof HTMLStyleElement);
-        if (!sheet) throw new Error('cell: the page\'s inline <style> was not found — the scan would read nothing and pass green');
-        return [...sheet.cssRules].map(rule => /** @type {CSSStyleRule} */ (rule)).filter(rule => Boolean(rule.selectorText));
+    /** @param {string} file @param {string} wound @returns {CSSStyleSheet} */
+    function linkedSheet(file, wound) {
+        const linked = [...document.styleSheets].filter(s => s.ownerNode instanceof HTMLLinkElement && s.ownerNode.href.endsWith(file));
+        const [sheet, ...twins] = linked;
+        if (!sheet) throw new Error(wound);
+        assertIdeas(twins.length === 0, `linkedSheet: ${file} is linked once — a twin would paint while this scan reads the first copy (got ${linked.length})`);
+        return sheet;
+    }
+
+    /** @param {CSSStyleSheet} sheet @returns {CSSRule[] | null} */
+    function readableRules(sheet) {
+        try { return [...sheet.cssRules]; }
+        catch (error) { if (error instanceof DOMException) return null; throw error; }
+    }
+
+    /** @returns {CSSStyleSheet} */
+    function pageSheet() {
+        return linkedSheet(PAGE_SHEET, `sanity: ${PAGE_SHEET} is not linked — the scan would read nothing and pass green`);
+    }
+
+    /** @param {CSSStyleSheet} sheet @returns {CSSStyleRule[] | null} */
+    function styleRulesOf(sheet) {
+        const rules = readableRules(sheet);
+        return rules === null ? null : rules.filter(rule => rule instanceof CSSStyleRule);
     }
 
     /** @param {string} file @returns {CSSStyleRule[] | null} */
     function linkedRules(file) {
-        const sheet = [...document.styleSheets].find(s => s.ownerNode instanceof HTMLLinkElement && s.ownerNode.href.endsWith(file));
-        if (!sheet) throw new Error(`cell: ${file} is not linked — the page lost a kit sheet`);
-        try {
-            return [...sheet.cssRules].map(rule => /** @type {CSSStyleRule} */ (rule)).filter(rule => Boolean(rule.selectorText));
-        } catch (error) {
-            if (error instanceof DOMException) return null;
-            throw error;
-        }
+        return styleRulesOf(linkedSheet(file, `cell: ${file} is not linked — the page lost a kit sheet`));
+    }
+
+    /** @returns {CSSStyleRule[] | null} */
+    function pageRules() { return styleRulesOf(pageSheet()); }
+
+    /** @returns {CSSStyleRule[] | null} */
+    function flatPageRules() {
+        const rules = readableRules(pageSheet());
+        if (rules === null) return null;
+        const flat = rules.flatMap(rule => rule instanceof CSSMediaRule ? [...rule.cssRules] : [rule]);
+        return flat.filter(rule => rule instanceof CSSStyleRule);
+    }
+
+    /** @param {CSSStyleRule[] | null} rules @param {string} what @returns {rules is CSSStyleRule[]} */
+    function readable(rules, what) {
+        if (rules !== null) return true;
+        console.log(`SKIP: ${what} — this engine refuses a sheet's cssRules (file://)`);
+        return false;
     }
 
     /** @param {CSSStyleRule} rule @returns {string[]} */
@@ -1633,15 +2129,17 @@
     }
 
     function assertStillPoses() {
-        console.assert(hoverInkRules(inlineRules()).length === 0,
+        const page = pageRules(), kit = linkedRules(KIT_SHEET);
+        if (!readable(page, 'the still poses') || !readable(kit, 'the still poses')) return;
+        console.assert(hoverInkRules(page).length === 0,
             'cell: the page sheet declares no transform or box-shadow inside a :hover rule — the lift is the kit\'s, never the page\'s');
-        const kit = linkedRules(KIT_SHEET);
-        if (kit === null) { console.log('SKIP: the still poses — this engine refuses a linked sheet\'s cssRules (file://)'); return; }
         assertKitDeclaresStillPoses(kit);
     }
 
     function assertBeaconMirror() {
-        const lane = inlineRules().find(rule => rule.selectorText === CURRENT_LANE_RULE);
+        const rules = pageRules();
+        if (!readable(rules, 'the beacon mirror')) return;
+        const lane = rules.find(rule => rule.selectorText === CURRENT_LANE_RULE);
         if (lane === undefined) throw new Error(`cell: the ${CURRENT_LANE_RULE} lane rule is missing — the beacon mirror scan would read nothing`);
         const declared = lane.style.getPropertyValue(BEACON_REST);
         const shadow = lane.style.getPropertyValue('box-shadow');
@@ -1681,10 +2179,11 @@
 
     async function checkCountdownWiring() {
         const realFetch = window.fetch, liveCountdown = countdown;
-        let calls = 0;
-        window.fetch = /** @type {typeof fetch} */ (/** @type {unknown} */ (() => {
-            calls += 1;
-            return Promise.resolve({ ok: true, json: () => Promise.resolve(sanityFixture()) });
+        let calls = 0, fleetCalls = 0;
+        const isFleet = (/** @type {RequestInfo | URL} */ url) => String(url).includes(fleetEndpoint);
+        window.fetch = /** @type {typeof fetch} */ (/** @type {unknown} */ ((/** @type {RequestInfo | URL} */ url) => {
+            if (isFleet(url)) fleetCalls += 1; else calls += 1;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(isFleet(url) ? { instances: [] } : sanityFixture()) });
         }));
         const host = document.createElement('div');
         host.innerHTML = chipBtn.outerHTML;
@@ -1696,7 +2195,8 @@
             countdown = chipFactory(chip, pollSeconds, { digits, onZero: () => { poll = refresh(); } });
             countdown.start();
             timer.tick(pollSeconds);
-            console.assert(calls === 1, `wiring: one period fires exactly one fetch — got ${calls}`);
+            console.assert(calls === 1, `wiring: one period fires exactly one queue fetch — got ${calls}`);
+            console.assert(fleetCalls === 1, `wiring: the same period feeds the count's own road exactly once — got ${fleetCalls}`);
             await poll;
             console.assert(digits.textContent === `${pollSeconds}s` && !chip.classList.contains('is-failed'),
                 `wiring: a good poll repaints the full period — got ${digits.textContent}`);
@@ -1732,83 +2232,345 @@
         console.log('OK: checkToggleResets');
     }
 
-    const SANITY_CHECKS = [
-        checkWireGate, checkFailedStepPaint, checkOutcomePaint, checkLaneSplit, checkZonePaint, checkQueuePaint,
-        checkCardPaint, checkBeaconOnCurrentEntry, checkRunningPaint, checkStateButtons, checkHeldPaint, checkDonePaint,
-        checkTrail, checkTrailCut, checkTrailBorn, checkSettledLanes, checkSingleStepLedger, checkSubtaskEscaping,
-        checkStillPoll, checkDrawerSurvivesPoll, checkToggleRepaint, checkTagCounts, checkEnginePaint, checkCellFaces,
-        checkCellRooms, checkCellContract, checkCountdownWiring, checkToggleResets,
-    ];
+    // MARK: the rail — header.css's <header class="hdr"> is the page's only top chrome; these checks keep it that way
+    const RAIL_COUNT = 1;
+    const RAIL_LEFT = '.hdr-left';
+    const RAIL_CENTRE = '.hdr-center';
+    const RAIL_RIGHT = '.hdr-right';
+    const RAIL_RIGHT_ALIGN = 'flex-end';
+    const CHIP_PAGE_MARGIN = '0px';
+    const DARK_ROOM = 'room-dark';
+    const RETIRED_BAR = '.ideas-header, .toolbar';
+    const BUTTON_SHEET = 'button.css';
+    const TOKENS_SHEET = 'styles.css';
+    const SWITCH_SHEET = 'viewswitch.css';
+    const HDR_SHEET = 'header.css';
+    const HDR_SCRIPT = 'header.js';
+    const SWITCH_SCRIPT = 'viewswitch.js';
+    const PAGE_SCRIPT = 'ideas.js';
+    const PAGE_VIEW = 'ideas';
+    const CURRENT_SEAT = '.view-switch [aria-current="page"]';
+    const DOOR_SEAT = '#ideasList';
+    const ENGINE_ENDPOINT = '/engine';
+    const HDR_VAR = '--hdr-h';
+    const PAGE_RAIL_RULE = /\.(?:hdr|view-switch)\b/;
+    const RAIL_POSITION = 'sticky';
+    const RAIL_TOP = '0px';
+    const RAIL_LAYER = '100';
+    const RAIL_PLANE = 'rgb(255, 255, 255)';
+    const RAIL_SEAM = 'rgba(0, 0, 0, 0.06)';
+    const SEAM_WIDTH = '1px';
+    const SEAM_STYLE = 'solid';
+    const NO_SHADOW = 'none';
+    const SQUARE = '0px';
+    const BREATHES = 'visible';
+    const DISPLAY_NONE = 'none';
+    const TRACK_SELECTOR = '.idea-track';
+    const TRACK_LAYER = 'auto';
+    const RAIL_TOLERANCE_PX = 1;
+    const BACK_LINK = 'a.ideas-back-link';
+    const BACK_LINK_FOCUS_RULE = '.ideas-back-link:focus-visible';
+    /** CSSOM answers a var()-carrying shorthand's longhands empty — the shorthand is the honest read */
+    const BACK_LINK_RING = { outline: '2px solid var(--accent-primary)', 'outline-offset': '2px' };
+    const TAG_MONO = 'JetBrains Mono';
+    /** @type {Readings} */
+    const TAG_FACE = { 'background-color': 'rgba(124, 92, 255, 0.12)', color: 'rgb(106, 77, 232)',
+        'padding-top': '2px', 'padding-right': '8px', 'border-top-left-radius': '6px', 'font-size': '11px', 'font-weight': '500' };
 
-    async function sanityCheckList() {
-        console.assert(SANITY_CHECKS.every(check => typeof check === 'function'), 'sanity: SANITY_CHECKS carries runnable checks only');
-        sanityKit.checkViewport();
-        for (const check of SANITY_CHECKS) await check();
+    /** @returns {HTMLElement} */
+    function railOf() { return sanityKit.mustFind(document, RAIL, 'rail'); }
+
+    /** @param {ParentNode} rail @param {string} slot @returns {HTMLElement} */
+    function slotOf(rail, slot) { return sanityKit.mustFind(rail, slot, 'rail slot'); }
+
+    /** @returns {string[]} */
+    function scriptOrder() {
+        return [...document.scripts].map(script => script.src.slice(script.src.lastIndexOf('/') + 1));
     }
 
-    // MARK: the door's face — the mirror is the only source of truth
-    const SANITY_TITLE = 'Self-check';
-    const SANITY_HINT = 'Hermetic — no network.';
-    const SANITY_CHIP_TITLE = 'Self-check — no polling';
-    const SANITY_PASS_TITLE = 'All checks passed';
-    const SANITY_FAIL_TITLE = 'Self-check failed';
-    const APP_NAME = 'openloop';
+    /** @param {string[]} order @param {string} first @param {string} second */
+    function precedes(order, first, second) {
+        const a = order.indexOf(first), b = order.indexOf(second);
+        console.assert(a !== -1 && b !== -1, `order: both names are present — read ${order.join(' → ')}`);
+        return a !== -1 && b !== -1 && a < b;
+    }
 
     /** @returns {string} */
-    function sanityCadence() { return `sanity · ${window.innerWidth}px · ${sanityKit.mode()}`; }
+    function rootHeight() { return getComputedStyle(document.documentElement).getPropertyValue(HDR_VAR); }
 
-    /** @param {string} state */
+    /** @param {ParentNode} rail @returns {HTMLElement} */
+    function backLinkOf(rail) { return need(rail.querySelector(BACK_LINK), 'back link'); }
+
+    function checkRailMount() {
+        const rail = railOf(), cs = getComputedStyle(rail);
+        assertOneLightRail(rail);
+        console.assert(document.body.firstElementChild === rail, 'rail: the rail is body\'s first element child — the queue scrolls under a steady horizon');
+        console.assert(cs.position === RAIL_POSITION && cs.top === RAIL_TOP && cs.zIndex === RAIL_LAYER,
+            `rail: sticky at the top, layer ${RAIL_LAYER} — read ${cs.position} ${cs.top} ${cs.zIndex}`);
+        console.log('OK: checkRailMount');
+    }
+
+    /** @param {HTMLElement} rail */
+    function assertOneLightRail(rail) {
+        const rails = document.querySelectorAll(RAIL).length;
+        console.assert(rails === RAIL_COUNT, `rail: exactly one ${RAIL} — read ${rails}`);
+        console.assert(!document.querySelector(RETIRED_BAR), 'rail: no private bar left — the ideas header is the kit\'s');
+        console.assert(!rail.classList.contains(DARK_ROOM), 'rail: the ideas page wears the light room');
+    }
+
+    /** @param {Readings} face @param {CSSStyleDeclaration} style @returns {string[]} */
+    function faceDrift(face, style) {
+        return Object.entries(face).filter(([prop, expected]) => style.getPropertyValue(prop) !== expected).map(([prop]) => prop);
+    }
+
+    function checkRailSeats() {
+        const rail = railOf();
+        const left = slotOf(rail, RAIL_LEFT);
+        const chip = need(chipBtn, 'poll chip');
+        console.assert(left.firstElementChild === backLinkOf(rail), 'rail: the back link leads the left cluster — still the first tab stop');
+        console.assert([tagEl, engineBtn, chip].every(seat => rail.contains(need(seat, 'a rail seat'))),
+            'rail: the queue tag, the engine lever and the poll chip all ride the rail');
+        assertChipClosesTheRightCluster(slotOf(rail, RAIL_RIGHT), chip);
+        assertBackLinkRing();
+        console.log('OK: checkRailSeats');
+    }
+
+    /** @param {HTMLElement} right @param {HTMLElement} chip */
+    function assertChipClosesTheRightCluster(right, chip) {
+        const align = getComputedStyle(right).justifyContent;
+        const last = need(right.lastElementChild, 'the right cluster\'s last child');
+        console.assert(align === RAIL_RIGHT_ALIGN && last === chip,
+            `rail: the chip closes the right cluster, carried by its ${RAIL_RIGHT_ALIGN} alignment — read ${align}, last child #${last.id}`);
+        const margin = getComputedStyle(chip).marginLeft;
+        console.assert(margin === CHIP_PAGE_MARGIN, `rail: the chip carries no page margin of its own — read ${margin}`);
+    }
+
+    function assertBackLinkRing() {
+        const rules = flatPageRules();
+        if (!readable(rules, 'the back-link ring')) return;
+        const rule = rules.find(candidate => candidate.selectorText === BACK_LINK_FOCUS_RULE);
+        console.assert(rule !== undefined, `rail: the page sheet declares ${BACK_LINK_FOCUS_RULE} — the keyboard user's ring is gone with the rule`);
+        if (rule === undefined) return;
+        const drift = faceDrift(BACK_LINK_RING, rule.style);
+        console.assert(drift.length === 0, `rail: the back link wears the house ring on :focus-visible — drifts on ${drift.join(', ')}`);
+    }
+
+    function checkRailTagFace() {
+        const cs = getComputedStyle(need(tagEl, 'queue tag'));
+        const drift = faceDrift(TAG_FACE, cs);
+        console.assert(drift.length === 0, `rail: the queue tag keeps its label face — drifts on ${drift.map(prop => `${prop}: '${cs.getPropertyValue(prop)}' ≠ '${TAG_FACE[prop]}'`).join(' · ')}`);
+        console.assert(cs.fontFamily.includes(TAG_MONO), `rail: the queue tag reads in ${TAG_MONO} — read ${cs.fontFamily}`);
+        console.log('OK: checkRailTagFace');
+    }
+
+    function checkRailSheetOrder() {
+        const sheets = sheetOrder(), scripts = scriptOrder();
+        console.assert(precedes(sheets, HDR_SHEET, PAGE_SHEET),
+            `rail: ${HDR_SHEET} precedes the page sheet — equal specificity, the page wins by order (got ${sheets.join(' → ')})`);
+        console.assert(precedes(sheets, BUTTON_SHEET, TOKENS_SHEET),
+            `rail: ${BUTTON_SHEET} precedes ${TOKENS_SHEET} — the light :root tokens win over the kit's dark defaults (got ${sheets.join(' → ')})`);
+        console.assert(precedes(sheets, SWITCH_SHEET, PAGE_SHEET),
+            `rail: ${SWITCH_SHEET} precedes the page sheet — the switch's geometry is the kit's (got ${sheets.join(' → ')})`);
+        console.assert(precedes(scripts, HDR_SCRIPT, PAGE_SCRIPT),
+            `rail: ${HDR_SCRIPT} precedes ${PAGE_SCRIPT} — the real ${HDR_VAR} is published before the page boots (got ${scripts.join(' → ')})`);
+        console.assert(precedes(scripts, SWITCH_SCRIPT, PAGE_SCRIPT),
+            `rail: ${SWITCH_SCRIPT} precedes ${PAGE_SCRIPT} — the switch is wired before the page boots (got ${scripts.join(' → ')})`);
+        assertNoPageRailRules();
+        console.log('OK: checkRailSheetOrder');
+    }
+
+    function assertNoPageRailRules() {
+        const rules = flatPageRules();
+        if (!readable(rules, 'the page rail rules')) return;
+        console.assert(rules.length > 0, 'rail: the page sheet carries rules — an empty sheet would pass every scan green');
+        const styled = rules.filter(rule => selectorsOf(rule).some(s => PAGE_RAIL_RULE.test(s)));
+        const readers = rules.filter(rule => rule.style.cssText.includes(HDR_VAR));
+        console.assert(styled.length === 0, `rail: the page sheet selects no .hdr or .view-switch rule — the rail is the kit's (${styled.map(rule => rule.selectorText).join(', ')})`);
+        console.assert(readers.length === 0, `rail: the page sheet reads no ${HDR_VAR} — the rail's height is the kit's (${readers.map(rule => rule.selectorText).join(', ')})`);
+    }
+
+    /** @typedef {{ height: string, published: string }} RailBoot */
+    /** @type {RailBoot | undefined} */
+    let railBoot;
+
+    function readRailAtBoot() {
+        railBoot = { height: `${railOf().offsetHeight}px`, published: rootHeight() };
+    }
+
+    function checkRailHeightAtBoot() {
+        if (railBoot === undefined) throw new Error('rail: no boot reading — readRailAtBoot() runs at the door\'s threshold, before the first repaint');
+        console.assert(parseFloat(railBoot.height) > 0, `rail: the boot reading sees a laid-out rail — read ${railBoot.height}`);
+        console.assert(railBoot.published === railBoot.height,
+            `rail: ${HDR_VAR} carries the rail's height as the kit published it at boot — read '${railBoot.published}', the rail was ${railBoot.height}`);
+        console.log('OK: checkRailHeightAtBoot');
+    }
+
+    function checkRailLadder() {
+        const rail = railOf(), centre = slotOf(rail, RAIL_CENTRE);
+        assertCurrentView(centre, PAGE_VIEW);
+        assertCentreBreath(rail, centre);
+        console.log('OK: checkRailLadder');
+    }
+
+    /** @param {HTMLElement} centre @param {string} view */
+    function assertCurrentView(centre, view) {
+        const current = centre.querySelector(CURRENT_SEAT);
+        console.assert(current instanceof HTMLAnchorElement && current.dataset.view === view,
+            `rail: the current seat names this page — ${view}`);
+    }
+
+    /** @param {HTMLElement} rail @param {HTMLElement} centre */
+    function assertCentreBreath(rail, centre) {
+        switch (sanityKit.mode()) {
+            case 'phone': return assertPhoneLadder(rail, centre);
+            case 'desktop': return assertMidlineCentre(centre);
+        }
+    }
+
+    /** @param {HTMLElement} centre */
+    function assertMidlineCentre(centre) {
+        const rect = centre.getBoundingClientRect(), mid = window.innerWidth / 2;
+        console.assert(centre.childElementCount === 1 && Math.abs((rect.left + rect.right) / 2 - mid) <= RAIL_TOLERANCE_PX,
+            `rail: the centre switch sits on the page midline (${mid}) — the same x on every page (read ${rect.left}–${rect.right})`);
+    }
+
+    /** @param {HTMLElement} rail @returns {number} */
+    function rowGapOf(rail) {
+        const declared = getComputedStyle(rail).rowGap;
+        const gap = parseFloat(declared);
+        if (Number.isNaN(gap)) throw new Error(`rail: the phone rail declares no numeric row-gap — read '${declared}'`);
+        return gap;
+    }
+
+    /** @param {HTMLElement} rail @param {HTMLElement} centre */
+    function assertPhoneLadder(rail, centre) {
+        const left = slotOf(rail, RAIL_LEFT), right = slotOf(rail, RAIL_RIGHT), gap = rowGapOf(rail);
+        const l = left.getBoundingClientRect(), c = centre.getBoundingClientRect(), r = right.getBoundingClientRect();
+        console.assert(getComputedStyle(centre).display !== DISPLAY_NONE
+            && Math.abs(c.top - l.bottom - gap) <= RAIL_TOLERANCE_PX
+            && Math.abs(r.top - c.bottom - gap) <= RAIL_TOLERANCE_PX,
+            `rail: phone reads left · centre · right one row-gap apart (${gap}px) — the switch takes the middle row`);
+    }
+
+    function checkRailFace() {
+        const cs = getComputedStyle(railOf());
+        console.assert(cs.backgroundColor === RAIL_PLANE && cs.borderBottomWidth === SEAM_WIDTH
+            && cs.borderBottomStyle === SEAM_STYLE && cs.borderBottomColor === RAIL_SEAM,
+            `rail: a ${RAIL_PLANE} plane over one ${RAIL_SEAM} hairline — read ${cs.backgroundColor} / ${cs.borderBottomWidth} ${cs.borderBottomStyle} ${cs.borderBottomColor}`);
+        console.assert(cs.boxShadow === NO_SHADOW && cs.borderTopLeftRadius === SQUARE && cs.overflow === BREATHES,
+            `rail: no shadow, square corners, visible overflow — a focus ring breathes past the padding (read ${cs.boxShadow} · ${cs.borderTopLeftRadius} · ${cs.overflow})`);
+        assertTrackStaysUnder();
+        console.log('OK: checkRailFace');
+    }
+
+    function assertTrackStaysUnder() {
+        withPaintedQueue(sanityFixture(), list => {
+            const trackSeat = need(list.querySelector(TRACK_SELECTOR), 'rotation track');
+            console.assert(getComputedStyle(trackSeat).zIndex === TRACK_LAYER,
+                `rail: the track carries no z-index — the cards pass under the rail, never over it (read ${getComputedStyle(trackSeat).zIndex})`);
+        });
+    }
+
+    /** @typedef {{ mount: (options?: { onChange?: (view: string) => void }) => () => void, countUnread: (scope: ParentNode, data: { instances: object[] }) => void }} ViewSwitchKit */
+    const switchKit = /** @type {Window & { OpenLoopViewSwitch: ViewSwitchKit }} */ (/** @type {unknown} */ (window)).OpenLoopViewSwitch;
+    if (!switchKit) throw new Error('ideas: viewswitch.js failed to load — the switch is required wiring, not an optional skin');
+    const checkViewSwitch = switchKit.mount();
+
+    // MARK: the count's feed — this page's own poll is the one arrow no string pin can see
+    const PROBE_UNREAD = 7;
+    const COUNT_SEAT = 'nav.view-switch a[data-view="notifications"]';
+    const SPOKEN_COUNT = `Notifications — ${PROBE_UNREAD} unread`;
+    const PROBE_STATE = [false, String(PROBE_UNREAD), SPOKEN_COUNT];
+    const REST_STATE = [true, '', null];
+
+    /** @param {{ instances?: object[] }} payload @returns {typeof fetch} */
+    function fleetRoad(payload) {
+        return /** @type {typeof fetch} */ (/** @type {unknown} */ (() => Promise.resolve({ ok: true, status: 200, json: async () => payload })));
+    }
+
+    /** @param {HTMLElement} seat @returns {string} */
+    function countStateOf(seat) {
+        const count = need(seat.querySelector('.vs-count'), 'unread count');
+        return JSON.stringify([count.hidden, count.textContent, seat.getAttribute('aria-label')]);
+    }
+
+    /** @param {HTMLElement} seat @param {unknown[]} state @param {string} claim */
+    function assertCountState(seat, state, claim) {
+        console.assert(countStateOf(seat) === JSON.stringify(state), `count feed: ${claim} — read ${countStateOf(seat)}`);
+    }
+
+    /** @param {{ instances?: object[] }} payload @param {() => Promise<void>} body */
+    async function withFleetRoad(payload, body) {
+        const doorFetch = window.fetch;
+        window.fetch = fleetRoad(payload);
+        try { await body(); } finally { window.fetch = doorFetch; }
+    }
+
+    async function checkCountFeed() {
+        const seat = need(document.querySelector(COUNT_SEAT), 'notifications seat');
+        await assertThePollReachesTheSeat(seat);
+        await assertABrokenContractHoldsTheReading(seat);
+        assertTheProbeLeavesNoCount(seat);
+        console.log('OK: checkCountFeed');
+    }
+
+    /** @param {HTMLElement} seat */
+    async function assertThePollReachesTheSeat(seat) {
+        await withFleetRoad({ instances: [{ path: '/a', unreadNotifications: PROBE_UNREAD }] }, async () => {
+            await refreshUnreadCount();
+            assertCountState(seat, PROBE_STATE, 'the page\'s own poll reaches the seat');
+        });
+    }
+
+    /** @param {HTMLElement} seat */
+    async function assertABrokenContractHoldsTheReading(seat) {
+        await withFleetRoad({}, async () => {
+            const wound = await refreshUnreadCount().then(() => '', /** @param {unknown} err */ err => String(err));
+            console.assert(wound.includes('instances'), `count feed: a broken contract rejects the poll instead of blanking the seat — read '${wound}'`);
+            assertCountState(seat, PROBE_STATE, 'the last honest reading holds until the next good payload');
+        });
+    }
+
+    /** @param {HTMLElement} seat */
+    function assertTheProbeLeavesNoCount(seat) {
+        switchKit.countUnread(document, { instances: [] });
+        assertCountState(seat, REST_STATE, 'the probe count is gone — the seat reads plain Notifications again');
+    }
+
+    const SANITY_CHECKS = [
+        checkWireGate, checkFailedStepPaint, checkOutcomePaint, checkTrackCut, checkTrackOrder, checkTrackGeometry, checkTrackReveal,
+        checkQueuePaint, checkCardPaint, checkBeaconOnCurrentEntry, checkRunningPaint, checkStateButtons, checkHeldPaint, checkDonePaint,
+        checkTrail, checkTrailCut, checkTrailBorn, checkSettledLanes, checkSingleStepLedger, checkSubtaskEscaping,
+        checkStillPoll, checkDrawerSurvivesPoll, checkToggleRepaint, checkTagCounts, checkTagWritesOnChange, checkEnginePaint, checkCellFaces,
+        checkCellRooms, checkCellContract, checkCountdownWiring, checkToggleResets,
+        checkRailMount, checkRailSeats, checkRailTagFace, checkRailSheetOrder, checkRailHeightAtBoot, checkRailLadder, checkRailFace,
+        checkCountFeed, checkViewSwitch,
+    ];
+
+    // MARK: the door — sanity.js paints the face and runs the opening; this page settles its own chrome, names the seat and hands over its list
+    /** @param {DoorState} state */
     function restSanityChrome(state) {
-        need(chipBtn, 'chip').title = SANITY_CHIP_TITLE;
+        need(chipBtn, 'chip').title = state.chipTitle;
         need(engineBtn, 'engine seat').hidden = true;
-        need(tagEl, 'queue tag').textContent = state;
-        document.title = `${state} · ${APP_NAME}`;
-    }
-
-    /** @param {string} title @param {string} [reason] */
-    function paintSanityPose(title, reason) {
-        const chrome = { title, hints: [SANITY_HINT], cadence: sanityCadence() };
-        const html = placeholderModule.html(reason === undefined
-            ? { pose: 'loading', ...chrome }
-            : { pose: 'fail', ...chrome, msg: reason });
-        console.assert(typeof html === 'string' && html !== '', 'sanity: the placeholder kit paints markup, never nothing');
-        need(listEl, 'queue list').innerHTML = html;
-    }
-
-    function paintSanityVerdict() {
-        const mirror = sanityKit.mustFind(document, '#sanity', 'sanity').textContent;
-        if (mirror === null) throw new Error('sanity: #sanity carries no text — the mirror never wrote, so there is no verdict to read');
-        const verdict = sanityKit.verdictOf(mirror);
-        console.assert(verdict.passed || typeof verdict.reason === 'string', 'sanity: a failed verdict names its wound');
-        if (verdict.passed) { paintSanityPose(SANITY_PASS_TITLE); restSanityChrome(SANITY_PASS_TITLE); return; }
-        paintSanityFailure(verdict.reason);
-    }
-
-    /** @param {string} reason */
-    function paintSanityFailure(reason) {
-        paintSanityPose(SANITY_FAIL_TITLE, reason);
-        restSanityChrome(SANITY_FAIL_TITLE);
+        need(tagEl, 'queue tag').textContent = state.title;
     }
 
     /** @returns {typeof fetch} */
     function hermeticFetch() {
         return /** @type {typeof fetch} */ (/** @type {unknown} */ ((/** @type {RequestInfo | URL} */ url) => Promise.resolve({
-            ok: true, status: 200, json: async () => (String(url).includes('/engine') ? { paused: false } : sanityFixture())
+            ok: true, status: 200, json: async () => (String(url).includes(ENGINE_ENDPOINT) ? { paused: false }
+                : String(url).includes(fleetEndpoint) ? { instances: [] } : sanityFixture())
         })));
     }
 
-    async function runSanityChecks() {
-        restSanityChrome(SANITY_TITLE);
-        paintSanityPose(SANITY_TITLE);
-        try { await sanityKit.run(sanityCheckList, hermeticFetch); }
-        catch (error) {
-            paintSanityFailure(`A check threw — ${error instanceof Error ? error.message : String(error)}`);
-            throw error;
-        }
-        paintSanityVerdict();
-    }
+    const DOOR_SPEC = { seat: DOOR_SEAT, rest: restSanityChrome, stub: hermeticFetch, checks: SANITY_CHECKS };
 
-    if (sanityDoorOpen) { runSanityChecks(); return; }
+    if (sanityDoorOpen) {
+        readRailAtBoot();
+        sanityKit.door(DOOR_SPEC);
+        return;
+    }
+    if (stateKit) restoreOpen(stateKit.read()[OPEN]);
     startPolling();
     paintLoading();
     refresh();

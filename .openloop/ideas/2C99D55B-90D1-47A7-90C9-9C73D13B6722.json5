@@ -1,0 +1,128 @@
+{
+  "mini_subtasks" : [
+    {
+      "id" : "573D2342-A8EC-479D-B86F-F9E1B0F82040",
+      "task" : "Extract the header chrome that home, ideas and notifications each draw separately today into one shared, reusable header — left · center · right sections, sticky, stacking vertically on phone and in a row on desktop — with the center slot left ready for the upcoming view switcher, and prove it on the home page with its look unchanged.",
+      "result" : "ok",
+      "output" : "Done — shared header kit (`header.js`/`header.css`) landed and home wears it, all gates green.\n↳ Move ideas and notifications onto the shared rail — until then the duplication it was built to remove still stands and the reserved centre slot stays empty for the view switcher.\nRemaining:\n- `.toolbar`/`--toolbar-height` still standing in `notifications.html`, `workflow-log.html`, `graph.html`, `files.html`, `panel.css`, `placeholder.css`.\n- `ideas.js:1867/1869` omits `what`, so the `sanity.js` defaults must st"
+    },
+    {
+      "id" : "5D692C30-3692-4B33-97A0-A400BC206303",
+      "task" : "Move the notifications page onto the shared sticky header rail, retiring its private toolbar so the page's top spacing follows the one shared header — while keeping its dark look and the search/filter deck behaving exactly as today.",
+      "result" : "ok",
+      "output" : "Done — notifications page rides the shared sticky header rail, private toolbar retired, deck and dark look unchanged.\n↳ Give the notifications page a sanity door in `_check_live.sh` — until then its rail regressions pass the live gate uncaught.\nRemaining:\n- no `_check_live.sh` door for notifications (TODO stands)\n- `sheetOrder()` duplicates app.js:5132; promote to `Public/sanity.js`\n- 48px floor literal in four places; no kit-side `--hdr-h-floor`\n- 175 tsc errors, 3 stylelint hits in legacy body"
+    },
+    {
+      "id" : "F65F7D99-5ED7-49A5-AE10-FA89ED1089F3",
+      "task" : "Move the ideas page onto the shared sticky header rail, retiring its private header so its top spacing and stacking follow the one shared header — while keeping the idea-queue look (title, back link, tag) and behavior exactly as today. With all three pages on the rail, the reserved centre slot is finally ready to host the view switcher.",
+      "result" : "ok",
+      "output" : "Done — ideas page is on the shared header rail, rail suite cleaned, gates green.\n↳ Mount the view switcher in the empty `.hdr-center` slot — all three pages reserve it and it stays empty until shipped.\nRemaining:\n- header.js follow-after-resize half unproven by live gate (ISOLATED_RUN=false).\n- Rail change unstaged, uncommitted.\n- Notifications suite: null-tolerant seatOf(), pageStyleRules() [] on missing sheet, CSSGroupingRule widening in all three suites.\n- ideas.js ?? defaults at :226/:243/:1358/:1361."
+    },
+    {
+      "id" : "AF464B58-A809-4168-82ED-2C1CD3211F0D",
+      "task" : "Build the three-way view switcher — Ideas · Projects · Notifications — as a shared part of the header kit, and mount it in the centre slot all three pages already reserve. Mark the current page's view as active and make the other two carry you to the matching page, so the three tabs are already one hop apart from any of them. Shape it so the same switch can later swap views in place instead of navigating — the piece new.html will need.",
+      "result" : "ok",
+      "output" : "Done — the Ideas · Projects · Notifications switcher sits in all three centre slots with aria-current and a navigate-or-swap seam, all house gates green.\n\n↳ Give notifications.html a `?sanity=1` door and a `_check_live.sh` row — without it that page's switcher is proven only by the isolated run, never by the live gate.\n\nRemaining: header.css lines 49 and 84 still call the centre empty; web-frontend.md has no viewswitch.js/.css line; the `?instance=` carry-over in mountIn is still a TODO for new.html."
+    },
+    {
+      "id" : "ED76018E-77E5-4724-AC67-ED718B089340",
+      "task" : "Give the notifications page a `?sanity=1` door in front of boot so its already-written self-check suite runs hermetically and paints its verdict, and add the page as a row in the live in-browser gate. This closes the gap the last step left — the shared header and the new view switcher on that page are currently proven only by the hand-flipped isolated run, never at both widths and both color rooms like the other pages.",
+      "result" : "ok",
+      "output" : "Done — the notifications `?sanity=1` door is in place and `_check_live.sh` is green at both widths (12 legs, 23 OK).\n↳ Lift the triplicated door face from `notifications.js` into the shared `sanity.js` harness — until then every page keeps its own copy and the next door re-implements it.\nRemaining: `viewswitch.js` still duplicates SEAT_COUNT/CURRENT/SEAT_SELECTOR on the page; the page's pre-existing smells (static refresh title, 3 stylelint errors) are untouched."
+    },
+    {
+      "id" : "7147C277-46C4-4F2F-BF18-1E3460FD8286",
+      "task" : "Lift the self-check door's face out of the three pages into the shared sanity harness — one door that paints the running/pass/fail poses and reads the verdict from the mirror, with each page only settling its own chrome and naming where the verdict paints. The three near-identical door copies collapse into one, and the upcoming all-in-one page gets its door for free.",
+      "result" : "ok",
+      "output" : "Done — the lifted door lands clean: node/tsc green, 12/12 live legs, isolated door suite 5/5.\n\n↳ Have `door()` take the checks array so `sanityCheckList`'s three page copies collapse — otherwise the last near-identical copy survives and the upcoming all-in-one page inherits it.\n\nRemaining: `workflow-log.js` still calls `sanityKit.run` bare (fourth door, no seat named); page-level `SanityKit` typedefs still drift (`ideas.js`, `app.js` missing fields); nothing staged or committed, with untracked `stylelint/no"
+    },
+    {
+      "id" : "530F309A-1C9D-4747-807E-F046863886C5",
+      "task" : "Have the shared self-check door accept a page's check list directly and run the standard opening itself — verifying every entry is runnable and checking the viewport — so the three pages already using the door drop their identical copies of the run loop. Each page then keeps only its own list plus whatever settling it must do before the checks run, and the upcoming all-in-one page inherits that same clean shape.",
+      "result" : "ok",
+      "output" : "Done — door-seam cleanup landed (CheckList T[] spelling, run/mirror's param, BAD_LISTS named record, web-frontend.md prose cut); all gates re-run green.\n↳ Migrate graph.js and workflow-log.js onto the door so the all-in-one page is born on it — otherwise the clean shape stops at three pages and page-side run loops survive.\nRemaining: door probes in no gate; _check_js.sh lint tier missing; sanity.js kitFaceIn/assertRoomSplit over the line rule and assertReadsIn hard-coding `cell rooms:`."
+    },
+    {
+      "id" : "89BC31EE-F7F8-4A67-83AD-88E5B5929505",
+      "task" : "Move the graph page and the workflow-log page onto the shared self-check door, retiring the last two page-side check loops so every page proves itself the same way. With one door shape across the whole site, the upcoming all-in-one page inherits it clean instead of a leftover copy.",
+      "result" : "ok",
+      "output" : "Open — graph and workflow-log still run their own page-side check loops; only the shared door itself was cleaned.\n↳ Migrate graph.js and workflow-log.js onto sanityKit.door(...) and add the placeholder.js/css tags to graph.html — the all-in-one page otherwise inherits a door two pages still bypass.\nRemaining:\n- 9 door self-probes run in no gate (TODO(gate) live)\n- live gate flaked red once (virtual-time-budget race)\n- rail: pageStyleRules() answers [] where inlineSheet() throws"
+    },
+    {
+      "id" : "8496EB65-EB86-4901-A406-83823858E767",
+      "task" : "Move the workflow session-log page onto the shared self-check door — it already carries the card kit the door paints, so only its own copy of the check loop and its hand-settled chrome stand in the way. Because the live gate already exercises that page, both widths and both color rooms prove the move the moment it lands, leaving the graph page as the last one still bypassing the door.",
+      "result" : "ok",
+      "output" : "Done — workflow-log page now runs on the shared self-check door, full live gate green.\n↳ Land `sanity.js`'s `door()` first — until then `?sanity=1` on this page throws `TypeError: sanityKit.door is not a function`.\nRemaining:\n- `sanity.js`: HEAD has no `function door(`; merge order is a hard blocker.\n- `graph.js`: last page still bypassing the door.\n- `app.js:5515` TODO still names workflow-log.\n- `workflow-log.js`: three `level ?? 0` coercions.\n- `workflow-log.html`: four stylelint longhand errors."
+    },
+    {
+      "id" : "11DE1E1C-95D0-4A44-95D0-0D61965488C1",
+      "task" : "Move the per-project graph page onto the shared self-check door, retiring the last page-side check loop so every page proves itself the same way — the all-in-one page then inherits one clean shape instead of a leftover copy. Give that page the door's card styling it is missing so its running/pass/fail poses actually paint, with the live gate's two widths and both color rooms confirming the move.",
+      "result" : "failed"
+    },
+    {
+      "id" : "FF3B1CDC-5D83-4438-BAB7-CEDBBB9D58DA",
+      "task" : "Stand up the new all-in-one page as its first slice: it wears the shared sticky header with the Ideas · Projects · Notifications switch in the centre, and flipping the switch swaps the content in place instead of navigating away — starting by embedding just the ideas view so the in-place swap is exercised for real, while home, ideas and notifications stay untouched and usable on their own. The graph page's remaining self-check migration is parked; after five steps on that one seam, the idea itself deserves the next move.",
+      "result" : "failed"
+    },
+    {
+      "id" : "CAC42F92-4CE5-41D7-976B-4B7690992FCF",
+      "task" : "Stand up `new.html` as the first slice of the all-in-one page: it wears the shared sticky header with the Ideas · Projects · Notifications switch in the centre, and the switch runs in swap mode — a click swaps the content under the header instead of navigating away. Embed only the ideas view for now (its seat and script, as on the ideas page); for a view not yet embedded, the swap handler simply opens that standalone page, so no click dead-ends. Home, ideas and notifications stay untouched and usable on their own.",
+      "result" : "ok",
+      "output" : "Done — new.html is the all-in-one page's first slice: shared sticky rail, Ideas·Projects·Notifications switch in swap mode, only the ideas view embedded, other views open their own page, gates green.\n↳ Lift the ideas face out of ideas.html into ideas.css in one commit — until then the twin sheet stays a debt and the panes can't share one face.\nRemaining: projects/notifications panes unbuilt; dark room unsupported; polling unpausable; /new.html has no inbound link; nothing staged or committed."
+    },
+    {
+      "id" : "56DB3DFA-F9EA-4B56-8A28-1A425ABF1ED4",
+      "task" : "Retire the ideas face's twin: the standalone ideas page now wears the shared ideas stylesheet the all-in-one page already links, instead of its own inline copy, so both pages paint the ideas view from one source with no visible change. Teach the ideas page's self-check to find that face through the new link, retire the check that pinned the two copies together, and land the lift as one commit so the upcoming projects and notifications panes inherit a single face.",
+      "result" : "ok",
+      "output" : "Open — the ideas one-face lift is built and green, but never committed; ideas.css is untracked.\n↳ Land the lift as one commit, ideas.css staged beside the ideas.html link — until then the page links nothing and the projects and notifications panes lack a single face.\nRemaining:\n- Nothing staged or committed; stage by path, never git add -A.\n- ideas.js mixes staged sanity-suite work with unstaged lift hunks.\n- _check_js.sh/web-frontend.md also carry the parallel slice's lines; typed= needs new.js."
+    },
+    {
+      "id" : "796AF618-78FF-4654-9A33-9A0F1F2F9651",
+      "task" : "Land the ideas one-face lift as one commit — the shared ideas face together with the ideas page's link to it — so the standalone page and the all-in-one page paint the ideas view from a single source. Keep the unrelated in-flight edits out of that commit so nothing half-finished rides along. With the face landed, the projects and notifications panes finally have one source to inherit.",
+      "result" : "ok",
+      "output" : "Open — the one-face lift is uncommitted; nothing staged or committed.\n↳ Land the face and its three new files with the kit in one commit — until then the two ideas pages paint ideas from two sources.\nRemaining:\n- Seven tracked face paths have a stale index; ideas.css, new.html, new.js are untracked.\n- Unrelated in-flight edits are staged; keep them out of the commit.\n- The kit must land no later than the face or ideas.js / new.js throw at parse.\n- stylelint node_modules is untracked and not gitignored."
+    },
+    {
+      "id" : "7D4B8685-645B-44A3-A31A-53CE38F6FB0B",
+      "task" : "Give the all-in-one page its second view: embed the projects list (the home page's view) under the shared header as a peer of the ideas pane, so the switch now swaps between ideas and projects in place instead of leaving the page — notifications keeps opening its standalone page until its turn, and home, ideas and notifications stay untouched on their own. Prove the two-view swap the same way the first pane was proven, so the mechanic is real before the third pane joins.",
+      "result" : "ok",
+      "output" : "Done — projects list is the all-in-one page's second view, in-place swap proven, gates green.\n↳ Stage new.js, new.html and ideas.css together — a commit without them breaks the page and gate on a fresh checkout.\nRemaining:\n- Pin new.html's hand-copied index pane slots in _check_js.sh.\n- Dedupe --stage-w/--page-pad into :root; move three inline rules to a sheet.\n- ideas.js empty state exits the page instead of swapping to Projects.\n- web-frontend.md says both color rooms; new.html is light-only."
+    },
+    {
+      "id" : "1D2DB5FF-E121-416C-A8E5-0A3E3BB4340F",
+      "task" : "Give the all-in-one page its third and last view: embed the notifications view under the shared header as a peer of the ideas and projects panes, so the switch swaps all three in place and no click leaves the page — while notifications stays usable on its own. Settle its dark look into the page's room without disturbing the other two panes, and prove the three-way swap the same way the first two were proven.",
+      "result" : "ok",
+      "output" : "Done — hygiene pass over the third view's files; all three gates green.\n↳ Wire #notif-badge in new.js to swap to the notifications view instead of opening /notifications.html — the one click on the all-in-one page that leaves it.\nRemaining: .gitignore lacks node_modules/ and _reports/ (git add -A commits tooling); _check_live.sh turns a headless home page-load race into a hard red; new.html's three inline rules sit outside the one-face pin; hidden projects/notifications guests poll from load."
+    },
+    {
+      "id" : "B6E41D8B-E4C3-41AE-A2BD-52E5FBE1B46D",
+      "task" : "Give the all-in-one page a memory of the view the user is on — the first field of the model that will later hold the rest of their state — so an auto-reload, a manual refresh, or a reopened link lands back on that view instead of snapping to Ideas. Let the switch keep that memory current as the user flips between views, and prove the restore the same way the swap itself is proven.",
+      "result" : "ok",
+      "output" : "Done — the all-in-one page remembers its view: state.js kit, land() sole writer, boot restore, switch keeps it current; all gates green.\n↳ Add state.js to _check_js.sh's typed= list and a node_modules .gitignore entry — the memory file is unpinned and one git add -A commits vendor files.\nRemaining:\n- viewswitch.js needs the mark(scope, view) seam so bootLanding can run before the mount.\n- web-frontend.md still names show(view) as the swap; land(view) is the writer."
+    },
+    {
+      "id" : "296DCD12-DC45-49CF-87D2-2106134BACBC",
+      "task" : "On the all-in-one page, the header's notifications bell still opens the standalone notifications page in a new tab — the one click left that breaks the single-tab promise. Make it swap to the notifications view in place, as the switch already does, while the standalone home page keeps its own behavior, and prove it the same way the three-view swap is proven.",
+      "result" : "ok",
+      "output" : "Done — the all-in-one bell swaps in place, home page keeps its new-tab road, proven by checkBellSwapsInPlace at both widths.\n↳ Add a home-door assert that a plain bell click is not prevented — without it a binding moved to app.js silently steals the home page's new-tab road.\nRemaining: binder pin reads source text only; _check_live.sh home @ phone flake (shared Chromium profile in dump()); phone focus jump needs a human walk; bell contrast and 44px tap target; badge announces bare number."
+    },
+    {
+      "id" : "19C8FF2F-3FDB-4807-86A0-068A2C22AFFF",
+      "task" : "Give the all-in-one page's memory its second field: the idea cards the user has opened. Keep it current as they expand and collapse cards, and restore it on boot, so a reload or a phone's discarded tab lands back on the same view with the same cards still open — proven the way the view memory is, with the standalone ideas page untouched.",
+      "result" : "ok",
+      "output" : "Done — the all-in-one page remembers its open idea cards, gates green, standalone ideas page untouched.\n↳ Scroll a restored card into view when it lands off-screen — a reload or discarded tab can bring it back open but out of sight, so the user misses the view they left.\nRemaining:\n- Tree still uncommitted: land as its own commit naming `open`.\n- `app.js` `currentLang` reads localStorage unguarded; a blocked store breaks the page.\n- Other pages' sanity legs not run in this pass."
+    },
+    {
+      "id" : "BB98AE30-AF95-47F9-A8B2-A9D677C077EA",
+      "task" : "Finish the all-in-one page's card memory: when a reload or a discarded phone tab restores an idea card the user had opened, bring that card into view instead of leaving it open below the fold, so they land on the card they left rather than at the top of the queue. Prove it the way the open-card memory itself is proven, and leave the standalone ideas page untouched.",
+      "result" : "ok",
+      "output" : "Done — restored open cards on the all-in-one page now land in view, proof green, standalone ideas page untouched.\n↳ Pin which of several open cards the landing reveals — with two live cards the page can land on the wrong one, breaking \"the card they left\".\nRemaining: multi-open-card landing order unpinned; history.scrollRestoration still 'auto' on new.html; six silent fallbacks in ideas.js; tour checkPaneRooms flaky on a real clock; home @ desktop live-gate flake."
+    }
+  ],
+  "last_executed_at" : 817632979.673376,
+  "text" : "Lets develop an all-in-one page with unified sticky header.\nSame header as home/notifications/ideas pages have but with 3 switches - showing different content based on active mode, one of:\n\t- ideas\n\t- projects\n\t- notifications\nThe idea behind it:\n\tI currently have 3 tabs in browser opened for each of the these pages.\n\tI would like to have 1 tab, and quickly switching between views / pages.\nNote that graph.html still opens in a separate page since it opens per-project graph.\nUnify header across home/notifications/ideas, the new selection view to be in the center. Pay attention to mobile UIX - the header's elements can stack vertically, while on desctop - horizontally. Basically header will have left + center + right sections - make sure to intelligently place views in it from all 3 pages.\nAlso perhaps the most important - since page does auto-reload on timeout - make sure to correctly have a model in RAM for selected page, that then would hold more data, so auto-reload does not kill user's input/mental state. Lets develop it as a new.html page - leaving existing home web page as is so i can still use it separately, while Im giving new experience a go. Preserving all 3 pages (even in slightly new UI) and having additonal new.html that embeds experiences in it is desired way to go. Every existing web page shall be usable on its own (with its own header), as well as a new new.html experience with a shared header.",
+  "state" : "done",
+  "done_at" : 817638467.80892,
+  "workflow_id" : "api-work",
+  "created_at" : 817554150.644607
+}

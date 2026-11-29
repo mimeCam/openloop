@@ -36,6 +36,7 @@ struct runner: ParsableCommand {
     var ask: String?
 
     func run() throws {
+        Paths.exitIfOutsideHome()
         Paths.exitIfLegacyDataFolderExists()
 
         guard workflow.notEmpty else {
@@ -734,6 +735,10 @@ private func runGraph(
             let fakeBottom = from.realId == bottomItemId
 
             let runCtx = try personaRunContext(personaId: from.realId, runId: runId, runDir: ctxRunDir)
+            // Reports travel ALONE: a level sees only the level above, in a `_reports` folder that is
+            // written for that turn and deleted with it — so a report that points at a teammate's file
+            // is a dead reference one level down. The last rule makes every report self-sufficient
+            // (the workflow twin of the graph summary's rule): the substance rides in, never a pointer.
             let prompt = """
 \(runCtx.prefix)# Task (your scope)
 \(coreTask)
@@ -743,17 +748,18 @@ private func runGraph(
 \(runCtx.prefix.isEmpty ? "" : "- Context files are read-only.")
 \(hasContext
     ? (fakeBottom
-        ? "- Read directions provided by your teammates in `_reports` folder"
-        : "- Read directions provided by your teammates in `../_reports` folder")
+        ? "- Read directions provided by your teammates in `_reports` folder — inputs only, never something your own report may point back at"
+        : "- Read directions provided by your teammates in `../_reports` folder — inputs only, never something your own report may point back at")
     : ""
 )
 \(fakeBottom
     ? "- Begin working on the task"
     : "- `cd ..` to the project root folder to begin the task, applying knowledge from guides in this folder"
 )
+- When done, save your findings to `_my/report.md` in the project root folder.
 \(hasContext
-    ? "- When done, save your findings to `_my/report.md` in the project root folder. Credit teammates for their input"
-    : "- When done, save your findings to `_my/report.md` in the project root folder"
+    ? "- Your report travels alone: the `_reports` folder you read is temporary and is gone before the next level runs. Never reference a teammate's report as a place to go look — no 'see _reports/...md', no 'as Mike's report says', no '§6 of the architect's report'. Synthesize the full answer instead: carry relevant fact(s), figure(s), decision(s) or requirement(s) and open question from your teammates' reports that the next reader needs — restate it, quote it, or name the value inline. Credit a teammate by name where credit is due, but a credit is not a citation: nothing in your report may require the reader to open a file you read. The test: someone who has never seen your `_reports` folder must be able to act on your report alone."
+    : ""
 )
 """
 

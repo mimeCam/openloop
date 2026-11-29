@@ -14,6 +14,7 @@ public="$root/Sources/api/Public"
 # the page suites' one pass line — sanity.js's PASS_VERDICT, the only line that means the suite reached its end
 readonly PASS_VERDICT='All sanity checks passed.'
 readonly FAIL_LINE='^FAIL '
+readonly SKIP_LINE='^SKIP'
 readonly OK_LINE='^OK'
 readonly CONSOLE_WOUND='CONSOLE.*(CORS policy|Uncaught|SyntaxError)'
 readonly BOTH_ROOMS='both rooms'
@@ -49,9 +50,10 @@ sanity_of() {
 DESK_W=1200; DESK_H=800
 PHONE_W=500; PHONE_H=580
 
+# --allow-file-access-from-files: a file:// page is an opaque origin — without it every sheet contract SKIPs instead of proving.
 dump() {
     local url=$1 w=$2 h=$3
-    "$chrome" --headless=new --no-sandbox --disable-gpu --window-size="$w,$h" --force-device-scale-factor=1 \
+    "$chrome" --headless=new --no-sandbox --disable-gpu --allow-file-access-from-files --window-size="$w,$h" --force-device-scale-factor=1 \
         --hide-scrollbars --enable-logging=stderr --virtual-time-budget=8000 --dump-dom "$url"
 }
 
@@ -63,6 +65,9 @@ PAGES=(
     "workflow-log|workflow-log.html?instance=x&session=y&sanity=1|$BOTH_ROOMS"
     "home|index.html?sanity=1|$BOTH_ROOMS"
     "ideas|ideas.html?sanity=1|$BOTH_ROOMS"
+    # new: the all-in-one page (the ideas, the projects and the notifications view under one rail) — light rail, one dark pane; &instance= hands the third guest a scoped road
+    "new|new.html?sanity=1&instance=%2Fproj%2Fx|$BOTH_ROOMS"
+    "notifications|notifications.html?sanity=1|$BOTH_ROOMS"
 )
 # width | height | the mode the mirror must report
 WIDTHS=(
@@ -78,13 +83,17 @@ assert_clean_console() {
     fi
 }
 
-# assert_sanity <mirror> <label> <rooms> - a mirror that exists, ran, and carries no FAIL line.
+# assert_sanity <mirror> <label> <rooms> - a mirror that exists, ran, and carries no FAIL line and no SKIP.
 assert_sanity() {
     local body=$1 ok banner
     [ -n "$body" ] || { report "$2: no #sanity mirror rendered - the page or its suite drifted"; return; }
     if grep -q "$FAIL_LINE" <<<"$body"; then
         report "$2: FAIL lines below"
         grep "$FAIL_LINE" <<<"$body" >&2
+    fi
+    if grep -q "$SKIP_LINE" <<<"$body"; then
+        report "$2: SKIP lines below - a scan refused to run, whatever the OK count says"
+        grep "$SKIP_LINE" <<<"$body" >&2
     fi
     ok="$(grep -c "$OK_LINE" <<<"$body" || true)"
     echo "check-live: $2 - $ok OK lines · $3"

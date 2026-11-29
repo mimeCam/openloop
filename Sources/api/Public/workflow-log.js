@@ -14,6 +14,7 @@
     const ZOOM_STEPS    = [0.25, 0.50, 0.75, 1.00, 1.25, 1.50];
     const ISOLATED_RUN  = false;
     const sanityRequested = new URLSearchParams(window.location.search).has('sanity');
+    const sanityDoorOpen   = ISOLATED_RUN || sanityRequested;
     /** @typedef {{ COPY: { retry: string, turnDel: { rest: string, armed: string, busy: string }, hint: { progress: string, summarizing: string, failed: string, noSummary: string } },
      * panelCloseHtml: () => string, threadCloseHtml: () => string, composerHtml: (prefix: string) => string, hintHtml: (text: string) => string,
      * failedHtml: (prefix: string) => string, seedHtml: (prefix: string) => string,
@@ -36,7 +37,11 @@
     /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number }} RunTimerKit */
     const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
     if (!runTimerKit) throw new Error('workflow-log: runtimer.js failed to load — the run timer is required wiring, not an optional skin');
-    /** @typedef {{ run: Function, checkViewport: Function, mode: Function, faceProps: Function, mustFind: Function, FACE_PROPS: string[] }} SanityKit */
+    /** @typedef {{ key: 'running' | 'pass' | 'fail', title: string, chipTitle: string }} DoorState */
+    /** @typedef {(() => void | Promise<void>)[]} CheckList */
+    /** @typedef {{ mode: Function, faceProps: Function, mustFind: Function,
+     *     door: (spec: { seat: string, rest: (state: DoorState) => void, stub: () => typeof fetch, checks: CheckList, settle?: () => void | Promise<void> }) => Promise<void>,
+     *     FACE_PROPS: string[] }} SanityKit */
     const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
     if (!sanityKit) throw new Error('workflow-log: sanity.js failed to load — the mirror is required wiring, not an optional skin');
 
@@ -97,7 +102,11 @@
             else if (e.key === '-')             { e.preventDefault(); stepZoom(-1); }
             else if (e.key === '0')             { e.preventDefault(); applyZoom(1.0); }
         });
-        if (ISOLATED_RUN || sanityRequested) { runSanityChecks(); return; }
+        if (sanityDoorOpen) {
+            console.assert(typeof sanityKit.door === 'function', 'workflow-log: sanity.js carries the door — the page cannot fall back to its own loop');
+            sanityKit.door(DOOR_SPEC);
+            return;
+        }
         if (!instance || !session) { showError('Missing instance or session parameter in URL.'); return; }
         instanceParam = instance;
         sessionParam  = session;
@@ -1226,21 +1235,13 @@
     }
 
     // ── Sanity checks (flip ISOLATED_RUN=true in DevTools, or open ?sanity=1 — the live gate's door) ────────────
-    async function runSanityChecks() {
-        describeSanityPose();
-        await sanityKit.run(sanityCheckList, hermeticFetch);
-    }
-
-    // TODO: mount the placeholder kit's loading pose in #graph-canvas so a screenshot of the door reads "running the self-check".
     // TODO: the human report surface (chip + drawer + Copy report, UX spec §3) — the transcript lives only in the mirror.
-    function describeSanityPose() {
-        sanityKit.mustFind(document, '#wl-workflow-name', 'sanityPose').textContent = 'Self-check';
-        sanityKit.mustFind(document, '#wl-session-id', 'sanityPose').textContent = `sanity · ${window.innerWidth}px`;
-    }
 
-    function hermeticFetch() {
-        return () => Promise.resolve({ ok: true, status: 200, json: async () => ({ logs: [] }) });
-    }
+    // MARK: the door — sanity.js paints the face and runs the opening; this page settles its own chrome, names the seat and hands over its list
+    const SEAT_LABEL = 'sanity';
+    const HERMETIC_SESSION_LABEL = 'hermetic';
+    const INSTRUMENTS_WITHOUT_A_GRAPH = ['#minimap-stack', '#zoom-cluster', '.wl-meta-sep'];
+    const DOOR_SEAT = '#graph-canvas'; // the door owns the seat's innerHTML — a check that needs #graph-grid uses settle, never a page-side paint
 
     const SANITY_CHECKS = [
         checkNodeCardBodyEmpty, checkBuildLogMap, checkRunTimerSeat, checkFmtDur,
@@ -1250,14 +1251,42 @@
         checkKitSeatFaces, checkNoPageFaces, checkKitFloor, checkPageDiet, checkPageChrome,
         checkMinimapCollapse, checkSqueezeRenderSupport, checkSqueezeStarter, checkAuditBand,
         checkThreadFoldDepths, checkDeepLinkBeacon, checkDockStructure, checkSuggestWiring,
+        checkSeatsSuite, checkPanelSuite,
     ];
 
-    async function sanityCheckList() {
-        sanityKit.checkViewport();
-        for (const check of SANITY_CHECKS) await check();
-        seats.runSanityChecks();
-        OpenLoopPanel.runPanelSanityChecks();
+    const DOOR_SPEC = { seat: DOOR_SEAT, rest: restSanityChrome, stub: hermeticFetch, checks: SANITY_CHECKS };
+
+    /** @param {DoorState} state */
+    function restSanityChrome(state) {
+        restToolbar(state);
+        sanityKit.mustFind(document, '#wl-status-dot', SEAT_LABEL).classList.toggle('error', state.key === 'fail');
+        restInstruments();
     }
+
+    /** @param {DoorState} state */
+    function restToolbar(state) {
+        console.assert(typeof state.title === 'string' && state.title !== '', 'door: the state carries a title — the toolbar paints it verbatim');
+        sanityKit.mustFind(document, '#wl-workflow-name', SEAT_LABEL).textContent = state.title;
+        sanityKit.mustFind(document, '#wl-session-id', SEAT_LABEL).textContent = HERMETIC_SESSION_LABEL;
+    }
+
+    function restInstruments() {
+        for (const sel of INSTRUMENTS_WITHOUT_A_GRAPH) sanityKit.mustFind(document, sel, SEAT_LABEL).hidden = true;
+    }
+
+    /** @returns {typeof fetch} */
+    function hermeticFetch() {
+        return /** @type {typeof fetch} */ (/** @type {unknown} */ (() => Promise.resolve({
+            ok: true, status: 200, json: async () => ({ logs: [] })
+        })));
+    }
+
+    function checkSeatsSuite() {
+        console.assert(typeof seats.runSanityChecks === 'function', 'door: seats.js carries its suite — the shared seats ride the list');
+        seats.runSanityChecks();
+    }
+
+    function checkPanelSuite() { OpenLoopPanel.runPanelSanityChecks(); }
 
     // the session dock carries the shared hint line — the dropdown itself is pinned by suggest.js's suite
     function checkSuggestWiring() {

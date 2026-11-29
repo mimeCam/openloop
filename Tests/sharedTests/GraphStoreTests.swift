@@ -742,6 +742,45 @@ final class GraphStoreTests: XCTestCase {
                        "a session-anchored summarization never reads answered — it would block every follow-up")
     }
 
+    // ── The retry gate's answer test: the sweep's placeholder is not an answer ──
+
+    func testInterruptedTokenIsNotARecordedAnswer() {
+        XCTAssertFalse(GraphStore.isRecordedAnswer(nil))
+        XCTAssertFalse(GraphStore.isRecordedAnswer(""))
+        XCTAssertFalse(GraphStore.isRecordedAnswer("   "))
+        XCTAssertFalse(GraphStore.isRecordedAnswer(GraphStore.interruptedOutputToken),
+                       "the sweep's placeholder must never read as an answer")
+        XCTAssertFalse(GraphStore.isRecordedAnswer(" \(GraphStore.interruptedOutputToken)\n"),
+                       "a padded token is still the placeholder")
+        XCTAssertTrue(GraphStore.isRecordedAnswer("the real answer"))
+    }
+
+    func testSweptSessionAnswerPhaseIsNotARecordedAnswer() async throws {
+        // the reported bug: a follow-up that died while answering sweeps to failed + `interrupted`;
+        // its retry must re-ask the agent, never summarize the placeholder as the reply
+        try sessionRun("s1", status: "progress")
+        _ = try await GraphStore.sweepInterruptedRuns(at: path) { _ in false }
+        let run = try XCTUnwrap(try GraphStore.runLog(id: "s1", at: path))
+        XCTAssertEqual(run.status, "failed")
+        XCTAssertEqual(run.output, GraphStore.interruptedOutputToken)
+        XCTAssertFalse(GraphStore.isRecordedAnswer(run.output),
+                       "the answer-phase placeholder is not a recorded answer — retry re-asks")
+    }
+
+    func testSweptSessionSummaryPhaseKeepsARecordedAnswer() async throws {
+        try GraphStore.insertSessionRunLog(
+            GraphRunLog(id: "s1", nodeId: "sess-1", prompt: "p", status: "summarizing",
+                        output: "the real answer", took: 1, createdAt: 1, completedAt: nil),
+            session: "sess-1", workflowId: "wf", at: path
+        )
+        _ = try await GraphStore.sweepInterruptedRuns(at: path) { _ in false }
+        let run = try XCTUnwrap(try GraphStore.runLog(id: "s1", at: path))
+        XCTAssertEqual(run.status, "failed")
+        XCTAssertEqual(run.output, "the real answer", "the sweep keeps an answer it has")
+        XCTAssertTrue(GraphStore.isRecordedAnswer(run.output),
+                      "a summarizing row that kept its output retries the summarization only")
+    }
+
     func testSweepInterruptedRunsSparesAttestedRows() async throws {
         try insert(node("n1", nil, status: "progress"))
         try GraphStore.insertRunLog(runLog("r1", node: "n1", status: "progress"), at: path)

@@ -1332,6 +1332,15 @@ public struct GraphStore {
     /// The literal failed-output token a swept row carries — graph.js maps it to the phase-5 INTERRUPTED pose.
     public static let interruptedOutputToken = "interrupted"
 
+    /// A swept row's token is a PLACEHOLDER, never an answer — the retry gate asks this, so a run that died
+    /// before it answered re-asks the agent instead of summarizing the placeholder as if it were a reply.
+    /// Only a real recorded answer (a summarizing row that kept its output) may retry the summarization alone.
+    public static func isRecordedAnswer(_ output: String?) -> Bool {
+        guard let output else { return false }
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.notEmpty && trimmed != interruptedOutputToken
+    }
+
     private static let runningStatusesSqlList = runningStatuses.map { "'\($0)'" }.joined(separator: ", ")
 
     public static func countRunningRunLogs(at instancePath: String) -> (node: Int, session: Int) {

@@ -1,0 +1,87 @@
+/* header.css — the one header rail: <header class="hdr [room-dark]"> wearing .hdr-left · .hdr-center · .hdr-right — plane · seam · padding · stickiness · the slot layout (a row on desktop, a stack on phone). */
+/* Link this sheet BEFORE the page's own <style> — equal specificity, the page wins. */
+/* Rooms: .room-light pins styles.css :root (a twin, change both), .room-dark re-inks. Chrome only, by decision: the kit never owns a seat's face, and never reads --hdr-h for its own box (header.js writes it, a reader sizes itself with it). */
+:root {
+    --hdr-surface: var(--bg-secondary, #fff);
+    --hdr-seam: var(--border-light, rgba(0, 0, 0, 0.06));
+    --hdr-blur: none;
+    --hdr-z: 100;
+    --hdr-h: 48px; /* a floor — header.js republishes the real rail height */
+}
+/* ── the two rooms: a room answers surface · seam · blur, nothing else ── */
+.room-light {
+    --hdr-surface: #fff;                   /* = styles.css --bg-secondary */
+    --hdr-seam: rgba(0, 0, 0, 0.06);       /* = --border-light */
+}
+.room-dark {
+    --hdr-surface: rgba(15, 17, 23, 0.92); /* = notifications.html --chrome-bg */
+    --hdr-seam: rgba(255, 255, 255, 0.08); /* = --border-card */
+    --hdr-blur: blur(12px);
+}
+
+.hdr {
+    position: sticky;
+    top: 0;
+    z-index: var(--hdr-z); /* 100: a lifted .cell is a stacking context — the rail stays above the cards that pass under it */
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    min-height: 48px;
+    padding: 12px 24px;
+    background: var(--hdr-surface);
+    border-bottom: 1px solid var(--hdr-seam);
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible; /* a seat's focus ring and the chip's lift bleed past the padding */
+    -webkit-backdrop-filter: var(--hdr-blur);
+    backdrop-filter: var(--hdr-blur);
+}
+
+.hdr-left {
+    grid-column: 1;
+    display: flex;
+    flex-wrap: wrap; /* a narrow row wraps — never shrinks a seat below button.css's touch floor */
+    align-items: center;
+    gap: 8px;
+}
+
+.hdr-center {
+    grid-column: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.hdr-right {
+    grid-column: 3;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+/* phone: the same three slots stacked, reading order kept */
+@media (max-width: 768px) { /* = panel.js MOBILE_BP — CSS cannot read the constant; app.js's checkHeaderSheet pins the pair */
+    .hdr {
+        grid-template-columns: minmax(0, 1fr);
+        padding: 10px 16px;
+        row-gap: 12px; /* clears the 6px hit-inset bleed of two 44px seats — the .lang-switcher's phone rhythm */
+    }
+
+    .hdr-left,
+    .hdr-center,
+    .hdr-right {
+        grid-column: 1;
+    }
+
+    .hdr-left {
+        gap: 12px;
+    }
+
+    /* an empty slot paints nothing and contributes no row — :empty counts whitespace, so an unused tag stays tag-only */
+    .hdr-left:empty,
+    .hdr-center:empty,
+    .hdr-right:empty {
+        display: none;
+    }
+}

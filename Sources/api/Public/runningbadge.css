@@ -14,7 +14,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 8px 10px; /* twins .notif-badge (styles.css) — one instrument cluster */
+    padding: 8px 10px;
     background: transparent;
     border: 1px solid var(--rb-border);
     border-radius: var(--rb-radius);
@@ -45,7 +45,7 @@
     0%, 100% { border-color: color-mix(in srgb, var(--rb-live-ink) 25%, transparent); }
     50%      { border-color: color-mix(in srgb, var(--rb-live-ink) 55%, transparent); }
 }
-/* the pop — ignition only (idle→busy), never per increment; rb-* names never collide with styles.css's badge-pop-anim (notif/idea-saved owner) */
+/* the pop — ignition only (idle→busy), never per increment; rb-* names never collide with styles.css's badge-pop-anim (the idea capture's saved pop is its one owner) */
 @keyframes rb-pop {
     0%   { transform: scale(1); }
     40%  { transform: scale(1.18); }

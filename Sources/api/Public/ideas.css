@@ -1,0 +1,370 @@
+/* ideas.css — the ideas view's one face: worn by ideas.html and new.html. */
+/* Link AFTER cell.css · header.css · viewswitch.css — the view's ink wins by source order. */
+.ideas-back-link {
+    color: var(--text-muted);
+    text-decoration: none;
+    font-size: 13px;
+    transition: color var(--transition-fast);
+}
+.ideas-back-link:hover { color: #6a4de8; } /* violet text on paper: 5.5:1 — --accent-primary is 4.35:1, under AA at 13px */
+.ideas-back-link:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; border-radius: var(--radius-sm); }
+.ideas-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.ideas-title svg { color: #16a34a; }
+.ideas-queue-tag {
+    background: var(--accent-glow);
+    color: #6a4de8; /* violet TEXT on its own glow: 4.7:1 — the ring keeps --accent-primary (a component needs 3:1, not 4.5:1) */
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    font-size: 11px;
+    font-family: var(--font-mono);
+    font-weight: 500;
+}
+.ideas-column {
+    --page-pad: 24px;
+    --stage-w: 1200px;
+    --archive-measure: 720px;
+    max-width: var(--stage-w);
+    margin: 0 auto;
+    padding: var(--page-pad);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.idea-card {
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.idea-card-text {
+    font-size: 14px;
+    color: var(--text-primary);
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+.idea-card-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.idea-card-meta-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.idea-card-wf {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #6a4de8; /* violet text on the glow: 4.7:1 */
+    background: var(--accent-glow);
+    border-radius: var(--radius-full);
+    padding: 3px 10px;
+}
+.idea-card-project {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-full);
+    padding: 3px 10px;
+}
+.idea-card[data-highlight] .idea-card-project {
+    color: #6a4de8; /* the same violet-text-on-glow figure as the tag — 4.7:1 */
+    background: var(--accent-glow);
+    border-color: rgba(124, 92, 255, 0.25);
+}
+.idea-card-date {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted); /* 4.9:1 on paper — --text-faint is 3.6:1, under AA at every size it is used at */
+}
+/* the two tinted lanes darken the ground (4.2:1 · 4.3:1 in muted) — the date steps up one ink there */
+.idea-card--next .idea-card-date,
+.idea-card--current .idea-card-date { color: var(--text-secondary); } /* 7.3:1 · 7.5:1 */
+.idea-card-date-slot {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+/* subtask strip */
+.idea-step-strip {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-medium); /* --border-light vanishes on white paper */
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    animation: strip-in var(--transition-fast);
+}
+.idea-step-strip--executing { border-color: rgba(34, 197, 94, 0.28); }
+.idea-step-strip--deciding {
+    border-style: dashed;
+    border-color: rgba(180, 83, 9, 0.45);
+}
+.idea-step-strip-label {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted); /* AA on paper: 4.9:1 */
+}
+.idea-step-strip--executing .idea-step-strip-label { color: #15803d; /* green-700 on white = 5.0:1 */ }
+.idea-step-strip--deciding .idea-step-strip-label { color: #b45309; /* amber-800 on white = 5.7:1; amber-700 misses AA at this size */ }
+.idea-step-strip-body {
+    font-size: 13px;
+    color: var(--text-secondary); /* 8.5:1 on paper */
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+.idea-step-strip--executing .idea-step-strip-body { color: var(--text-primary); }
+.idea-step-strip--deciding .idea-step-strip-body { color: var(--text-secondary); font-style: italic; }
+.idea-step-outcome, .idea-trail-outcome {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    display: block;
+    margin-top: 2px;
+}
+@keyframes strip-in { from { opacity: 0; transform: translateY(2px); } }
+.idea-step-strip--failed { border-color: var(--danger-border-rest); background: var(--danger-fill-rest); }
+.idea-step-strip--failed .idea-step-strip-label { color: var(--danger-text); }
+.idea-step-strip--failed .idea-step-strip-body { color: var(--danger-text); }
+.idea-trail-row--failed {
+    background: var(--danger-fill-rest);
+    border-color: var(--danger-border-rest);
+    border-left: 2px solid var(--danger-text);
+}
+.idea-trail-row--failed .idea-trail-idx,
+.idea-trail-row--failed .idea-trail-text { color: var(--danger-text); }
+.idea-trail-failed-mark {
+    font-family: var(--font-mono);
+    color: var(--danger-text);
+    margin-right: 4px;
+}
+/* the trail */
+.idea-steps-toggle {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary); /* 7.3–8.5:1 on every lane background — muted misses AA on tinted lanes */
+    background: none;
+    border: none;
+    padding: 2px 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.idea-steps-toggle:hover { color: #6a4de8; } /* 5.5:1 on paper */
+.idea-steps-toggle:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; border-radius: var(--radius-sm); }
+.idea-steps-toggle .chev { transition: transform var(--transition-fast); }
+.idea-steps-toggle[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.idea-trail {
+    border-top: 1px solid var(--border-light);
+    margin-top: 2px;
+    padding-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.idea-trail-row {
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-sm);
+    padding: 8px 12px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+}
+.idea-trail-idx {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    min-width: 3ch;
+    text-align: right;
+    flex-shrink: 0;
+}
+.idea-trail-text {
+    font-size: 13px;
+    color: var(--text-secondary);
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+@media (prefers-reduced-motion: reduce) {
+    .idea-step-strip { animation: none; }
+    .idea-steps-toggle .chev { transition: none; }
+}
+/* lanes */
+.idea-card--next {
+    background: var(--accent-glow);
+    border-left: 2px solid var(--accent-primary);
+}
+.idea-card--current {
+    --beacon-rest: 0 4px 20px color-mix(in srgb, var(--beacon-ink) 10%, transparent);
+    background: color-mix(in srgb, var(--beacon-ink) 15%, transparent);
+    border-color: color-mix(in srgb, var(--beacon-ink) 50%, transparent);
+    border-left: 2px solid var(--beacon-ink);
+    box-shadow: var(--beacon-rest);
+}
+.idea-card--paused {
+    background: var(--bg-tertiary);
+}
+.idea-card--paused .idea-card-text { color: var(--text-muted); }
+/* the finished shelf — the deep --accent-green, deliberately NOT the live claim's #22c55e:
+   bright + pulsing = working, deep + still = done */
+.idea-card--done {
+    background: rgba(22, 163, 74, 0.06);
+    border-color: rgba(22, 163, 74, 0.30);
+    border-left: 2px solid var(--accent-green);
+}
+.idea-card--done .idea-card-text { color: var(--text-secondary); } /* finished ≠ dimmed: the shelf is the good news */
+.idea-slot-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-radius: var(--radius-full);
+    padding: 3px 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+.idea-slot-badge--next {
+    color: #6a4de8; /* violet text on the glow: 4.7:1 */
+    background: var(--accent-glow);
+    border: 1px solid rgba(124, 92, 255, 0.25);
+}
+.idea-slot-badge--before {
+    color: var(--text-muted); /* AA on --bg-tertiary: 4.5:1 */
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-light);
+}
+.idea-slot-badge--running {
+    color: #166534; /* green-800: a green word on a green ground — green-700 is 4.15:1 stacked on the live card's own wash */
+    background: rgba(34, 197, 94, 0.08);
+    border: 1px solid rgba(34, 197, 94, 0.35);
+}
+.idea-slot-badge--running .status-dot.online { animation: pulse 2s infinite; } /* styles.css keyframes */
+.idea-slot-badge--paused {
+    color: var(--text-muted);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-light);
+}
+.idea-slot-badge--done {
+    color: #166534; /* green-800, the done wash's own figure: 6.0:1 — green-700 reads 4.2:1 here */
+    background: rgba(22, 163, 74, 0.10);
+    border: 1px solid rgba(22, 163, 74, 0.35);
+}
+.idea-slot-badge--held {
+    color: var(--lever-held-ink);
+    background: color-mix(in srgb, var(--lever-held-ink) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--lever-held-ink) 45%, transparent);
+}
+.idea-card--held .idea-card-text { color: var(--text-muted); }
+.idea-seat-idle {
+    border: 1px dashed var(--border-medium);
+    border-radius: var(--radius-md);
+    color: var(--text-muted);
+    font-size: 13px;
+    text-align: center;
+    padding: 18px 20px;
+}
+.idea-none-queued {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 13px;
+}
+/* the rotation track */
+.idea-track {
+    --track-card-w: 336px;
+    --track-gap: 16px; /* wider than the beacon ring's 14px (beacon.css) — a ring never touches a neighbour */
+    --track-scrollbar: color-mix(in srgb, var(--accent-primary) 20%, transparent);
+    overflow: auto hidden;
+    margin-inline: calc(-1 * var(--page-pad));
+    padding: 20px var(--page-pad) 24px; /* the bleed: the ring (14px), the hover lift (2px) and the running shadow (4px + 20px blur) paint outside the card */
+    scrollbar-width: thin;
+    scrollbar-color: var(--track-scrollbar) transparent;
+    touch-action: pan-x;
+}
+.idea-track::-webkit-scrollbar { height: 6px; }
+.idea-track::-webkit-scrollbar-track { background: transparent; }
+.idea-track::-webkit-scrollbar-thumb { background: var(--track-scrollbar); border-radius: 999px; }
+.idea-track:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; border-radius: var(--radius-md); }
+.idea-track-lane {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--track-gap);
+}
+.idea-track-lane > .idea-card,
+.idea-track-lane > .idea-seat-idle {
+    flex: 0 0 var(--track-card-w);
+    min-width: 0;
+}
+.idea-lane-caption {
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted); /* 4.7:1 on the room — a caption is quiet by size and mono, never below AA */
+}
+.idea-paused-divider,
+.idea-done-divider,
+.ideas-stage2 {
+    max-width: var(--archive-measure);
+    margin-inline: auto;
+}
+.idea-paused-divider {
+    margin-top: 14px;
+    border-top: 1px solid var(--border-light);
+    padding-top: 14px;
+}
+.idea-paused-cards {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+/* the finished shelf rides the paused section's own geometry — one divider grammar, two lanes */
+.idea-done-divider {
+    margin-top: 14px;
+    border-top: 1px solid var(--border-light);
+    padding-top: 14px;
+}
+.idea-done-cards {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+@media (prefers-reduced-motion: reduce) {
+    .idea-slot-badge--running .status-dot.online { animation: none; }
+}
+/* the .ideas-empty* / .ideas-error* families live in the shared placeholder kit (placeholder.css) */
+.ideas-stage2 {
+    font-size: 12px;
+    font-style: italic;
+    color: var(--text-muted); /* instructional copy is never faint — 4.7:1 on the room, quiet by size and slant */
+    text-align: center;
+    margin-top: 6px;
+}
+@media (max-width: 768px) {
+    .ideas-column { --page-pad: 16px; }
+    .idea-track { --track-card-w: clamp(240px, 64vw, 336px); }
+    .idea-card-meta { flex-direction: column; align-items: flex-start; }
+    .idea-steps-toggle { min-height: 44px; min-width: 44px; justify-content: center; } /* the 44px hit-area contract — not a lever, kit rule does not apply */
+}

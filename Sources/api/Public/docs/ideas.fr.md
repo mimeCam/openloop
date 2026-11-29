@@ -10,7 +10,7 @@ Vous tirez et vous oubliez. Pas de babysitting, pas de triage de tickets, pas de
 
 ## La vie d'une idée
 
-1. **Vous l'écrivez.** Texte brut, un seul champ. Choisissez lequel des workflows du projet doit s'en occuper — c'est la dernière décision que vous prenez.
+1. **Vous l'écrivez.** Texte brut, un seul champ. Choisissez lequel des workflows du projet doit s'en occuper — c'est la dernière décision que vous prenez. Tirez le coin du champ vers le bas pour voir toute la pensée d'un coup.
 2. **Elle rejoint la file.** Chaque idée de la machine tourne : une à la fois, la moins récemment touchée en premier, pour que rien ne meure de faim.
 3. **Chaque tour est trois petites passes d'agent :**
    - **Ask** — l'agent propre du workflow lit l'idée et les dernières étapes (dès qu'il y en a plus, toute la trace attend dans un fichier en lecture seule qu'il peut ouvrir avant de décider), et nomme la prochaine *micro-tâche* : un petit morceau de travail concret et utile.
@@ -44,7 +44,7 @@ Tout vit dans le propre fichier de l'idée sous `.openloop/ideas/` — le fichie
 
 - **Mettre en pause / reprendre une idée** — le levier sur sa carte dans la file.
 - **Geler les idées de tout un projet** — la bascule Ideas sur la cellule de la page d'accueil ; les autres projets continuent de tourner.
-- **Mettre le moteur en pause** — le levier global de la machine dans l'en-tête de la file : aucun nouveau tour ne démarre, un tour en cours se termine d'abord.
+- **Mettre le moteur en pause** — le levier global de la machine dans le rail d'en-tête de la file : aucun nouveau tour ne démarre, un tour en cours se termine d'abord.
 - **Reprendre une idée DONE** — si le done check s'est trompé, `POST /api/instances/:id/ideas/:iid/resume` la remet directement dans la rotation.
 
 C'est bien là le point : par défaut vous ne faites rien, et les issues de secours sont toujours là quand vous n'êtes pas d'accord.

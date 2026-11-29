@@ -72,6 +72,11 @@ struct openloop: ParsableCommand {
 }
 
 private func prepare() async throws {
+    // Home is a trust boundary and this is where a project is born: refuse a
+    // folder outside it before `.openloop/` is created or a service unit is
+    // written — later consumers (`w2`, docker wrappers) cannot run it anyway.
+    Paths.exitIfOutsideHome()
+
     Paths.exitIfLegacyDataFolderExists()
 
     prepareFolders()

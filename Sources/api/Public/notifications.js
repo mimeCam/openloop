@@ -8,12 +8,22 @@
     const POLL_SECONDS = 30; // list + running badge both ride this cadence
     let items = [];
     const ISOLATED_RUN = false; // flip to true to run sanity checks in DevTools
+    const sanityDoorOpen = ISOLATED_RUN || new URLSearchParams(location.search).has('sanity');
+    /** @typedef {{ key: 'running' | 'pass' | 'fail', title: string, chipTitle: string }} DoorState */
+    /** @typedef {(() => void | Promise<void>)[]} CheckList */
+    /** @typedef {{ mode: () => 'phone' | 'desktop', MOBILE_BP: number, door: (spec: { seat: string, rest: (state: DoorState) => void, stub: () => typeof fetch, checks: CheckList, settle?: () => void | Promise<void> }) => Promise<void>, mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, roomProbe: (props: string[], render: (host: HTMLElement) => Element[]) => RoomFaces, assertRoomSplit: (faces: RoomFaces, ink: string[], what: string) => void, assertCardReads: (faces: RoomFaces, what: string) => void, assertLightPinTwin: (kitClass: string, props: string[], what: string) => void, FACE_KEBABS: string[], FACE_PROPS: string[], ROOMS: Room[] }} SanityKit */
+    /** @typedef {'light' | 'dark'} Room */
+    /** @typedef {Record<string, string>} Readings */
+    /** @typedef {{ canvas: string, nodes: Readings[] }} RoomFace */
+    /** @typedef {Record<Room, RoomFace>} RoomFaces */
+    const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
+    if (!sanityKit) throw new Error('notifications: sanity.js failed to load — the mirror is required wiring, not an optional skin');
 
     /** @typedef {{ start: () => void, reset: () => void, fail: () => void }} ChipClock */
     /** @typedef {(el: HTMLElement, seconds: number, opts?: object) => ChipClock} ChipFactory */
     const chipFactory = /** @type {Window & { OpenLoopCountdown: ChipFactory }} */ (/** @type {unknown} */ (window)).OpenLoopCountdown;
     /** @typedef {{ update: (instances: object[]) => void }} RunningBadgeHandle */
-    /** @typedef {{ mount: (el: HTMLElement, opts: { scopePath?: string | null, pollSeconds: number }) => RunningBadgeHandle, label: (total: number) => string }} RunningBadgeModule */
+    /** @typedef {{ mount: (el: HTMLElement, opts: { scopePath?: string | null, pollSeconds: number }) => RunningBadgeHandle, label: (total: number) => string, unread: (instances: object[]) => number }} RunningBadgeModule */
     const badgeModule = /** @type {Window & { OpenLoopRunningBadge: RunningBadgeModule }} */ (/** @type {unknown} */ (window)).OpenLoopRunningBadge;
     /** @typedef {{ html: (o: object) => string }} PlaceholderModule */
     const placeholderModule = /** @type {Window & { OpenLoopPlaceholder: PlaceholderModule }} */ (/** @type {unknown} */ (window)).OpenLoopPlaceholder;
@@ -24,6 +34,9 @@
     /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number, mount: (el: HTMLElement, opts?: { took?: number | null, epochMs?: number | null }) => HTMLElement }} RunTimerKit */
     const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
     if (!runTimerKit) throw new Error('notifications: runtimer.js failed to load — the run timer is required wiring, not an optional skin');
+    /** @typedef {{ mount: (options?: { onChange?: (view: string) => void }) => () => void, countUnread: (scope: ParentNode, data: { instances: object[] }) => void }} ViewSwitchKit */
+    const viewSwitchKit = /** @type {Window & { OpenLoopViewSwitch: ViewSwitchKit }} */ (/** @type {unknown} */ (window)).OpenLoopViewSwitch;
+    if (!viewSwitchKit) throw new Error('notifications: viewswitch.js failed to load — the switch is required wiring, not an optional skin');
     const chipTitle = `Refresh now · auto-refreshes every ${POLL_SECONDS}s`;
     const chipFailTitle = `Couldn't refresh — retrying every ${POLL_SECONDS}s`;
     /** @type {ChipClock} */ let countdownChip;
@@ -136,9 +149,9 @@
         if (!chipFactory) {
             throw new Error('notifications: countdown.js failed to load — the poll chip is required wiring, not an optional skin');
         }
-        const chip = $('refreshCountdown');
+        const chip = $('ntf-refreshCountdown');
         if (!(chip instanceof HTMLButtonElement)) {
-            throw new Error('notifications: #refreshCountdown chip missing — the countdown chip is required markup');
+            throw new Error('notifications: #ntf-refreshCountdown chip missing — the countdown chip is required markup');
         }
         const cd = chipFactory(chip, POLL_SECONDS, {
             digits: chipDigits(chip),
@@ -180,8 +193,8 @@
 
     function makeRunningBadge() {
         if (!badgeModule) throw new Error('notifications: runningbadge.js failed to load — the running badge is required wiring, not an optional skin');
-        const badge = $('running-badge');
-        if (!(badge instanceof HTMLElement)) throw new Error('notifications: #running-badge missing — the running badge is required markup');
+        const badge = $('ntf-running-badge');
+        if (!(badge instanceof HTMLElement)) throw new Error('notifications: #ntf-running-badge missing — the running badge is required markup');
         return badgeModule.mount(badge, { scopePath: instanceParam, pollSeconds: POLL_SECONDS });
     }
 
@@ -195,8 +208,8 @@
     /** @type {HTMLElement} */ let fleetSeatEl;
 
     function makeFleetSeat() {
-        const el = $('running-timer');
-        if (!(el instanceof HTMLElement)) throw new Error('notifications: #running-timer missing — the run timer seat is required markup');
+        const el = $('ntf-running-timer');
+        if (!(el instanceof HTMLElement)) throw new Error('notifications: #ntf-running-timer missing — the run timer seat is required markup');
         return el;
     }
 
@@ -217,10 +230,13 @@
     }
 
     // Status, not content: a failed fetch keeps the last known reading — the list owns this page's only error surface.
+    // The swallow is the second .then argument, so it catches the fetch alone — a count-contract throw stays unhandled and surfaces.
     function refreshRunning() {
         fetchJson('/api/instances')
-            .then(data => feedRunningInstruments(scopedInstances(data, instanceParam)))
-            .catch(() => {});
+            .then(data => {
+                feedRunningInstruments(scopedInstances(data, instanceParam));
+                viewSwitchKit.countUnread(document, data);
+            }, () => {});
     }
 
     /** @param {{path: string, runningSinceUnixMs?: number|null}[]} scoped the badge's Instance[] rows, epoch field included */
@@ -312,14 +328,12 @@
 
     function renderHeader() {
         const unread = items.filter(n => !n.read).length;
-        const pill = $('unread-pill');
-        pill.textContent = badgeModule.label(unread); // the pill reuses the badge's cap grammar — one 99+ rule
-        pill.classList.toggle('zero', unread === 0);
         $('mark-all').classList.toggle('visible', unread > 0);
     }
 
     function rowHtml(n) {
-        return `<div class="notif${n.read ? '' : ' unread'}" data-id="${esc(n.id)}">
+        // .cell answers the chrome (fill · hairline · corner · shadow) — a row keeps geometry and state ink only; still, never lifting
+        return `<div class="notif cell cell--still${n.read ? '' : ' unread'}" data-id="${esc(n.id)}">
             <span class="notif-icon ${n.success ? 'ok' : 'fail'}">${kindIcon(n)}</span>
             <div class="notif-body">${headHtml(n)}${metaHtml(n)}${promptHtml(n)}</div>
             ${actionsHtml(n)}
@@ -431,7 +445,7 @@
     const scopeLabel = p => (p ? ` — ${shortPath(p)}` : '');
 
     function renderScope() {
-        const el = $('toolbar-scope');
+        const el = $('ntf-scope');
         el.textContent = scopeLabel(instanceParam);
         el.title = instanceParam || '';
     }
@@ -474,6 +488,7 @@
     }
 
     // Optimistic flip + sendBeacon — the tap that opens a deep link backgrounds this page, and a suspended page kills an in-flight fetch (fetch fallback reverts + alerts; the 30s poll reconciles a dead beacon).
+    // the seat is never decremented by hand: a confirmed ack re-reads the fleet, the beacon cannot confirm, so there the count settles on the next poll
     // let, not a function declaration: the ISOLATED_RUN suite stubs and restores this binding.
     let markRead = function markRead(ds) {
         const url = `${instBase(ds.inst)}/${encodeURIComponent(ds.kind)}/${encodeURIComponent(ds.ref)}/read`;
@@ -482,6 +497,7 @@
         render();
         if (navigator.sendBeacon && navigator.sendBeacon(url)) return;
         fetchJson(url, { method: 'POST' })
+            .then(refreshRunning)
             .catch(e => {
                 if (n) n.read = false;
                 render();
@@ -497,6 +513,7 @@
             );
             items.forEach(n => { n.read = true; });
             render();
+            refreshRunning();
         } catch (e) {
             alert(`Failed to mark all read: ${e.message}`);
         }
@@ -557,12 +574,39 @@ Press / to focus · Esc to clear`;
         $('filter-input').focus();
     }
 
+    // MARK: guest mode — a hidden pane is deaf
+    const STAGE_SELECTOR = '.ntf-stage';
+    const SLASH_KEY = '/';
+    const TYPING_SURFACE_PATTERN = /INPUT|TEXTAREA|SELECT/;
+    /** the stage carries [data-view-pane] on the all-in-one page only — standalone there is none, so it is never hidden */
+    function paneIsHidden() {
+        return paneStage().hidden;
+    }
+
+    /** @returns {HTMLElement} */
+    function paneStage() {
+        const stage = document.querySelector(STAGE_SELECTOR);
+        if (!(stage instanceof HTMLElement)) throw new Error('guest: this page carries one .ntf-stage — the pane marker rides it');
+        return stage;
+    }
+
+    /** @param {KeyboardEvent} e @returns {boolean} */
+    function asksForFilter(e) {
+        return e.key === SLASH_KEY && !e.metaKey && !e.ctrlKey && !e.altKey && !typingSurfaceHasFocus();
+    }
+
+    /** @returns {boolean} */
+    function typingSurfaceHasFocus() {
+        const active = document.activeElement;
+        if (active === null) return false;
+        return TYPING_SURFACE_PATTERN.test(active.tagName);
+    }
+
     function onGlobalKey(e) {
-        if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
-        const tag = document.activeElement?.tagName;
-        if (tag && /INPUT|TEXTAREA|SELECT/.test(tag)) return;
+        if (paneIsHidden() || !asksForFilter(e)) return;
         e.preventDefault();
         const input = $('filter-input');
+        console.assert(input instanceof HTMLInputElement, 'guest: #filter-input is an <input> — the deck summons it');
         if (input.disabled) return;
         if (!searchOpen) setSearchOpen(true);
         input.focus();
@@ -599,6 +643,7 @@ Press / to focus · Esc to clear`;
     }
 
     function syncFilterFromUrl() {
+        if (paneIsHidden()) return; // the host's own history is not this pane's to answer for
         const q = readFilterState(location).q;
         if (q === query) return;
         adoptQuery(q);
@@ -610,27 +655,7 @@ Press / to focus · Esc to clear`;
         window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
     }
 
-    // ── Sanity checks (flip ISOLATED_RUN=true to run in DevTools) ────────────
-    async function runSanityChecks() {
-        runningBadge = makeRunningBadge(); // the suite skips the else-branch init, yet checkCountdownChip's mocked polls drive refreshRunning → update
-        fleetSeatEl = makeFleetSeat(); // same: the mocked polls drive feedRunningInstruments → mount
-        await checkCountdownChip();
-        checkDeepLink();
-        checkPromptClamp();
-        checkOpenMarksRead();
-        checkScopedInstances();
-        checkBadgeWiring();
-        await checkFleetSeatWiring();
-        checkHeroLayout();
-        checkTimeWiring();
-        checkFilterMatch();
-        checkFilterHighlight();
-        checkFilterRender();
-        checkSearchChromeOutsideList();
-        checkSearchToggleState();
-        checkUrlState();
-        console.log('All sanity checks passed.');
-    }
+    // MARK: sanity checks (flip ISOLATED_RUN=true to run in DevTools, or open ?sanity=1 — the live gate's door)
 
     function checkDeepLink() {
         const inst = encodeURIComponent('/tmp/demo');
@@ -748,10 +773,10 @@ Press / to focus · Esc to clear`;
     }
 
     function checkBadgeWiring() {
-        console.assert(badgeModule && typeof badgeModule.label === 'function',
+        console.assert(badgeModule && typeof badgeModule.label === 'function' && typeof badgeModule.unread === 'function',
             'running badge: the shared module is wired (runningbadge.js loads before notifications.js)');
-        console.assert(badgeModule.label(0) === '0' && badgeModule.label(100) === '99+',
-            'running badge: the unread pill reuses the module cap — 0 stays, 100+ reads 99+');
+        console.assert(badgeModule.label(0) === '0' && badgeModule.label(100) === '99+' && badgeModule.unread([{ path: '/a', unreadNotifications: 7 }]) === 7,
+            'running badge: the count reuses the module cap and the module sum — one 99+ rule, one summation site');
         console.log('OK: badge wiring');
     }
 
@@ -835,7 +860,7 @@ Press / to focus · Esc to clear`;
             'adjacency: .notif-more still the immediate sibling after .notif-prompt (now carrying the mark payload)');
         console.assert(scopeLabel('/a/b') === ' — …/b' &&
             scopeLabel('') === '' && scopeLabel(null) === '',
-            'scopeLabel: scoped toolbar suffix, empty for fleet');
+            'scopeLabel: scoped rail suffix, empty for fleet');
         const noTook = metaHtml({ ...base, took: null });
         console.assert(noTook.includes('rt is-idle') && noTook.includes('>–</span>') &&
             noTook.indexOf('notif-kind') < noTook.indexOf('notif-status') &&
@@ -928,6 +953,366 @@ Press / to focus · Esc to clear`;
         console.log('OK: filter render');
     }
 
+    // MARK: rail sanity
+    const RAIL = 'header.hdr';
+    const RAIL_LEFT = '.hdr-left';
+    const RAIL_CENTRE = '.hdr-center';
+    const RAIL_RIGHT = '.hdr-right';
+    const DECK = '#filter-bar';
+    const HDR_CLASS = 'hdr';
+    const SWITCH_CLASS = 'view-switch';
+    const SEAT_KIT = 'btn';
+    const VIEW_SWITCH = `nav.${SWITCH_CLASS}`;
+    const SEAT_SELECTOR = `${VIEW_SWITCH} a.${SEAT_KIT}`;
+    const PAGE_VIEW = 'notifications';
+    const PAGE_MARK = 'page';
+    const CURRENT = 'aria-current';
+    const RAIL_SKIN_PATTERN = /\.(?:hdr|view-switch)\b/;
+    const PAGE_SHEET = 'notifications.css';
+    const INLINE_SHEET = '(inline)';
+    const PAGE_SCRIPT = 'notifications.js';
+    const RAIL_CHECK = 'rail';
+    const RAIL_SLOT_CHECK = 'rail slot';
+    const RAIL_SEAT_CHECK = 'rail seat';
+    const DECK_CHECK = 'deck';
+    const COLUMN_CHECK = 'column';
+    const RAIL_POSITION = 'sticky';
+    const RAIL_TOP = '0px';
+    const RAIL_LAYER = '100';
+    const RAIL_SHEET = 'header.css';
+    const BUTTON_SHEET = 'button.css';
+    const SWITCH_SHEET = 'viewswitch.css';
+    const FIELD_SHEET = 'field.css';
+    const PLACEHOLDER_SHEET = 'placeholder.css';
+    const RAIL_SCRIPT = 'header.js';
+    const SWITCH_SCRIPT = 'viewswitch.js';
+    const PHONE = 'phone';
+    const DESKTOP = 'desktop';
+
+    function checkRailMount() {
+        assertRailIsTheOne();
+        assertCentreSlot();
+        assertRailIsPinned();
+        console.log('OK: rail mount');
+    }
+
+    function assertRailIsTheOne() {
+        const rails = document.querySelectorAll(RAIL).length, retired = document.querySelector('.toolbar');
+        console.assert(rails === 1 && retired === null,
+            'rail: exactly one header.hdr, no .toolbar left — the private toolbar is retired');
+    }
+
+    function assertCentreSlot() {
+        const centre = sanityKit.mustFind(document, RAIL_CENTRE, RAIL_SLOT_CHECK);
+        const current = centre.querySelector(`${VIEW_SWITCH} [${CURRENT}="${PAGE_MARK}"]`);
+        console.assert(centre.querySelector(VIEW_SWITCH) !== null, 'rail: the centre slot carries the view switch');
+        console.assert(current instanceof HTMLAnchorElement && current.dataset.view === PAGE_VIEW,
+            `rail: the current seat names this page — ${PAGE_VIEW}`);
+    }
+
+    function assertRailIsPinned() {
+        const cs = getComputedStyle(sanityKit.mustFind(document, RAIL, RAIL_CHECK));
+        console.assert(cs.position === RAIL_POSITION && cs.top === RAIL_TOP && cs.zIndex === RAIL_LAYER,
+            `rail: sticky at the top, layer ${RAIL_LAYER} — read ${cs.position} ${cs.top} ${cs.zIndex}`);
+    }
+
+    function checkDeckFollowsRail() {
+        const rail = sanityKit.mustFind(document, RAIL, RAIL_CHECK);
+        const deck = sanityKit.mustFind(document, DECK, DECK_CHECK);
+        const read = getComputedStyle(deck).top, height = rail.offsetHeight;
+        console.assert(height > 0 && read === `${height}px`,
+            `deck: the deck top follows the real rail height — read ${read}, the rail is ${height}px`);
+        console.log('OK: deck follows rail');
+    }
+
+    /** @returns {string[]} */
+    function sheetOrder() {
+        return [...document.styleSheets].map(sheet => {
+            const node = sheet.ownerNode;
+            return node instanceof HTMLLinkElement ? node.href.slice(node.href.lastIndexOf('/') + 1) : INLINE_SHEET;
+        });
+    }
+
+    /** @returns {string[]} */
+    function scriptOrder() {
+        return [...document.scripts].map(script => script.src.slice(script.src.lastIndexOf('/') + 1));
+    }
+
+    /** @returns {CSSStyleSheet} */
+    function pageSheet() {
+        const sheet = [...document.styleSheets].find(s => s.ownerNode instanceof HTMLLinkElement && s.ownerNode.href.endsWith(PAGE_SHEET));
+        if (!sheet) throw new Error(`rail: ${PAGE_SHEET} is not linked — the view's face is required wiring, not an optional skin`);
+        return sheet;
+    }
+
+    /** the linked face's rules — null when this engine refuses them (file://), so the scan SKIPs instead of reading nothing and passing @returns {CSSStyleRule[] | null} */
+    function pageStyleRules() {
+        try { return styleRulesOf(pageSheet()); }
+        catch (error) { if (error instanceof DOMException) return null; throw error; }
+    }
+
+    /** @param {CSSStyleSheet} sheet @returns {CSSStyleRule[]} */
+    function styleRulesOf(sheet) {
+        const rules = [...sheet.cssRules];
+        console.assert(rules.length > 0, 'rail: the page sheet carries rules — the rail-skin pin would read nothing and pass');
+        return rules
+            .flatMap(rule => rule instanceof CSSMediaRule ? [...rule.cssRules] : [rule])
+            .filter(rule => rule instanceof CSSStyleRule);
+    }
+
+    /** @param {string[]} order @param {string} first @param {string} second */
+    function precedes(order, first, second) {
+        const a = order.indexOf(first), b = order.indexOf(second);
+        return a !== -1 && b !== -1 && a < b;
+    }
+
+    /** @typedef {{ order: 'sheets' | 'scripts', first: string, second: string, why: string }} OrderClaim */
+    /** @type {OrderClaim[]} */
+    const ORDER_CLAIMS = [
+        { order: 'sheets', first: RAIL_SHEET, second: PAGE_SHEET, why: 'equal specificity, the page wins by order' },
+        { order: 'sheets', first: BUTTON_SHEET, second: PAGE_SHEET, why: "the kit's face loads before the page's ink" },
+        { order: 'sheets', first: SWITCH_SHEET, second: PAGE_SHEET, why: "the switch's geometry is the kit's" },
+        { order: 'sheets', first: FIELD_SHEET, second: PAGE_SHEET, why: 'the typing surface is the kit\'s — the room re-inks its tokens only' },
+        { order: 'sheets', first: PLACEHOLDER_SHEET, second: PAGE_SHEET, why: 'the quiet moments are the kit\'s — the room re-derives their inks' },
+        { order: 'scripts', first: RAIL_SCRIPT, second: PAGE_SCRIPT, why: 'the real --hdr-h is published before the page boots' },
+        { order: 'scripts', first: SWITCH_SCRIPT, second: PAGE_SCRIPT, why: 'the switch is wired before the page boots' },
+    ];
+
+    function checkRailSheetOrder() {
+        const order = { sheets: sheetOrder(), scripts: scriptOrder() };
+        console.assert(order.sheets.length > 0 && order.scripts.length > 0,
+            'rail: the page carries sheets and scripts — the order pins would read nothing and pass');
+        ORDER_CLAIMS.forEach(claim => assertOrderClaim(claim, order[claim.order]));
+        assertNoRailSkinInThePageSheet();
+        console.log('OK: rail sheet order');
+    }
+
+    /** @param {OrderClaim} claim @param {string[]} order */
+    function assertOrderClaim(claim, order) {
+        console.assert(precedes(order, claim.first, claim.second),
+            `rail: ${claim.first} precedes ${claim.second} — ${claim.why} (got ${order.join(' → ')})`);
+    }
+
+    function assertNoRailSkinInThePageSheet() {
+        const rules = pageStyleRules();
+        if (rules === null) { console.log('SKIP: the page sheet scan — this engine refuses a linked sheet\'s cssRules (file://)'); return; }
+        const bad = rules.filter(rule => RAIL_SKIN_PATTERN.test(rule.selectorText));
+        console.assert(bad.length === 0, `rail: ${PAGE_SHEET} selects no .${HDR_CLASS} or .${SWITCH_CLASS} rule — the rail is the kit's (${bad.map(rule => rule.selectorText).join(', ')})`);
+    }
+
+    // MARK: the two widths and the two rooms
+    const RAIL_TOLERANCE_PX = 1;
+    const MIDLINE_CLAIM = 'the switch sits on the page midline';
+    const LADDER_CLAIM = 'left · centre · right one row-gap apart';
+    const DARK_ROOM = 'room-dark';
+    const SEAT_COUNT = 3;
+    /** @type {string[]} */
+    const HDR_FACE = ['padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-bottom-width', 'border-bottom-style', 'border-bottom-color',
+        'background-color', 'position', 'top', 'z-index', 'border-radius', 'box-shadow', 'overflow'];
+    /** @type {string[]} */
+    const HDR_TOKENS = ['--hdr-surface', '--hdr-seam', '--hdr-blur'];
+    const HDR_INK = ['background-color', 'border-bottom-color', 'backdrop-filter', ...HDR_TOKENS];
+    const HDR_PROPS = [...HDR_FACE, 'backdrop-filter', ...HDR_TOKENS];
+    /** @type {string[]} */
+    const SEAT_INK = ['color', 'background-color', 'border-top-color'];
+
+    /** @param {Element} seat @param {string} kitClass @param {string[]} props @returns {string[]} */
+    function driftBeside(seat, kitClass, props) {
+        const kit = document.createElement('div');
+        kit.className = kitClass;
+        seat.after(kit);
+        try {
+            const mine = getComputedStyle(seat), want = getComputedStyle(kit);
+            return props.filter(prop => mine.getPropertyValue(prop) !== want.getPropertyValue(prop));
+        } finally { kit.remove(); }
+    }
+
+    /** @param {HTMLElement} host @param {string} kitClass @returns {HTMLElement} */
+    function bareKitIn(host, kitClass) {
+        const kit = document.createElement('div');
+        kit.className = kitClass;
+        host.append(kit);
+        return kit;
+    }
+
+    // MARK: the room's own proofs
+    const ROOM = 'ntf-room';
+    const STAGE_CHECK = 'stage';
+    const CANVAS_RGB = 'rgb(15, 17, 23)'; // = .ntf-room --bg-canvas
+    const TITLE_RGB = 'rgb(240, 240, 245)'; // = .ntf-room --text-primary
+    const MUTED_HEX = '#8e8ea0'; // = .ntf-room --text-muted
+    const TEXT_PRIMARY_TOKEN = '--text-primary';
+    const ROW_PROBE_CLASS = 'notif cell cell--still';
+    /** the four ids the all-in-one page also carries — the rename is one rule, the ntf- prefix */
+    const RETIRED_SEATS = ['running-badge', 'running-timer', 'running-count', 'refreshCountdown'];
+    const RENAMED_SEATS = RETIRED_SEATS.map(id => `ntf-${id}`);
+    const COLUMN_PX = 688; // --column-max minus the stage's own 16px inset, at desktop
+    const MEASURE_TOLERANCE_PX = 1;
+    const RAIL_SEATS = ['#mark-all', '#search-toggle'];
+    const DESKTOP_SEAT_PX = 36; // the switch seat's height — the rail's horizon
+    const PHONE_SEAT_PX = 32; // the kit's touch step, what data-size="sm" wears on a phone
+    const HTTP_OK = 200;
+
+    function checkRoomScope() {
+        const canvas = getComputedStyle(document.body).backgroundColor;
+        console.assert(document.body.classList.contains(ROOM), `room: <body> wears .${ROOM} — the room is the page's own canvas`);
+        console.assert(getComputedStyle(document.documentElement).getPropertyValue(TEXT_PRIMARY_TOKEN).trim() === '',
+            `room: :root declares no ${TEXT_PRIMARY_TOKEN} — a :root token would turn the all-in-one page's ideas and projects panes dark`);
+        console.assert(canvas === CANVAS_RGB, `room: the canvas is the room's — read ${canvas}`);
+        console.log('OK: room scope');
+    }
+
+    /** @param {string} html @param {string} prop @returns {string} */
+    function roomRead(html, prop) {
+        const holder = document.createElement('div');
+        holder.innerHTML = html;
+        const probe = holder.firstElementChild;
+        if (!(probe instanceof HTMLElement)) throw new Error(`room: the probe markup paints one element — read ${html}`);
+        sanityKit.mustFind(document, STAGE_SELECTOR, STAGE_CHECK).append(probe);
+        try { return getComputedStyle(probe).getPropertyValue(prop); } finally { probe.remove(); }
+    }
+
+    /** @param {[string, string, string][]} rows @param {string} what */
+    function assertRoomReads(rows, what) {
+        rows.forEach(([html, prop, want]) => {
+            const read = roomRead(html, prop);
+            console.assert(read === want, `${what}: ${prop} reads ${want} inside .${ROOM} — read ${read}`);
+        });
+    }
+
+    // the kits derive these at :root, so a subtree token never reaches them — the room re-declares them
+    function checkKitsFollowTheRoom() {
+        assertRoomReads([
+            ['<span class="placeholder-title"></span>', 'color', TITLE_RGB],
+            ['<input class="field">', 'color', TITLE_RGB],
+            ['<span class="rt"></span>', '--rt-ink', MUTED_HEX],
+            ['<span class="running-badge"></span>', '--rb-count-ink', MUTED_HEX],
+        ], 'kits follow the room');
+        console.log(`OK: kits follow the room (title ${TITLE_RGB} · field ${TITLE_RGB})`);
+    }
+
+    function checkSeatIds() {
+        RENAMED_SEATS.forEach(id => console.assert(document.getElementById(id) instanceof HTMLElement,
+            `seats: #${id} resolves — the rename landed in the markup`));
+        RETIRED_SEATS.forEach(id => console.assert(document.getElementById(id) === null,
+            `seats: #${id} is gone — it would collide with the all-in-one page's own seat`));
+        console.log(`OK: seat ids (${RENAMED_SEATS.length} renamed)`);
+    }
+
+    /** the deck and the rows share one column on desktop; on a phone the deck is a summoned sheet, full-bleed under the rail @returns {number} the column's px */
+    function measureColumn() {
+        const row = bareKitIn(sanityKit.mustFind(document, '#list', COLUMN_CHECK), ROW_PROBE_CLASS);
+        try {
+            const deck = sanityKit.mustFind(document, DECK, DECK_CHECK).getBoundingClientRect().width;
+            const list = row.getBoundingClientRect().width;
+            const want = sanityKit.mode() === PHONE ? document.documentElement.clientWidth : list;
+            console.assert(Math.abs(deck - want) <= MEASURE_TOLERANCE_PX,
+                `column: the deck measures ${want}px beside the rows' ${list}px — one column, or a full-bleed summoned sheet`);
+            return list;
+        } finally { row.remove(); }
+    }
+
+    function checkColumnMeasure() {
+        const column = measureColumn();
+        if (sanityKit.mode() === DESKTOP) console.assert(column === COLUMN_PX,
+            `column: the reading column is ${COLUMN_PX}px at desktop — read ${column}px (656 = a double inset, 720 = a lost one)`);
+        console.log(`OK: column measure (${column}px)`);
+    }
+
+    /** only the laid-out seats answer — the search toggle is a phone-only seat, and a display:none box measures 0 */
+    function checkRailSeatSize() {
+        const heights = RAIL_SEATS.map(id => sanityKit.mustFind(document, id, RAIL_SEAT_CHECK).offsetHeight).filter(height => height > 0);
+        const cap = sanityKit.mode() === PHONE ? PHONE_SEAT_PX : DESKTOP_SEAT_PX;
+        console.assert(heights.length > 0 && heights.every(height => height <= cap),
+            `rail seats: the icon squares sit under the switch seat's height (${cap}px) — read ${heights.join('px vs ') || 'no laid-out seat'}px`);
+        console.log(`OK: rail seat size (${heights[0]}px)`);
+    }
+
+    function checkRailLadder() {
+        const rail = sanityKit.mustFind(document, RAIL, RAIL_CHECK);
+        const claim = assertCentreBreath(rail, sanityKit.mustFind(rail, RAIL_CENTRE, RAIL_SLOT_CHECK));
+        console.log(`OK: rail ladder (${sanityKit.mode()} — ${claim})`);
+    }
+
+    /** @param {never} mode */
+    function unhandledWidth(mode) { throw new Error(`rail: no ladder for this width — ${JSON.stringify(mode)}`); }
+
+    /** @param {HTMLElement} rail @param {HTMLElement} centre @returns {string} */
+    function assertCentreBreath(rail, centre) {
+        const mode = sanityKit.mode();
+        switch (mode) {
+            case PHONE: return assertPhoneLadder(rail, centre);
+            case DESKTOP: return assertMidlineCentre(centre);
+        }
+        unhandledWidth(mode);
+    }
+
+    /** @param {HTMLElement} centre @returns {string} */
+    function assertMidlineCentre(centre) {
+        const rect = centre.getBoundingClientRect(), mid = window.innerWidth / 2;
+        console.assert(centre.childElementCount === 1 && Math.abs((rect.left + rect.right) / 2 - mid) <= RAIL_TOLERANCE_PX,
+            `rail: the centre switch sits on the page midline (${mid}) — the same x on every page (read ${rect.left}–${rect.right})`);
+        return MIDLINE_CLAIM;
+    }
+
+    /** @param {HTMLElement} rail @returns {number} */
+    function rowGapOf(rail) {
+        const declared = getComputedStyle(rail).rowGap;
+        const gap = parseFloat(declared);
+        if (Number.isNaN(gap)) throw new Error(`rail: the phone rail declares no numeric row-gap — read '${declared}'`);
+        return gap;
+    }
+
+    /** @param {HTMLElement} rail @param {HTMLElement} centre @returns {string} */
+    function assertPhoneLadder(rail, centre) {
+        const left = sanityKit.mustFind(rail, RAIL_LEFT, RAIL_SLOT_CHECK), right = sanityKit.mustFind(rail, RAIL_RIGHT, RAIL_SLOT_CHECK);
+        const gap = rowGapOf(rail);
+        const l = left.getBoundingClientRect(), c = centre.getBoundingClientRect(), r = right.getBoundingClientRect();
+        console.assert(getComputedStyle(centre).display !== 'none'
+            && Math.abs(c.top - l.bottom - gap) <= RAIL_TOLERANCE_PX
+            && Math.abs(r.top - c.bottom - gap) <= RAIL_TOLERANCE_PX,
+            `rail: phone reads ${LADDER_CLAIM} (${gap}px) — the switch takes the middle row`);
+        return LADDER_CLAIM;
+    }
+
+    // this page IS the dark room: the dark pin is the twin, the light pin is not — never assertLightPinTwin here
+    function checkRailRooms() {
+        assertRailIsTheDarkKit();
+        const faces = sanityKit.roomProbe(HDR_PROPS, host => [bareKitIn(host, HDR_CLASS), bareKitIn(host, HDR_CLASS)]);
+        sanityKit.assertRoomSplit(faces, HDR_INK, 'rail rooms');
+        console.log(`OK: rail rooms (${sanityKit.ROOMS.join(' · ')} — the bare rail in both)`);
+    }
+
+    function assertRailIsTheDarkKit() {
+        const rail = sanityKit.mustFind(document, RAIL, RAIL_CHECK);
+        const drift = driftBeside(rail, `${HDR_CLASS} ${DARK_ROOM}`, HDR_FACE);
+        console.assert(drift.length === 0, `rail rooms: the page's <header> is the bare ${DARK_ROOM} kit beside it — differs on ${drift.join(', ')}`);
+    }
+
+    function checkSwitchRooms() {
+        const seats = document.querySelectorAll(SEAT_SELECTOR);
+        console.assert(seats.length === SEAT_COUNT, `switch rooms: ${SEAT_COUNT} seats ride the nav — read ${seats.length}`);
+        seats.forEach(assertSeatTwin);
+        const faces = sanityKit.roomProbe(sanityKit.FACE_KEBABS, host => [bareKitIn(host, SEAT_KIT), bareKitIn(host, SEAT_KIT)]);
+        sanityKit.assertRoomSplit(faces, SEAT_INK, 'switch rooms');
+        console.log(`OK: switch rooms (${sanityKit.ROOMS.join(' · ')} — the bare seats in both)`);
+    }
+
+    /** @param {Element} seat */
+    function assertSeatTwin(seat) {
+        const drift = driftBeside(seat, SEAT_KIT, sanityKit.FACE_KEBABS);
+        const ink = seat.hasAttribute(CURRENT) ? SEAT_INK : []; // only the current seat may wear its own ink
+        console.assert(drift.every(prop => ink.includes(prop)),
+            `switch rooms: ${seatView(seat)} is the bare kit beside it — differs on ${drift.join(', ')}`);
+    }
+
+    /** @param {Element} seat @returns {string} */
+    function seatView(seat) {
+        const view = seat.getAttribute('data-view');
+        if (view === null) throw new Error('switch rooms: a seat carries no data-view — the nav names every destination');
+        return view;
+    }
+
     // ── deck sanity: chrome outside the wipe zone; toggle state; URL round-trip ──
     function checkSearchChromeOutsideList() {
         const savedItems = items, savedQuery = query;
@@ -1004,7 +1389,7 @@ Press / to focus · Esc to clear`;
                 ? Promise.reject(new Error('network down'))
                 : Promise.resolve({ ok: true, text: () => Promise.resolve(JSON.stringify({ instances: [], items: [] })) });
         }));
-        const chip = $('refreshCountdown');
+        const chip = $('ntf-refreshCountdown');
         const digits = chip instanceof HTMLButtonElement ? chip.querySelector('.countdown-chip-digits') : null;
         if (!(chip instanceof HTMLButtonElement) || !(digits instanceof HTMLElement)) throw new Error('notifications sanity: chip markup missing');
         let tickFn = /** @type {() => void} */ (() => {});
@@ -1034,13 +1419,88 @@ Press / to focus · Esc to clear`;
         console.log('OK: checkCountdownChip');
     }
 
-    if (ISOLATED_RUN) runSanityChecks();
-    else {
+    const checkViewSwitch = viewSwitchKit.mount();
+
+    const SANITY_CHECKS = [
+        checkCountdownChip, checkDeepLink, checkPromptClamp, checkOpenMarksRead, checkScopedInstances,
+        checkBadgeWiring, checkFleetSeatWiring, checkHeroLayout, checkTimeWiring, checkFilterMatch,
+        checkFilterHighlight, checkFilterRender, checkRailMount, checkDeckFollowsRail, checkRailSheetOrder,
+        checkRailLadder, checkRailRooms, checkSwitchRooms,
+        checkSeatIds, checkRoomScope, checkKitsFollowTheRoom, checkColumnMeasure, checkRailSeatSize,
+        checkSearchChromeOutsideList, checkSearchToggleState, checkUrlState, checkViewSwitch,
+    ];
+
+    // MARK: the door
+    const SEAT_LABEL = 'sanity';
+    const CHIP_REST_CLASSES = ['is-failed', 'is-refreshing', 'warning', 'paused'];
+    const CHIP_TICK_PROP = '--t';
+    const CHIP_IDLE_DIGITS = '--';
+    const CHIP_IDLE_TICK = '0';
+
+    /** @param {DoorState} state */
+    function restSanityChrome(state) {
+        console.assert(typeof state.chipTitle === 'string', 'sanity: a rest state carries the chip title — the chip would print undefined');
+        restChip(state);
+        restPollingSeats();
+        restListChrome();
+    }
+
+    /** @param {DoorState} state */
+    function restChip(state) {
+        const chip = sanityKit.mustFind(document, '#ntf-refreshCountdown', SEAT_LABEL);
+        if (!(chip instanceof HTMLButtonElement)) throw new Error('sanity: #ntf-refreshCountdown is a <button> — the chip kit binds its title and aria there');
+        chip.title = state.chipTitle;
+        chip.setAttribute('aria-label', state.chipTitle);
+        chip.classList.remove(...CHIP_REST_CLASSES);
+        chip.style.setProperty(CHIP_TICK_PROP, CHIP_IDLE_TICK);
+        chipDigits(chip).textContent = CHIP_IDLE_DIGITS;
+    }
+
+    function restPollingSeats() {
+        sanityKit.mustFind(document, '#ntf-running-badge', SEAT_LABEL).hidden = true;
+        sanityKit.mustFind(document, '#ntf-running-timer', SEAT_LABEL).hidden = true;
+    }
+
+    function restListChrome() {
+        items = [];
+        renderHeader();
+        renderScope();
+        restDeck();
+    }
+
+    function restDeck() {
+        const input = sanityKit.mustFind(document, '#filter-input', SEAT_LABEL);
+        if (!(input instanceof HTMLInputElement)) throw new Error('sanity: #filter-input is an <input> — the door clears its value');
+        input.value = '';
+        input.disabled = false;
+        trimFilter(input);
+        sanityKit.mustFind(document, '#filter-status', SEAT_LABEL).hidden = true;
+        sanityKit.mustFind(document, '#list', SEAT_LABEL).classList.remove('fade-in');
+        setSearchOpen(false);
+    }
+
+    // the suite skips boot(), yet its mocked polls drive refreshRunning → update and feedRunningInstruments → mount — the seats must exist first
+    function mountPollingSeats() {
+        runningBadge = makeRunningBadge();
+        fleetSeatEl = makeFleetSeat();
+    }
+
+    /** @returns {typeof fetch} */
+    function hermeticFetch() {
+        return /** @type {typeof fetch} */ (/** @type {unknown} */ (() => Promise.resolve({
+            ok: true, status: HTTP_OK, text: async () => JSON.stringify({ instances: [], items: [] })
+        })));
+    }
+
+    function boot() {
         paintLoading();
         renderScope(); seedFilterFromUrl(); bindFilter();
         countdownChip = bindCountdownChip();
-        runningBadge = makeRunningBadge(); // before load() — refreshRunning already feeds it
-        fleetSeatEl = makeFleetSeat(); // same order, same reason — the seat rides the badge's poll
+        mountPollingSeats(); // before load() — refreshRunning already feeds the badge; the seat rides its poll
         load();
     }
+
+    const DOOR_SPEC = { seat: '#list', rest: restSanityChrome, stub: hermeticFetch, checks: SANITY_CHECKS, settle: mountPollingSeats };
+
+    if (sanityDoorOpen) sanityKit.door(DOOR_SPEC); else boot();
 })();

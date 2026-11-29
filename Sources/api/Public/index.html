@@ -7,7 +7,7 @@
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
         <link
-            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
             rel="stylesheet"
         />
         <link rel="stylesheet" href="runningbadge.css" />
@@ -16,13 +16,15 @@
         <link rel="stylesheet" href="runtimer.css" />
         <link rel="stylesheet" href="button.css" />
         <link rel="stylesheet" href="cell.css" />
+        <link rel="stylesheet" href="header.css" />
+        <link rel="stylesheet" href="viewswitch.css" />
         <link rel="stylesheet" href="styles.css" />
         <link rel="stylesheet" href="countdown.css" />
         <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     </head>
     <body>
-        <header class="toolbar">
-            <div class="toolbar-left">
+        <header class="hdr">
+            <div class="hdr-left">
                 <button type="button" class="countdown-chip" id="refreshBtn" aria-label="Refresh now" title="Refresh now · auto-refreshes every 30s">
                     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                         <path
@@ -60,30 +62,6 @@
                         <span class="btn-glyph">🇫🇷</span>
                     </button>
                 </div>
-                <a
-                    id="notif-badge"
-                    class="notif-badge"
-                    href="/notifications.html"
-                    target="_blank"
-                    rel="noopener"
-                    aria-label="Notifications"
-                >
-                    <svg
-                        viewBox="0 0 24 24"
-                        width="16"
-                        height="16"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                    >
-                        <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9" />
-                        <path d="M13.73 21a2 2 0 01-3.46 0" />
-                    </svg>
-                    <span id="notif-count" class="notif-count" aria-live="polite">0</span>
-                </a>
                 <span id="running-timer" class="rt is-idle" title="no active run"><span class="rt-dot" aria-hidden="true"></span><span class="rt-digits">–</span></span>
                 <span
                     id="running-badge"
@@ -109,17 +87,25 @@
                 </span>
                 <span id="ideas-engine-btn" class="idea-lever" hidden></span>
             </div>
-            <div class="toolbar-center"></div>
-            <div class="toolbar-right">
-                <span class="app-title">openloop</span>
-                <a
-                    href="https://svenai.com"
-                    class="app-subtitle"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    >so dreamers can dream</a
-                >
-                <span class="app-version">version 1.0</span>
+            <div class="hdr-center">
+                <nav class="view-switch" aria-label="Views">
+                    <a class="btn" data-view="ideas" href="ideas.html">Ideas</a>
+                    <a class="btn" data-view="index" href="index.html" aria-current="page">Projects</a>
+                    <a class="btn" data-view="notifications" href="notifications.html">Notifications<span class="vs-count" hidden aria-hidden="true"></span></a>
+                </nav>
+            </div>
+            <div class="hdr-right">
+                <div class="app-brand">
+                    <span class="app-title">openloop</span>
+                    <a
+                        href="https://svenai.com"
+                        class="app-subtitle"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        >so dreamers can dream</a
+                    >
+                    <span class="app-version">version 1.0</span>
+                </div>
             </div>
         </header>
         <div class="container">
@@ -170,6 +156,8 @@
         <script src="placeholder.js"></script>
         <script src="idealever.js"></script>
         <script src="runningbadge.js"></script>
+        <script src="header.js"></script>
+        <script src="viewswitch.js"></script>
         <script src="panel.js"></script>
         <script src="sanity.js"></script>
         <script src="bubble.js"></script>

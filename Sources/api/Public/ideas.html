@@ -7,362 +7,46 @@
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
         <link
-            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
             rel="stylesheet"
         >
+        <link rel="stylesheet" href="button.css">
         <link rel="stylesheet" href="styles.css">
         <link rel="stylesheet" href="countdown.css">
         <link rel="stylesheet" href="beacon.css">
         <link rel="stylesheet" href="idealever.css">
         <link rel="stylesheet" href="placeholder.css">
         <link rel="stylesheet" href="cell.css">
-        <style>
-            .ideas-header {
-                background: var(--bg-secondary);
-                border-bottom: 1px solid var(--border-light);
-                padding: 14px 24px;
-                display: flex;
-                align-items: center;
-                gap: 12px;
-                flex-wrap: wrap;
-            }
-            .ideas-back-link {
-                color: var(--text-muted);
-                text-decoration: none;
-                font-size: 13px;
-                transition: color var(--transition-fast);
-            }
-            .ideas-back-link:hover { color: var(--accent-primary); }
-            .ideas-title {
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                font-size: 14px;
-                font-weight: 600;
-                color: var(--text-primary);
-            }
-            .ideas-title svg { color: #16a34a; }
-            .ideas-header .tag {
-                background: var(--accent-glow);
-                color: var(--accent-primary);
-                padding: 2px 8px;
-                border-radius: var(--radius-sm);
-                font-size: 11px;
-                font-family: var(--font-mono);
-                font-weight: 500;
-            }
-            .ideas-column {
-                max-width: 720px;
-                margin: 0 auto;
-                padding: 24px;
-                display: flex;
-                flex-direction: column;
-                gap: 10px;
-            }
-            .idea-card {
-                padding: 16px 18px;
-                display: flex;
-                flex-direction: column;
-                gap: 10px;
-            }
-            .idea-card-text {
-                font-size: 14px;
-                color: var(--text-primary);
-                white-space: pre-wrap;
-                overflow-wrap: break-word;
-            }
-            .idea-card-meta {
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                gap: 10px;
-                flex-wrap: wrap;
-            }
-            .idea-card-meta-left {
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                flex-wrap: wrap;
-            }
-            .idea-card-wf {
-                font-family: var(--font-mono);
-                font-size: 11px;
-                color: var(--accent-primary);
-                background: var(--accent-glow);
-                border-radius: var(--radius-full);
-                padding: 3px 10px;
-            }
-            .idea-card-project {
-                font-family: var(--font-mono);
-                font-size: 11px;
-                color: var(--text-muted);
-                background: var(--bg-tertiary);
-                border: 1px solid var(--border-light);
-                border-radius: var(--radius-full);
-                padding: 3px 10px;
-            }
-            .idea-card[data-highlight] .idea-card-project {
-                color: var(--accent-primary);
-                background: var(--accent-glow);
-                border-color: rgba(124, 92, 255, 0.25);
-            }
-            .idea-card-date {
-                font-family: var(--font-mono);
-                font-size: 11px;
-                color: var(--text-faint);
-            }
-            /* subtask strip */
-            .idea-step-strip {
-                background: var(--bg-secondary);
-                border: 1px solid var(--border-medium); /* --border-light vanishes on white paper */
-                border-radius: var(--radius-sm);
-                padding: 10px 12px;
-                display: flex;
-                flex-direction: column;
-                gap: 4px;
-                animation: strip-in var(--transition-fast);
-            }
-            .idea-step-strip--executing { border-color: rgba(34, 197, 94, 0.28); }
-            .idea-step-strip--deciding {
-                border-style: dashed;
-                border-color: rgba(180, 83, 9, 0.45);
-            }
-            .idea-step-strip-label {
-                font-family: var(--font-mono);
-                font-size: 10px;
-                text-transform: uppercase;
-                letter-spacing: 0.04em;
-                color: var(--text-muted); /* AA on paper: 4.9:1 */
-            }
-            .idea-step-strip--executing .idea-step-strip-label { color: #15803d; /* green-700 on white = 5.0:1 */ }
-            .idea-step-strip--deciding .idea-step-strip-label { color: #b45309; /* amber-800 on white = 5.7:1; amber-700 misses AA at this size */ }
-            .idea-step-strip-body {
-                font-size: 13px;
-                color: var(--text-secondary); /* 8.5:1 on paper */
-                white-space: pre-wrap;
-                overflow-wrap: break-word;
-            }
-            .idea-step-strip--executing .idea-step-strip-body { color: var(--text-primary); }
-            .idea-step-strip--deciding .idea-step-strip-body { color: var(--text-secondary); font-style: italic; }
-            .idea-step-outcome, .idea-trail-outcome {
-                font-size: 11px;
-                color: var(--text-muted);
-                white-space: pre-wrap;
-                overflow-wrap: break-word;
-                display: block;
-                margin-top: 2px;
-            }
-            @keyframes strip-in { from { opacity: 0; transform: translateY(2px); } }
-            .idea-step-strip--failed { border-color: var(--danger-border-rest); background: var(--danger-fill-rest); }
-            .idea-step-strip--failed .idea-step-strip-label { color: var(--danger-text); }
-            .idea-step-strip--failed .idea-step-strip-body { color: var(--danger-text); }
-            .idea-trail-row--failed {
-                background: var(--danger-fill-rest);
-                border-color: var(--danger-border-rest);
-                border-left: 2px solid var(--danger-text);
-            }
-            .idea-trail-row--failed .idea-trail-idx,
-            .idea-trail-row--failed .idea-trail-text { color: var(--danger-text); }
-            .idea-trail-failed-mark {
-                font-family: var(--font-mono);
-                color: var(--danger-text);
-                margin-right: 4px;
-            }
-            /* the trail */
-            .idea-steps-toggle {
-                font-family: var(--font-mono);
-                font-size: 11px;
-                color: var(--text-secondary); /* 7.3–8.5:1 on every lane background — muted misses AA on tinted lanes */
-                background: none;
-                border: none;
-                padding: 2px 4px;
-                cursor: pointer;
-                display: inline-flex;
-                align-items: center;
-                gap: 4px;
-            }
-            .idea-steps-toggle:hover { color: var(--accent-primary); }
-            .idea-steps-toggle:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; border-radius: var(--radius-sm); }
-            .idea-steps-toggle .chev { transition: transform var(--transition-fast); }
-            .idea-steps-toggle[aria-expanded="true"] .chev { transform: rotate(180deg); }
-            .idea-trail {
-                border-top: 1px solid var(--border-light);
-                margin-top: 2px;
-                padding-top: 10px;
-                display: flex;
-                flex-direction: column;
-                gap: 6px;
-            }
-            .idea-trail-row {
-                background: var(--bg-tertiary);
-                border: 1px solid var(--border-light);
-                border-radius: var(--radius-sm);
-                padding: 8px 12px;
-                display: flex;
-                gap: 10px;
-                align-items: baseline;
-            }
-            .idea-trail-idx {
-                font-family: var(--font-mono);
-                font-size: 11px;
-                color: var(--text-muted);
-                min-width: 3ch;
-                text-align: right;
-                flex-shrink: 0;
-            }
-            .idea-trail-text {
-                font-size: 13px;
-                color: var(--text-secondary);
-                white-space: pre-wrap;
-                overflow-wrap: break-word;
-            }
-            @media (prefers-reduced-motion: reduce) {
-                .idea-step-strip { animation: none; }
-                .idea-steps-toggle .chev { transition: none; }
-            }
-            /* lanes */
-            .idea-card--next {
-                background: var(--accent-glow);
-                border-left: 2px solid var(--accent-primary);
-            }
-            .idea-card--current {
-                --beacon-rest: 0 4px 20px color-mix(in srgb, var(--beacon-ink) 10%, transparent);
-                background: color-mix(in srgb, var(--beacon-ink) 15%, transparent);
-                border-color: color-mix(in srgb, var(--beacon-ink) 50%, transparent);
-                border-left: 2px solid var(--beacon-ink);
-                box-shadow: var(--beacon-rest);
-            }
-            .idea-card--paused {
-                background: var(--bg-tertiary);
-            }
-            .idea-card--paused .idea-card-text { color: var(--text-muted); }
-            /* the finished shelf — the deep --accent-green, deliberately NOT the live claim's #22c55e:
-               bright + pulsing = working, deep + still = done */
-            .idea-card--done {
-                background: rgba(22, 163, 74, 0.06);
-                border-color: rgba(22, 163, 74, 0.30);
-                border-left: 2px solid var(--accent-green);
-            }
-            .idea-card--done .idea-card-text { color: var(--text-secondary); } /* finished ≠ dimmed: the shelf is the good news */
-            .idea-slot-badge {
-                font-family: var(--font-mono);
-                font-size: 10px;
-                text-transform: uppercase;
-                letter-spacing: 0.04em;
-                border-radius: var(--radius-full);
-                padding: 3px 10px;
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                white-space: nowrap;
-            }
-            .idea-slot-badge--next {
-                color: var(--accent-primary);
-                background: var(--accent-glow);
-                border: 1px solid rgba(124, 92, 255, 0.25);
-            }
-            .idea-slot-badge--running {
-                color: #15803d; /* green-700 — AA on the green wash, styles.css */
-                background: rgba(34, 197, 94, 0.08);
-                border: 1px solid rgba(34, 197, 94, 0.35);
-            }
-            .idea-slot-badge--running .status-dot.online { animation: pulse 2s infinite; } /* styles.css keyframes */
-            .idea-slot-badge--paused {
-                color: var(--text-muted);
-                background: var(--bg-secondary);
-                border: 1px solid var(--border-light);
-            }
-            .idea-slot-badge--done {
-                color: #15803d; /* green-700 — AA on the done wash, same figure as --running */
-                background: rgba(22, 163, 74, 0.10);
-                border: 1px solid rgba(22, 163, 74, 0.35);
-            }
-            .idea-slot-badge--held {
-                color: var(--lever-held-ink);
-                background: color-mix(in srgb, var(--lever-held-ink) 8%, transparent);
-                border: 1px solid color-mix(in srgb, var(--lever-held-ink) 45%, transparent);
-            }
-            .idea-card--held .idea-card-text { color: var(--text-muted); }
-            .idea-seat-idle {
-                border: 1px dashed var(--border-medium);
-                border-radius: var(--radius-md);
-                color: var(--text-muted);
-                font-size: 13px;
-                text-align: center;
-                padding: 18px 20px;
-            }
-            .idea-none-queued {
-                text-align: center;
-                color: var(--text-muted);
-                font-size: 13px;
-            }
-            .idea-lane-caption {
-                text-align: center;
-                font-family: var(--font-mono);
-                font-size: 10px;
-                text-transform: uppercase;
-                letter-spacing: 0.04em;
-                color: var(--text-faint);
-            }
-            .idea-paused-divider {
-                margin-top: 14px;
-                border-top: 1px solid var(--border-light);
-                padding-top: 14px;
-            }
-            .idea-paused-cards {
-                margin-top: 10px;
-                display: flex;
-                flex-direction: column;
-                gap: 10px;
-            }
-            /* the finished shelf rides the paused section's own geometry — one divider grammar, two lanes */
-            .idea-done-divider {
-                margin-top: 14px;
-                border-top: 1px solid var(--border-light);
-                padding-top: 14px;
-            }
-            .idea-done-cards {
-                margin-top: 10px;
-                display: flex;
-                flex-direction: column;
-                gap: 10px;
-            }
-            @media (prefers-reduced-motion: reduce) {
-                .idea-slot-badge--running .status-dot.online { animation: none; }
-            }
-            .ideas-header .countdown-chip {
-                margin-left: auto;
-            }
-            /* the .ideas-empty* / .ideas-error* families live in the shared placeholder kit (placeholder.css) */
-            .ideas-stage2 {
-                font-size: 12px;
-                font-style: italic;
-                color: var(--text-faint);
-                text-align: center;
-                margin-top: 6px;
-            }
-            @media (max-width: 768px) {
-                .ideas-column { padding: 16px; }
-                .idea-card-meta { flex-direction: column; align-items: flex-start; }
-                .idea-steps-toggle { min-height: 44px; min-width: 44px; justify-content: center; } /* the 44px hit-area contract — not a lever, kit rule does not apply */
-            }
-        </style>
+        <link rel="stylesheet" href="header.css">
+        <link rel="stylesheet" href="viewswitch.css">
+        <link rel="stylesheet" href="ideas.css">
     </head>
     <body>
-        <div class="ideas-header">
-            <a class="ideas-back-link" href="/">← Instances</a>
-            <span class="ideas-title">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg>
-                Ideas
-            </span>
-            <span class="tag" id="queueTag" aria-live="polite"></span>
-            <span id="engineBtn" class="idea-lever" hidden></span>
-            <!-- the poll clock — digits aria-hidden: a per-second value must never sit in a live region (#queueTag next door is one) -->
-            <button type="button" class="countdown-chip" id="refreshCountdown" aria-label="Refresh now" title="Refresh now · auto-refreshes every 30s">
-                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
-                <span class="countdown-chip-digits" aria-hidden="true">--</span>
-            </button>
-        </div>
+        <header class="hdr">
+            <div class="hdr-left">
+                <a class="ideas-back-link" href="/">← Instances</a>
+                <span class="ideas-title">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg>
+                    Ideas
+                </span>
+                <span class="ideas-queue-tag" id="queueTag" aria-live="polite"></span>
+            </div>
+            <div class="hdr-center">
+                <nav class="view-switch" aria-label="Views">
+                    <a class="btn" data-view="ideas" href="ideas.html" aria-current="page">Ideas</a>
+                    <a class="btn" data-view="index" href="index.html">Projects</a>
+                    <a class="btn" data-view="notifications" href="notifications.html">Notifications<span class="vs-count" hidden aria-hidden="true"></span></a>
+                </nav>
+            </div>
+            <div class="hdr-right">
+                <span id="engineBtn" class="idea-lever" hidden></span>
+                <!-- the poll clock — digits aria-hidden: a per-second value must never sit in a live region (#queueTag next door is one) -->
+                <button type="button" class="countdown-chip" id="refreshCountdown" aria-label="Refresh now" title="Refresh now · auto-refreshes every 30s">
+                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+                    <span class="countdown-chip-digits" aria-hidden="true">--</span>
+                </button>
+            </div>
+        </header>
         <!-- the loading pose mounts here at boot (placeholder.js) -->
         <main class="ideas-column" id="ideasList"></main>
         <!-- the ?sanity=1 suite's mirror — scripts/agent/_check_live.sh reads it from a --dump-dom -->
@@ -374,6 +58,9 @@
         <script src="panel.js"></script>
         <script src="sanity.js"></script>
         <script src="idealever.js"></script>
+        <script src="header.js"></script>
+        <script src="runningbadge.js"></script>
+        <script src="viewswitch.js"></script>
         <script src="ideas.js"></script>
     </body>
 </html>

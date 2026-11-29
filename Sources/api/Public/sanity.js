@@ -1,7 +1,8 @@
 (function () {
     'use strict';
 
-    /** @typedef {() => (void | Promise<void>)} CheckList */
+    /** @typedef {(() => void | Promise<void>)[]} CheckList */
+    /** @typedef {() => void | Promise<void>} Suite */
     /** @typedef {{ isMobileWidth: () => boolean, MOBILE_BP: number }} PanelKit */
     /** @typedef {{ selectorText?: string, style?: CSSStyleDeclaration | null }} SheetRule */
     /** @typedef {'phone' | 'desktop'} WidthMode */
@@ -10,7 +11,12 @@
     /** @typedef {Record<string, string>} Readings */
     /** @typedef {{ canvas: string, nodes: Readings[] }} RoomFace */
     /** @typedef {Record<Room, RoomFace>} RoomFaces */
-    /** @typedef {{ run: typeof run, verdictOf: typeof verdictOf, checkViewport: typeof checkViewport, mode: typeof mode, faceProps: typeof faceProps, mustFind: typeof mustFind, roomProbe: typeof roomProbe, assertRoomSplit: typeof assertRoomSplit, assertCardReads: typeof assertCardReads, assertLightPinTwin: typeof assertLightPinTwin, FACE_KEBABS: string[], FACE_PROPS: string[], ROOMS: Room[] }} SanityGlobal */
+    /** @typedef {'running' | 'pass' | 'fail'} DoorKey */
+    /** @typedef {{ key: DoorKey, pose: DoorPose['pose'], title: string, chipTitle: string }} DoorState */
+    /** @typedef {{ pose: 'loading' | 'empty' | 'fail', title: string, hints?: string[], cadence?: string, msg?: string }} DoorPose */
+    /** @typedef {{ html: (pose: DoorPose) => string }} DoorKit */
+    /** @typedef {{ seat: string, rest: (state: DoorState) => void, stub: () => typeof fetch, checks: CheckList, settle?: () => void | Promise<void> }} DoorSpec */
+    /** @typedef {{ run: typeof run, checkViewport: typeof checkViewport, mode: typeof mode, MOBILE_BP: number, door: typeof door, faceProps: typeof faceProps, mustFind: typeof mustFind, roomProbe: typeof roomProbe, assertRoomSplit: typeof assertRoomSplit, assertCardReads: typeof assertCardReads, assertLightPinTwin: typeof assertLightPinTwin, FACE_KEBABS: string[], FACE_PROPS: string[], ROOMS: Room[] }} SanityGlobal */
 
     const MIRROR_ID = 'sanity';
     const FAIL_PREFIX = 'FAIL ';
@@ -66,20 +72,21 @@
         throw new Error(`${check}: ${selector} is missing — the markup drifted from the suite`);
     }
 
-    /** @param {CheckList} checks @param {() => typeof fetch} makeStub */
-    async function run(checks, makeStub) {
-        if (typeof makeStub !== 'function') throw new Error('sanity: run(checks, makeStub) — the hermetic fetch stub is required wiring, not an optional skin');
+    /** @param {Suite} suite @param {() => typeof fetch} makeStub */
+    async function run(suite, makeStub) {
+        if (typeof suite !== 'function') throw new Error('sanity: run(suite, makeStub) — the suite is the function that runs the list');
+        if (typeof makeStub !== 'function') throw new Error('sanity: run(suite, makeStub) — the hermetic fetch stub is required wiring, not an optional skin');
         const realFetch = window.fetch;
         const stub = makeStub();
         if (stub === realFetch) throw new Error('sanity: the fetch stub is the real fetch — a suite that can reach the network is not a suite');
         window.fetch = stub;
-        try { await mirror(checks); } finally { window.fetch = realFetch; }
+        try { await mirror(suite); } finally { window.fetch = realFetch; }
     }
 
-    /** @param {CheckList} checks */
-    function mirror(checks) {
+    /** @param {Suite} suite */
+    function mirror(suite) {
         const sink = makeSink();
-        return Promise.resolve().then(() => checks()).then(sink.verdict).finally(sink.done);
+        return Promise.resolve().then(() => suite()).then(sink.verdict).finally(sink.done);
     }
 
     function makeSink() {
@@ -207,19 +214,19 @@
         try { return readFace(kit, props); } finally { host.remove(); }
     }
 
-    /** @param {RoomFaces} faces @param {string[]} ink */
-    function assertRoomSplit(faces, ink) {
+    /** @param {RoomFaces} faces @param {string[]} ink @param {string} what */
+    function assertRoomSplit(faces, ink, what) {
         const light = faces[LIGHT].nodes, dark = faces[DARK].nodes;
         const answered = light.length > BARE_KIT && dark.length > BARE_KIT;
-        console.assert(answered, `cell rooms: the probe answered a bare kit per room — got ${light.length}/${dark.length} node(s)`);
+        console.assert(answered, `${what}: the probe answered a bare kit per room — got ${light.length}/${dark.length} node(s)`);
         if (!answered) return;
         const inLight = light[BARE_KIT], inDark = dark[BARE_KIT];
         const flat = Object.keys(inLight).filter(prop => inLight[prop] === inDark[prop]);
         const moved = Object.keys(inLight).filter(prop => inLight[prop] !== inDark[prop] && !ink.includes(prop));
-        console.assert(ink.length > 0, 'cell rooms: the ink list is empty — nothing would be asked to re-ink');
-        console.assert(ink.every(prop => prop in inLight), `cell rooms: the ink list names a prop the probe never read — ${ink.filter(prop => !(prop in inLight)).join(', ')}`);
-        console.assert(ink.every(prop => !flat.includes(prop)), `cell rooms: the dark room does not re-ink ${ink.filter(prop => flat.includes(prop)).join(', ')} — light ink on a dark ground`);
-        console.assert(moved.length === 0, `cell rooms: geometry moved between rooms — ${moved.join(', ')}`);
+        console.assert(ink.length > 0, `${what}: the ink list is empty — nothing would be asked to re-ink`);
+        console.assert(ink.every(prop => prop in inLight), `${what}: the ink list names a prop the probe never read — ${ink.filter(prop => !(prop in inLight)).join(', ')}`);
+        console.assert(ink.every(prop => !flat.includes(prop)), `${what}: the dark room does not re-ink ${ink.filter(prop => flat.includes(prop)).join(', ')} — light ink on a dark ground`);
+        console.assert(moved.length === 0, `${what}: geometry moved between rooms — ${moved.join(', ')}`);
     }
 
     /** @param {RoomFaces} faces @param {string} what */
@@ -239,17 +246,332 @@
         console.assert(seat['box-shadow'] !== 'none', `cell rooms: the ${what} sits flat in the ${room} room — no contact shadow`);
     }
 
-    /** @param {string} kitClass @param {string[]} props */
-    function assertLightPinTwin(kitClass, props) {
+    /** @param {string} kitClass @param {string[]} props @param {string} what */
+    function assertLightPinTwin(kitClass, props, what) {
         const pinned = kitFaceIn(roomClass(LIGHT), kitClass, props), page = kitFaceIn(NO_ROOM, kitClass, props);
         const drift = props.filter(prop => pinned[prop].trim() !== page[prop].trim());
-        console.assert(drift.length === 0, `cell rooms: the .room-light pin is the page :root's twin — differs on ${drift.join(', ')}`);
+        console.assert(drift.length === 0, `${what}: the .room-light pin is the page :root's twin — differs on ${drift.join(', ')}`);
     }
+
+    // MARK: the door — one face for every suite: the pose lands in the page's own seat, the verdict is read from the mirror
+    const DOOR = 'door';
+    const DOOR_CARD = '.placeholder';
+    const APP_NAME = 'openloop';
+    const DOOR_HINT = 'Hermetic — no network.';
+    const DOOR_CHIP_TITLE = 'Self-check — no polling';
+    const THREW_PREFIX = 'The suite threw — '; // the settle, the viewport probe or a check — the opening is one suite
+    /** @type {DoorState} */
+    const RUNNING = Object.freeze({ key: 'running', pose: 'loading', title: 'Self-check', chipTitle: DOOR_CHIP_TITLE });
+    // TODO(kit): rest the ring on pass — the stillness is the verdict; placeholder.css needs a resting state for its loading pose.
+    /** @type {DoorState} */
+    const PASSED = Object.freeze({ key: 'pass', pose: 'loading', title: 'All checks passed', chipTitle: DOOR_CHIP_TITLE });
+    /** @type {DoorState} */
+    const FAILED = Object.freeze({ key: 'fail', pose: 'fail', title: 'Self-check failed', chipTitle: DOOR_CHIP_TITLE });
+
+    /** @param {DoorSpec} spec @returns {Promise<void>} */
+    async function door(spec) {
+        requireSlots(spec);
+        paintDoor(spec, RUNNING);
+        // TODO(ux): force one paint before the checks — measured trap: the gate's virtual clock yields two rAF frames per load, so nextPaint() here hangs every page
+        try { await run(() => opening(spec), spec.stub); }
+        catch (error) { paintDoor(spec, FAILED, `${THREW_PREFIX}${messageOf(error)}`); throw error; }
+        settleDoor(spec);
+    }
+
+    /** @param {DoorSpec} spec */
+    async function opening(spec) {
+        await spec.settle?.();
+        checkViewport();
+        for (const check of spec.checks) await check();
+    }
+
+    /** @param {DoorSpec} spec */
+    function requireSlots(spec) {
+        if (!spec || typeof spec.seat !== 'string' || !spec.seat) throw new Error('door: seat is a selector string — the pose needs a place to land');
+        if (typeof spec.rest !== 'function') throw new Error('door: rest(state) is required wiring — a page settles its own chrome, never the harness');
+        if (typeof spec.stub !== 'function') throw new Error('door: stub() is the hermetic fetch factory — a suite that can reach the network is not a suite');
+        if (spec.settle !== undefined && typeof spec.settle !== 'function') throw new Error('door: settle() is an optional one-shot mount — a non-function there is a typo, never a settle');
+        requireChecks(spec.checks);
+    }
+
+    /** @param {CheckList} list */
+    function requireChecks(list) {
+        if (!Array.isArray(list)) throw new Error(`door: checks is the suite's list — read ${typeof list}`);
+        const wound = list.findIndex(check => typeof check !== 'function');
+        if (wound !== -1) throw new Error(`door: checks[${wound}] is not a function — a typo in the page's list, never a running suite`);
+        if (list.length === 0) throw new Error('door: checks is empty — an empty suite proves nothing, never a green verdict');
+    }
+
+    /** @param {DoorSpec} spec @param {DoorState} state @param {string} [reason] */
+    function paintDoor(spec, state, reason) {
+        spec.rest(state);
+        const seat = mustFind(document, spec.seat, DOOR);
+        const html = poseOf(state, reason);
+        console.assert(typeof html === 'string' && html !== '', 'door: the placeholder kit paints markup, never nothing');
+        document.title = `${state.title} · ${APP_NAME}`;
+        seat.innerHTML = html;
+        mustFind(seat, DOOR_CARD, DOOR);
+    }
+
+    /** the state names its own pose; an absent reason paints no message (the kit's rule, not a second one here)
+     * @param {DoorState} state @param {string} [reason] @returns {string} */
+    function poseOf(state, reason) {
+        console.assert(state.key !== 'fail' || typeof reason === 'string', 'door: the fail pose carries a reason');
+        const cadence = `sanity · ${window.innerWidth}px · ${mode()}`;
+        return kitAtPaint().html({ pose: state.pose, title: state.title, hints: [DOOR_HINT], cadence, msg: reason });
+    }
+
+    /** @param {string} what @returns {string} */
+    function mirrorText(what) {
+        const text = mustFind(document, `#${MIRROR_ID}`, what).textContent;
+        if (text === null) throw new Error(`door: #${MIRROR_ID} carries no text — the mirror never wrote, so there is no verdict to read`);
+        return text;
+    }
+
+    /** @param {DoorSpec} spec */
+    function settleDoor(spec) {
+        const verdict = verdictOf(mirrorText(DOOR));
+        if (verdict.passed) { paintDoor(spec, PASSED); return; }
+        paintDoor(spec, FAILED, verdict.reason);
+    }
+
+    /** workflow-log.html loads placeholder.js after sanity.js, so the kit is read at paint time, never at load
+     * @returns {DoorKit} */
+    function kitAtPaint() {
+        const found = /** @type {Window & { OpenLoopPlaceholder?: DoorKit }} */ (/** @type {unknown} */ (window)).OpenLoopPlaceholder;
+        if (!found) throw new Error('door: placeholder.js must load before the door paints — the pose is required wiring, not an optional skin');
+        return found;
+    }
+
+    /** @param {unknown} error @returns {string} */
+    function messageOf(error) { return error instanceof Error ? error.message : String(error); }
 
     const w = /** @type {Window & { OpenLoopSanity: SanityGlobal }} */ (/** @type {unknown} */ (window));
     w.OpenLoopSanity = {
-        run, verdictOf, checkViewport, mode, faceProps, mustFind,
+        run, checkViewport, mode, MOBILE_BP: panel.MOBILE_BP, door, faceProps, mustFind,
         roomProbe, assertRoomSplit, assertCardReads, assertLightPinTwin,
         FACE_KEBABS, FACE_PROPS, ROOMS,
     };
+
+    // MARK: sanity checks — flip ISOLATED_RUN_DOOR to true in DevTools, read the OK: lines, flip back; comment out, never delete
+    // TODO(gate): run these on a BARE page (esc.js + placeholder.js + panel.js + sanity.js over <pre id="sanity" hidden>) — on a real page the suite writes the same #sanity mirror these probes read, so the two interleave. No gate runs them yet.
+    const ISOLATED_RUN_DOOR = false;
+    const DOOR_PROBE_ID = 'door-probe';
+    const PROBE_PRE_PAINT = 'pre-paint';
+    const VIEWPORT_OPENING = 'OK: viewport';
+    const DOOR_TITLE_SLOT = '.placeholder-title';
+    const DOOR_MSG_SLOT = '.placeholder-msg';
+    const DOOR_POSE_PREFIX = 'placeholder--';
+    const POSE_EXCERPT = 40;
+    const TRAIL_GLUE = ' → ';
+    const TRAIL_SETTLE_AT = 'settle@';
+    const TRAIL_CHECK_AT = 'check@';
+    const TRAIL_STUB = 'stub';
+    /** @typedef {{ checks: unknown, wound: string }} BadList */
+    /** @type {ReadonlyArray<BadList>} */
+    const BAD_LISTS = [
+        { checks: 'nope', wound: "checks is the suite's list" },
+        { checks: [() => {}, 'nope'], wound: 'checks[1] is not a function' },
+        { checks: [], wound: 'checks is empty' },
+    ];
+    /** @type {string[]} */ const RED_CASES = [];
+    /** @typedef {{ states: string[], seen: string[] }} RestLog */
+    /** @typedef {(cond: boolean, msg: string) => void} OkFn */
+
+    /** @returns {HTMLElement} */
+    function probeSeat() {
+        const seat = document.createElement('div');
+        seat.id = DOOR_PROBE_ID;
+        seat.textContent = PROBE_PRE_PAINT;
+        document.body.appendChild(seat);
+        return seat;
+    }
+
+    /** @returns {RestLog} */
+    function emptyLog() { return { states: [], seen: [] }; }
+
+    /** @param {HTMLElement} seat @param {RestLog} log @param {CheckList} checks @param {() => void | Promise<void>} [settle] @returns {DoorSpec} */
+    function probeSpec(seat, log, checks, settle) {
+        return {
+            seat: `#${seat.id}`, checks, settle,
+            stub: () => /** @type {typeof fetch} */ (/** @type {unknown} */ (() => Promise.resolve({ ok: true }))),
+            rest: state => { log.states.push(state.key); log.seen.push(seat.innerHTML); },
+        };
+    }
+
+    /** @param {string} name @param {(seat: HTMLElement, ok: OkFn) => void | Promise<void>} body */
+    async function probe(name, body) {
+        const seat = probeSeat();
+        /** @type {string[]} */ const fails = [];
+        try {
+            await body(seat, assertInto(fails));
+            if (fails.length > 0) red(name, `${fails.length} assert(s) above`); else console.log(`OK: door ${name}`);
+        } catch (error) { red(name, messageOf(error)); }
+        finally { seat.remove(); }
+    }
+
+    /** @param {string[]} fails @returns {OkFn} */
+    function assertInto(fails) { return (cond, msg) => { if (!cond) fails.push(msg); console.assert(cond, msg); }; }
+
+    /** @param {string} name @param {string} why */
+    function red(name, why) { RED_CASES.push(name); console.assert(false, `FAIL door ${name} — ${why}`); }
+
+    /** @param {HTMLElement} seat @returns {Element} */
+    function cardOf(seat) { return mustFind(seat, DOOR_CARD, DOOR_PROBE_ID); }
+
+    /** @param {HTMLElement} seat @param {string} slot @returns {string} */
+    function textOf(seat, slot) {
+        const text = mustFind(seat, slot, DOOR_PROBE_ID).textContent;
+        if (text === null) throw new Error(`door: ${slot} carries no text — the pose painted nothing to read`);
+        return text;
+    }
+
+    /** @param {Element} card @param {DoorPose['pose']} pose @returns {boolean} */
+    function wears(card, pose) { return card.classList.contains(`${DOOR_POSE_PREFIX}${pose}`); }
+
+    /** @param {() => void | Promise<void>} body @returns {Promise<string>} */
+    async function rejected(body) { try { await body(); return ''; } catch (error) { return messageOf(error); } }
+
+    /** @param {OkFn} ok @param {string} last */
+    function assertMirrorEnds(ok, last) {
+        const mirror = mustFind(document, `#${MIRROR_ID}`, DOOR_PROBE_ID), text = mirrorText(DOOR_PROBE_ID);
+        ok(getComputedStyle(mirror).display === 'none', 'door: the mirror stays hidden — the transcript belongs to the gate, the pose to the human');
+        ok(text.endsWith(last), `door: the mirror ends on '${last}' — read '${text}'`);
+    }
+
+    /** @param {OkFn} ok */
+    function assertMirrorOpensAtViewport(ok) {
+        const text = mirrorText(DOOR_PROBE_ID);
+        ok(text.startsWith(VIEWPORT_OPENING), `door: the viewport line opens the mirror — the gate reads its first line as the banner (read '${text.split('\n')[0]}')`);
+    }
+
+    /** @param {HTMLElement} seat @param {OkFn} ok */
+    function assertPassed(seat, ok) {
+        ok(wears(cardOf(seat), PASSED.pose) && textOf(seat, DOOR_TITLE_SLOT) === PASSED.title,
+            `door pass: the pass pose paints '${PASSED.title}' — read '${textOf(seat, DOOR_TITLE_SLOT)}'`);
+        ok(document.title === `${PASSED.title} · ${APP_NAME}`, `door pass: the tab title reads the verdict — got '${document.title}'`);
+        assertMirrorOpensAtViewport(ok);
+    }
+
+    /** @param {OkFn} ok @param {() => void | Promise<void>} body @param {string} needle @param {string} claim */
+    async function assertNamed(ok, body, needle, claim) {
+        const thrown = await rejected(body);
+        ok(thrown.includes(needle), `${claim} — got '${thrown}'`);
+    }
+
+    /** @param {OkFn} ok @param {DoorSpec} spec @param {ReadonlyArray<BadList>} cases */
+    async function assertEachNamed(ok, spec, cases) {
+        for (const { checks, wound } of cases) await assertNamed(ok, () => door({ ...spec, checks: /** @type {CheckList} */ (checks) }), wound, 'door list: the wound is named');
+    }
+
+    /** @param {OkFn} ok @param {HTMLElement} seat @param {string} thrown @param {string} wound */
+    function assertThrew(ok, seat, thrown, wound) {
+        ok(thrown.includes(wound), `door: the door rethrows the wound verbatim — got '${thrown}'`);
+        ok(wears(cardOf(seat), FAILED.pose) && textOf(seat, DOOR_MSG_SLOT) === `${THREW_PREFIX}${wound}`,
+            `door: the fail pose carries the thrown message — read '${textOf(seat, DOOR_MSG_SLOT)}'`);
+        const verdict = verdictOf(mirrorText(DOOR_PROBE_ID));
+        ok(!verdict.passed && verdict.reason === NO_VERDICT, 'door: a throw on the way leaves no verdict line — it reads NO_VERDICT, never a false green');
+    }
+
+    async function checkPass() {
+        await probe('pass', async (seat, ok) => {
+            const log = emptyLog();
+            await door(probeSpec(seat, log, [() => {}]));
+            assertPassed(seat, ok);
+            ok(log.states.join() === `${RUNNING.key},${PASSED.key}`, `door pass: rest settles running then pass — got '${log.states.join()}'`);
+            assertMirrorEnds(ok, PASS_VERDICT);
+        });
+    }
+
+    async function checkFail() {
+        await probe('fail', async (seat, ok) => {
+            await door(probeSpec(seat, emptyLog(), [() => console.assert(false, 'probe wound')]));
+            ok(wears(cardOf(seat), FAILED.pose) && textOf(seat, DOOR_TITLE_SLOT) === FAILED.title,
+                `door fail: a red mirror paints '${FAILED.title}' — read '${textOf(seat, DOOR_TITLE_SLOT)}'`);
+            ok(textOf(seat, DOOR_MSG_SLOT) === `${FAIL_PREFIX}probe wound`,
+                `door fail: the msg is the mirror's own FAIL line, verbatim — read '${textOf(seat, DOOR_MSG_SLOT)}'`);
+            assertMirrorEnds(ok, FAIL_VERDICT);
+        });
+    }
+
+    async function checkThrow() {
+        await probe('throw', async (seat, ok) => {
+            const thrown = await rejected(() => door(probeSpec(seat, emptyLog(), [() => { throw new Error('probe throw'); }])));
+            assertThrew(ok, seat, thrown, 'probe throw');
+        });
+    }
+
+    async function checkSlots() {
+        await probe('slots', async (seat, ok) => {
+            const spec = probeSpec(seat, emptyLog(), [() => {}]);
+            await assertNamed(ok, () => door(/** @type {any} */ ({})), 'seat is a selector', 'door slots: an empty spec names the missing seat');
+            await assertNamed(ok, () => door({ ...spec, seat: '#nope' }), '#nope', 'door slots: a missing seat names its selector');
+            await assertNamed(ok, () => door({ ...spec, rest: /** @type {any} */ (undefined) }), 'rest(state)', 'door slots: a missing rest is named');
+            await assertNamed(ok, () => door({ ...spec, settle: /** @type {any} */ ('nope') }), 'settle()', 'door slots: a bad settle is named');
+            ok(seat.innerHTML === PROBE_PRE_PAINT, 'door slots: nothing is painted before the throw');
+        });
+    }
+
+    async function checkOrder() {
+        await probe('order', async (seat, ok) => {
+            const log = emptyLog();
+            await door(probeSpec(seat, log, [() => {}]));
+            ok(log.seen[0] === PROBE_PRE_PAINT, `door order: the first rest ran before the first pose — read '${log.seen[0]}'`);
+            ok(log.states[1] === PASSED.key && !log.seen[1].includes(PASSED.title),
+                `door order: the second rest ran before the pass pose landed — read '${log.seen[1].slice(0, POSE_EXCERPT)}'`);
+        });
+    }
+
+    async function checkList() {
+        await probe('list', async (seat, ok) => {
+            await assertEachNamed(ok, probeSpec(seat, emptyLog(), [() => {}]), BAD_LISTS);
+            ok(seat.innerHTML === PROBE_PRE_PAINT, 'door list: a list that cannot run never earns a running pose — the seat is untouched');
+        });
+    }
+
+    /** @param {OkFn} ok @param {string[]} trail */
+    function assertSettleTrail(ok, trail) {
+        const expected = [`${TRAIL_SETTLE_AT}${RUNNING.key}+${RUNNING.title}`, TRAIL_STUB, `${TRAIL_CHECK_AT}${RUNNING.key}`].join(TRAIL_GLUE);
+        ok(trail.join(TRAIL_GLUE) === expected,
+            `door settle: once, after the running pose, before the first check, under the stub — read '${trail.join(TRAIL_GLUE)}'`);
+    }
+
+    async function checkSettle() {
+        await probe('settle', async (seat, ok) => {
+            const log = emptyLog(), realFetch = window.fetch;
+            /** @type {string[]} */ const trail = [];
+            const settle = () => { trail.push(`${TRAIL_SETTLE_AT}${log.states.join()}+${textOf(seat, DOOR_TITLE_SLOT)}`, window.fetch === realFetch ? 'live fetch' : TRAIL_STUB); };
+            await door(probeSpec(seat, log, [() => { trail.push(`${TRAIL_CHECK_AT}${log.states.join()}`); }], settle));
+            assertSettleTrail(ok, trail);
+            assertMirrorOpensAtViewport(ok);
+        });
+    }
+
+    async function checkSettleThrow() {
+        await probe('settle-throw', async (seat, ok) => {
+            const thrown = await rejected(() => door(probeSpec(seat, emptyLog(), [() => {}], () => { throw new Error('probe settle throw'); })));
+            assertThrew(ok, seat, thrown, 'probe settle throw');
+        });
+    }
+
+    async function checkSettleAssert() {
+        await probe('settle-assert', async (seat, ok) => {
+            await door(probeSpec(seat, emptyLog(), [() => {}], () => console.assert(false, 'probe settle wound')));
+            ok(mirrorText(DOOR_PROBE_ID).split('\n')[0] === `${FAIL_PREFIX}probe settle wound`,
+                `door settle-assert: an assert inside settle reaches the sink — read '${mirrorText(DOOR_PROBE_ID).split('\n')[0]}'`);
+            ok(textOf(seat, DOOR_MSG_SLOT) === `${FAIL_PREFIX}probe settle wound`,
+                `door settle-assert: and the fail pose carries that line, verbatim — read '${textOf(seat, DOOR_MSG_SLOT)}'`);
+            assertMirrorEnds(ok, FAIL_VERDICT);
+        });
+    }
+
+    /** @type {ReadonlyArray<() => Promise<void>>} */
+    const DOOR_CHECKS = [checkPass, checkFail, checkThrow, checkSlots, checkOrder, checkList, checkSettle, checkSettleThrow, checkSettleAssert];
+
+    async function runDoorChecks() {
+        for (const check of DOOR_CHECKS) await check();
+        console.log(RED_CASES.length === 0 ? 'All sanity door checks passed.' : `FAIL door: ${RED_CASES.length} red case(s) — ${RED_CASES.join(', ')}`);
+    }
+
+    if (ISOLATED_RUN_DOOR) runDoorChecks();
 })();

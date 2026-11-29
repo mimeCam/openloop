@@ -87,10 +87,8 @@ private func autopilot(ask: String, recorder: CleanupRecorder) async throws {
 
     Paths.exitIfLegacyDataFolderExists()
 
-    let home = FilePath(NSHomeDirectory())
-    let cur = Paths.curDir
-    guard cur != home, cur.string.hasPrefix(home.string) else {
-        throw W2Error("must run inside $HOME (got: \(cur.string))")
+    guard Paths.isInsideHome(Paths.curDir) else {
+        throw W2Error("must run inside $HOME (got: \(Paths.curDir.string))")
     }
 
     try ensureOpenloopDirs()

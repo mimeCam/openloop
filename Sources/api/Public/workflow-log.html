@@ -465,6 +465,12 @@
             padding: 0 24px;
         }
 
+        /* ── The ?sanity=1 door (placeholder.js + sanity.js paint the pose into #graph-canvas) ── */
+        /* border-box, or the 60px padding rides on top of the 100% — in normal mode the rule is inert (#graph-grid is the only child) */
+        #graph-canvas > .placeholder { min-height: 100%; box-sizing: border-box; justify-content: center; }
+        /* [hidden] alone loses to this sheet's display:flex — notifications.html's #running-badge[hidden] is the precedent */
+        #minimap-stack[hidden], #zoom-cluster[hidden] { display: none; }
+
         /* ── Persona avatar — person icon on blue/green gradient ── */
         .node-card-avatar.is-persona {
             background: linear-gradient(135deg, #0a84ff, #30d158);

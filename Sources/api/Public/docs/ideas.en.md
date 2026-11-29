@@ -10,7 +10,7 @@ You fire and forget. No babysitting, no ticket triage, no "what should I ask for
 
 ## The life of an idea
 
-1. **You write it.** Raw text, one field. Pick which of the project's workflows should tend it — that is the last decision you make.
+1. **You write it.** Raw text, one field. Pick which of the project's workflows should tend it — that is the last decision you make. Drag the field's corner down when you want the whole thought on screen at once.
 2. **It joins the queue.** Every idea on the machine rotates: one at a time, the least-recently-touched first, so nothing starves.
 3. **Each turn is three small agent passes:**
    - **Ask** — the workflow's own agent reads the idea and the last few steps (once there are more, the whole trail waits in a read-only file it may open before deciding), and names the next *micro-task*: one small, concrete, useful piece of work.
@@ -48,7 +48,7 @@ Ideas living in the machine-wide share (`~/.local/share/openloop`) are a library
 
 - **Pause / resume one idea** — the lever on its card in the queue.
 - **Hold a whole project's ideas** — the Ideas toggle on the home page cell; other projects keep rotating.
-- **Pause the engine** — the machine-wide lever in the queue header: no new turns start, a turn in flight finishes first.
+- **Pause the engine** — the machine-wide lever in the queue's header rail: no new turns start, a turn in flight finishes first.
 - **Resume a DONE idea** — if the done check was wrong, `POST /api/instances/:id/ideas/:iid/resume` puts it straight back into the rotation.
 
 That is the whole point: the default is that you do nothing, and the escape hatches are still there when you disagree.

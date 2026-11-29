@@ -1593,7 +1593,7 @@ private extension GraphHandler {
         Task.detached {
             await executeSessionRun(SessionRunExecution(
                 log: log, script: script,
-                instancePath: instancePath, mcpPath: mcpPath, source: .agentRun
+                instancePath: instancePath, mcpPath: mcpPath
             ))
         }
         return log
@@ -1637,7 +1637,10 @@ private extension GraphHandler {
 
     // MARK: retry
 
-    /// Session-scoped retry (the node route 404s on session UUIDs) — a failed run that still holds its output (seeded run-0, interrupted summarization) retries the summarization only.
+    /// Session-scoped retry (the node route 404s on session UUIDs) — a failed run that still holds a REAL
+    /// answer (seeded run-0, interrupted summarization) retries the summarization only; a run that died before
+    /// it answered re-asks the agent, then summarizes and analyzes the fresh reply. A swept `interrupted`
+    /// placeholder is not an answer, so it takes the re-ask path (SessionRunExecution.source).
     func retrySessionRunLog(
         session: String, runId: String, at instancePath: String
     ) async throws -> GraphRunLogContent {
@@ -1666,8 +1669,7 @@ private extension GraphHandler {
         Task.detached {
             await executeSessionRun(SessionRunExecution(
                 log: run, script: script,
-                instancePath: instancePath, mcpPath: mcpPath,
-                source: (run.output ?? "").notEmpty ? .recordedOutput : .agentRun
+                instancePath: instancePath, mcpPath: mcpPath
             ))
         }
         return try fetchedSessionRun(runId, session: session, at: instancePath)
@@ -1778,7 +1780,12 @@ private struct SessionRunExecution: Sendable {
     let script: FilePath
     let instancePath: String
     let mcpPath: String?
-    let source: Source
+
+    /// ONE derivation, every caller: a real recorded answer re-summarizes, a missing answer re-asks — and the
+    /// sweep's `interrupted` placeholder is NOT an answer (the bug this replaces: a run that died before it
+    /// answered was "summarized" as if `interrupted` were the reply). Never a parameter — no caller can pass
+    /// the wrong phase.
+    var source: Source { GraphStore.isRecordedAnswer(log.output) ? .recordedOutput : .agentRun }
 
     enum Source: Sendable {
         case agentRun
@@ -1799,8 +1806,8 @@ private func fileSafeId(_ id: String) -> String {
 /// The session RUN engine — executeRunLog's `_bottom_` arg shape; only the prompt prefix differs (convo/parent file refs).
 private func executeSessionRun(_ run: SessionRunExecution) async {
     if case .recordedOutput = run.source {
-        assert((run.log.output ?? "").notEmpty,
-               "recordedOutput runs carry the answer to re-summarize — retrySessionRunLog derives the source from a non-empty output")
+        assert(GraphStore.isRecordedAnswer(run.log.output),
+               "recordedOutput runs carry a REAL answer to re-summarize — a swept `interrupted` placeholder re-asks the agent")
     }
     let tb = TimedBenchmark()
     let out: String?

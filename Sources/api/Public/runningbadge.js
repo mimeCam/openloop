@@ -1,4 +1,4 @@
-// runningbadge.js — the one running-tasks badge: one counting rule, one tooltip, one ignition pop (countdown.js/esc.js/beacon.js precedent).
+// runningbadge.js — the one running-tasks badge (one counting rule, one tooltip, one ignition pop) and the fleet's one unread-summation site (countdown.js/esc.js/beacon.js precedent).
 (function() {
     'use strict';
 
@@ -13,6 +13,11 @@
      * @property {number} [runningGraphRuns]
      * @property {number} [runningSessionRuns]
      */
+    /**
+     * @typedef {object} UnreadInstance
+     * @property {string} path
+     * @property {number} unreadNotifications
+     */
     /** @typedef {{ workflows: number, manual: number, runs: number }} Breakdown */
     /** @typedef {{ scopePath?: string | null, pollSeconds: number }} MountOpts */
     /** @typedef {{ update: (instances: Instance[]) => void }} RunningBadge */
@@ -20,6 +25,7 @@
      * @typedef {object} OpenLoopRunningBadgeGlobal
      * @property {(total: number) => string} label
      * @property {(el: HTMLElement, opts: MountOpts) => RunningBadge} mount
+     * @property {(instances: UnreadInstance[]) => number} unread
      */
 
     const labelCap = 99;
@@ -38,6 +44,22 @@
     function label(total) {
         console.assert(Number.isFinite(total), 'runningbadge: label needs a finite total — a missing count is a wiring bug, never 0');
         return total > labelCap ? labelCap + '+' : String(total);
+    }
+
+    /** @param {UnreadInstance[]} instances @returns {number} */
+    function unread(instances) {
+        if (!Array.isArray(instances)) throw new Error('runningbadge: unread needs the instances array — a missing fleet is a wiring bug, never zero notifications');
+        return instances.reduce((sum, d) => sum + unreadOf(d), 0);
+    }
+
+    /** @param {UnreadInstance} instance @returns {number} */
+    function unreadOf(instance) {
+        const total = instance.unreadNotifications;
+        if (typeof total !== 'number') {
+            throw new Error(`runningbadge: unread needs unreadNotifications on ${instance.path} — read '${typeof total}'; the server declares the field non-optional, and a defaulted 0 reads as nothing unread`);
+        }
+        console.assert(Number.isInteger(total) && total >= 0, `runningbadge: unreadNotifications is a non-negative integer on ${instance.path} — read ${total}`);
+        return total;
     }
 
     /** @param {string} p @returns {string} …/last-segment — the tooltip's scope suffix */
@@ -97,9 +119,13 @@ updates every ${pollSeconds} s`;
 
     // plain window global — the double cast types the slot for tsc (lib.dom knows no page globals)
     const w = /** @type {Window & { OpenLoopRunningBadge: OpenLoopRunningBadgeGlobal }} */ (/** @type {unknown} */ (window));
-    w.OpenLoopRunningBadge = { label: label, mount: mount };
+    w.OpenLoopRunningBadge = { label, mount, unread };
 
     // MARK: sanity checks — flip ISOLATED_RUN to true in DevTools, read the OK: lines, flip back; comment out, never delete
+    const PROBE_UNREAD = 2;
+    const PROBE_WIDE_EACH = 40;
+    const PROBE_WIDE_FLEET = 3;
+    const PROBE_WIDE_TOTAL = PROBE_WIDE_EACH * PROBE_WIDE_FLEET;
     /** @param {boolean} cond @param {string} msg */
     function ok(cond, msg) { console.assert(cond, 'runningbadge: ' + msg); }
 
@@ -128,6 +154,20 @@ updates every ${pollSeconds} s`;
         ok(b.workflows === 2 && b.manual === 1 && b.runs === 7, 'breakdown sums the three counters, tolerates null state');
         ok(label(0) === '0' && label(99) === '99' && label(100) === '99+', 'label caps at 99, plus sign beyond');
         console.log('OK: checkBreakdownAndLabel');
+    }
+
+    function checkUnread() {
+        const fleet = [{ path: '/a', unreadNotifications: PROBE_UNREAD }, { path: '/c', unreadNotifications: 0 }];
+        ok(unread(fleet) === PROBE_UNREAD, 'unread sums the fleet — an instance that read everything contributes its own 0');
+        const wide = Array.from({ length: PROBE_WIDE_FLEET }, () => ({ path: '/x', unreadNotifications: PROBE_WIDE_EACH }));
+        ok(unread(wide) === PROBE_WIDE_TOTAL && label(unread(wide)) === '99+', 'unread is the fleet sum and the badge borrows this module\'s cap — one 99+ rule, never a second');
+        ok(caught(() => unread(/** @type {UnreadInstance[]} */ (/** @type {unknown} */ (undefined)))).includes('instances'),
+            'unread throws naming the fleet — a missing fleet is a wiring bug, never zero notifications');
+        ok(caught(() => unread(/** @type {UnreadInstance[]} */ (/** @type {unknown} */ ({})))).includes('instances'),
+            'unread throws on a non-array fleet');
+        ok(caught(() => unread(/** @type {UnreadInstance[]} */ (/** @type {unknown} */ ([{ path: '/b' }])))).includes('unreadNotifications'),
+            'unread throws naming the field on an instance that lost it — a defaulted 0 would read as nothing unread');
+        console.log('OK: checkUnread');
     }
 
     function checkTooltip() {
@@ -180,6 +220,7 @@ updates every ${pollSeconds} s`;
 
     function runSanityChecks() {
         checkBreakdownAndLabel();
+        checkUnread();
         checkTooltip();
         checkPaint();
         checkPopGesture();

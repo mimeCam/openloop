@@ -59,7 +59,7 @@
             <div class="row" data-row="states"></div>
             <div class="row-label">round — a shape, not a corner: data-diameter carries the diameter</div>
             <div class="row" data-row="round"></div>
-            <div class="row-label">rollout D states — pressed · saved · dashed · float · dashed+float · flush</div>
+            <div class="row-label">rollout D states — pressed · current · saved · dashed · float · dashed+float · flush</div>
             <div class="row" data-row="variants"></div>
             <div class="row-label">seats — the graph page's seats, each beside its kit reference (calm omits data-tone)</div>
             <div class="row" data-row="seats"></div>
@@ -72,7 +72,7 @@
             <div class="row" data-row="states"></div>
             <div class="row-label">round — a shape, not a corner: data-diameter carries the diameter</div>
             <div class="row" data-row="round"></div>
-            <div class="row-label">rollout D states — pressed · saved · dashed · float · dashed+float · flush</div>
+            <div class="row-label">rollout D states — pressed · current · saved · dashed · float · dashed+float · flush</div>
             <div class="row" data-row="variants"></div>
             <div class="row-label">seats — the graph page's seats, each beside its kit reference (calm omits data-tone)</div>
             <div class="row" data-row="seats"></div>
@@ -81,7 +81,7 @@
         <script>
             (function () {
                 'use strict';
-                /** @typedef {{ cls?: string, tone?: string, size?: string, label?: string, aria?: string, disabled?: boolean, ariaDim?: boolean, probe?: string, diameter?: number, round?: boolean, variant?: string, pressed?: boolean }} BtnSpec */
+                /** @typedef {{ cls?: string, tone?: string, size?: string, label?: string, aria?: string, disabled?: boolean, ariaDim?: boolean, probe?: string, diameter?: number, round?: boolean, variant?: string, pressed?: boolean, current?: boolean }} BtnSpec */
                 /** @typedef {{ id: string, cls?: string, tone?: string, size?: string, label: string, round?: boolean, variant?: string, diameter?: number, pressed?: boolean }} SeatSpec */
                 const TONES = ['calm', 'accent', 'warn', 'danger'];
                 const SIZES = ['xs', 'sm', 'md', 'lg'];
@@ -193,6 +193,7 @@
                     if (spec.disabled) b.disabled = true;
                     if (spec.ariaDim) b.setAttribute('aria-disabled', 'true');
                     if (spec.pressed) b.setAttribute('aria-pressed', 'true');
+                    if (spec.current) b.setAttribute('aria-current', 'page');
                     if (spec.probe) b.dataset.probe = spec.probe;
                 }
 
@@ -241,6 +242,7 @@
                 /** @param {HTMLElement} row */
                 function buildVariants(row) {
                     row.appendChild(btn({ size: 'sm', label: 'Save', pressed: true, probe: 'pressed' }));
+                    row.appendChild(btn({ size: 'sm', label: 'Current', current: true, probe: 'current' }));
                     row.appendChild(btn({ size: 'sm', label: '✓', cls: 'saved', probe: 'saved' }));
                     row.appendChild(btn({ cls: 'round', variant: 'dashed', diameter: 48, label: '+', probe: 'dashed' }));
                     row.appendChild(btn({ cls: 'round', variant: 'float', diameter: 48, label: '+', probe: 'float' }));
@@ -305,8 +307,11 @@
                     /** @param {string} p @returns {CSSStyleDeclaration} */
                     const at = p => getComputedStyle(need(root.querySelector(`[data-probe="${p}"]`)));
                     const calm = at('md'), sm = at('calm-sm'), pressed = at('pressed'), saved = at('saved');
+                    const current = at('current');
                     check(`${roomName}: pressed re-inks ink + wash, height untouched`,
                         pressed.color !== calm.color && pressed.backgroundColor !== calm.backgroundColor && pressed.height === sm.height);
+                    check(`${roomName}: current = the pressed wash, height untouched`,
+                        current.color === pressed.color && current.backgroundColor === pressed.backgroundColor && current.height === sm.height);
                     check(`${roomName}: saved re-inks, box untouched`, saved.color !== calm.color && saved.height === sm.height);
                     check(`${roomName}: dashed = a dashed ring, no fill`,
                         at('dashed').borderTopStyle === 'dashed' && at('dashed').backgroundColor === 'rgba(0, 0, 0, 0)');

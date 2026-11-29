@@ -1,0 +1,50 @@
+:root {
+    --vs-gap: 4px;
+}
+
+.view-switch {
+    display: flex;
+    align-items: center;
+    gap: var(--vs-gap);
+}
+
+/* absolute inside the seat's box — .btn is position: relative (button.css), so the seat, the nav and the rail keep theirs */
+.vs-count {
+    position: absolute;
+    top: -9px;
+    right: -8px; /* overhangs the seat's outer edge — safe only while the notifications seat is the nav's last */
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: var(--radius-full, 9999px);
+    background: var(--btn-danger-deep);
+    box-shadow: 0 0 0 2px var(--hdr-surface);
+    color: #fff;
+    font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 18px;
+    pointer-events: none;
+    user-select: none;
+    transform-origin: top right;
+}
+
+/* the UA's [hidden] loses to .vs-count's own display — the kit declares its off-state */
+.vs-count[hidden] { display: none; }
+
+.vs-count.vs-count-in { animation: vs-count-in 240ms ease-out; }
+
+@keyframes vs-count-in {
+    0% { opacity: 0; transform: scale(0.55); }
+    60% { opacity: 1; transform: scale(1.07); }
+    100% { transform: scale(1); }
+}
+
+/* TODO(exit gesture): the n → 0 departure snaps (the UX spec asks for a 120ms quiet exit) — an animation-owned exit strands a visible count under the gate's virtual clock, so it lands only with async-aware restore assertions (viewswitch.js assertCountRestored, new.js assertTheGuestsLeftTheSeatAtRest), in the same change */
+@media (prefers-reduced-motion: reduce) {
+    .vs-count.vs-count-in { animation: none; }
+}
