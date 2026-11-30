@@ -42,6 +42,8 @@ The check looks at the project, not at the notes: the notes record what a run *a
 
 Everything lives in the idea's own file under `.openloop/ideas/` — the file is the state, so several machines sharing one projects folder see the same facts, and nothing is lost on a restart.
 
+**Working on another computer.** An idea whose turn another machine holds is listed on its own shelf — **elsewhere · running on another machine** — with a `RUNNING ELSEWHERE` badge, a `machine · <id>` chip naming the owner and the time its claim started. It cannot be paused from here (pause it on the machine holding the turn), it never takes this machine's seat, and it rejoins this machine's rotation as soon as the other machine releases it. A claim older than 16 hours is not a lock: this machine takes the idea over on its next tick.
+
 Ideas living in the machine-wide share (`~/.local/share/openloop`) are a library, never a run target: they are edited and borrowed from, but they never join the rotation and never appear in the queue.
 
 ## The levers you keep

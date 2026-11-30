@@ -218,7 +218,76 @@ updates every ${pollSeconds} s`;
         console.log('OK: checkMountNeedsCadence');
     }
 
-    function runSanityChecks() {
+    // MARK: the narrow rung — a scratch badge inside a NESTED document whose own viewport is the width under test (a media query answers the viewport it lives in, never the page that opened it)
+    const NARROW_W = 360; // = runningbadge.css's @media (max-width: 360px), inclusive — the live gate's phone leg is 500px, so this probe is the rung's only proof
+    const WIDE_W = NARROW_W + 1;
+    const NESTED_HEIGHT = 40;
+    /** @typedef {{ viewport: number, width: number, height: number, display: string, position: string }} Box */
+
+    /** @param {string} rules the kit sheet as THIS page loaded it @returns {string} a document wearing it and one badge */
+    const nestedDoc = rules => `<!doctype html><html><head><style>${rules}</style></head><body><span class="running-badge" role="status"><svg aria-hidden="true"></svg><span class="running-count">0</span></span></body></html>`;
+
+    /** @returns {string} the kit sheet as THIS page loaded it — no subresource, so the probe needs no file:// flag and no network */
+    function kitRules() {
+        const sheet = [...document.styleSheets].find(one => one.href !== null && one.href.endsWith('runningbadge.css'));
+        if (!sheet) throw new Error('runningbadge.css is not linked — the narrow rung has no sheet to read');
+        return [...sheet.cssRules].map(rule => rule.cssText).join('\n');
+    }
+
+    /** @param {number} width @returns {HTMLIFrameElement} a frame whose viewport is exactly that width, wearing the kit and one badge */
+    function probeFrame(width) {
+        ok(Number.isInteger(width) && width > 0, `the probe needs a positive integer width — read ${width}`);
+        const frame = document.createElement('iframe');
+        frame.width = String(width);
+        frame.height = String(NESTED_HEIGHT);
+        frame.style.border = '0'; // the width attribute is the border box — a default 2px inset makes a 361px frame a 357px viewport
+        frame.srcdoc = nestedDoc(kitRules());
+        return frame;
+    }
+
+    /** @param {Box} box @returns {string} */
+    function boxLine(box) { return `${box.viewport}px viewport · ${box.width}x${box.height} · ${box.display}/${box.position}`; }
+
+    /** @param {Element} badge @param {Document} doc @returns {Box} */
+    function readBox(badge, doc) {
+        const view = doc.defaultView;
+        if (!view) throw new Error('the nested document carries no window to read a computed style from');
+        const box = badge.getBoundingClientRect(), style = view.getComputedStyle(badge);
+        return { viewport: view.innerWidth, width: box.width, height: box.height, display: style.display, position: style.position };
+    }
+
+    /** @param {number} width @returns {Promise<HTMLIFrameElement>} the probe frame, settled once its nested document has loaded */
+    function loadedFrame(width) {
+        return new Promise(resolve => {
+            const frame = probeFrame(width);
+            frame.addEventListener('load', () => resolve(frame));
+            document.body.append(frame);
+        });
+    }
+
+    /** @param {number} width @returns {Promise<Box>} the badge's painted box at exactly that viewport width — the nested document is another realm, so a missing seat reads null, never a failed instanceof */
+    async function badgeBoxAt(width) {
+        const frame = await loadedFrame(width);
+        const doc = frame.contentDocument;
+        if (doc === null) throw new Error('the nested document is unreadable — a srcdoc frame is same-origin, so this is a wiring fault, never an empty reading');
+        const badge = doc.querySelector('.running-badge');
+        if (badge === null) throw new Error('the nested document wears no .running-badge — the probe markup drifted from the kit');
+        const box = readBox(badge, doc);
+        frame.remove();
+        return box;
+    }
+
+    async function checkNarrowRung() {
+        const narrow = await badgeBoxAt(NARROW_W);
+        const wide = await badgeBoxAt(WIDE_W);
+        ok(narrow.viewport === NARROW_W && wide.viewport === WIDE_W, `the nested viewport is the width under test — a frame border or a scrollbar reads it off; read ${boxLine(narrow)} / ${boxLine(wide)}`);
+        ok(narrow.display !== 'none', `the narrow rung never sets display — role=status keeps announcing the count where 400% zoom lands; read ${boxLine(narrow)}`);
+        ok(narrow.width <= 1 && narrow.height <= 1 && narrow.position === 'absolute', `${NARROW_W}px: the badge paints no pixel and leaves the row — read ${boxLine(narrow)}`);
+        ok(wide.width > 1 && wide.position === 'static', `${WIDE_W}px: the badge is back in its seat — read ${boxLine(wide)}`);
+        console.log('OK: checkNarrowRung');
+    }
+
+    async function runSanityChecks() {
         checkBreakdownAndLabel();
         checkUnread();
         checkTooltip();
@@ -226,6 +295,7 @@ updates every ${pollSeconds} s`;
         checkPopGesture();
         checkMountThrows();
         checkMountNeedsCadence();
+        await checkNarrowRung();
         console.log('All runningbadge sanity checks passed.');
     }
 

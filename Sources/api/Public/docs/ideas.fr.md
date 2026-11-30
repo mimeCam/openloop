@@ -40,6 +40,8 @@ Le check regarde le projet, pas les notes : les notes enregistrent ce qu'une ex�
 
 Tout vit dans le propre fichier de l'idée sous `.openloop/ideas/` — le fichier est l'état, donc plusieurs machines partageant un même dossier de projets voient les mêmes faits, et rien n'est perdu lors d'un redémarrage.
 
+**En cours sur une autre machine.** Une idée dont le tour appartient à une autre machine est listée sur sa propre étagère — **elsewhere · running on another machine** — avec un badge `RUNNING ELSEWHERE`, une puce `machine · <id>` qui nomme le propriétaire et l'heure de sa revendication. Elle ne se met pas en pause d'ici (mettez-la en pause sur la machine qui tient le tour), elle ne prend jamais la place de cette machine, et elle revient dans sa rotation dès que l'autre machine libère le tour. Une revendication de plus de 16 heures n'est pas un verrou : cette machine reprend l'idée à son prochain tour.
+
 ## Les leviers que vous gardez
 
 - **Mettre en pause / reprendre une idée** — le levier sur sa carte dans la file.

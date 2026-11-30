@@ -36,5 +36,8 @@ func machineInstancePaths() async throws -> [String] {
     var known = try await Launcher.listWorkers()
     // The share is a legal instance with no worker registered — as the INSTANCE dir, not its `.openloop`.
     known.append(Paths.globalShareRoot.string)
+    // TODO(listing): this one list feeds BOTH the listing (getQueue) and the execution pool (queueHead, the boot sweep), so a
+    // project this machine never registered cannot be listed at all — and registering it would make this machine a co-executor.
+    // If "list without running" is ever wanted, it needs a read-only source for getQueue alone; never a widening of this list.
     return known.filter { seen.insert($0).inserted }
 }

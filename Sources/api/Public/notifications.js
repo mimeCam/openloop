@@ -1149,6 +1149,11 @@ Press / to focus · Esc to clear`;
     const COLUMN_PX = 688; // --column-max minus the stage's own 16px inset, at desktop
     const MEASURE_TOLERANCE_PX = 1;
     const RAIL_SEATS = ['#mark-all', '#search-toggle'];
+    const BADGE_SEAT = '#ntf-running-badge';
+    const TIMER_SEAT = '#ntf-running-timer';
+    const CHIP_SEAT = '.countdown-chip';
+    /** the right cluster's reading order, left to right: the timer leads the badge, the badge leads the chip */
+    const RIGHT_CLUSTER_ORDER = [TIMER_SEAT, BADGE_SEAT, CHIP_SEAT];
     const DESKTOP_SEAT_PX = 36; // the switch seat's height — the rail's horizon
     const PHONE_SEAT_PX = 32; // the kit's touch step, what data-size="sm" wears on a phone
     const HTTP_OK = 200;
@@ -1226,6 +1231,16 @@ Press / to focus · Esc to clear`;
         console.assert(heights.length > 0 && heights.every(height => height <= cap),
             `rail seats: the icon squares sit under the switch seat's height (${cap}px) — read ${heights.join('px vs ') || 'no laid-out seat'}px`);
         console.log(`OK: rail seat size (${heights[0]}px)`);
+    }
+
+    /** one order for the whole rail: the timer, the badge, then the room's own seats, and the chip closes */
+    function checkRightClusterOrder() {
+        const right = sanityKit.mustFind(document, RAIL_RIGHT, RAIL_SLOT_CHECK);
+        const worn = [...right.children].map(seat => RIGHT_CLUSTER_ORDER.find(sel => seat.matches(sel)));
+        const read = worn.filter(sel => sel !== undefined);
+        console.assert(read.join(' · ') === RIGHT_CLUSTER_ORDER.join(' · '),
+            `rail: the right cluster reads ${RIGHT_CLUSTER_ORDER.join(' · ')} — read ${read.join(' · ') || 'no reading seat'}`);
+        console.log('OK: checkRightClusterOrder');
     }
 
     function checkRailLadder() {
@@ -1427,7 +1442,7 @@ Press / to focus · Esc to clear`;
         checkFilterHighlight, checkFilterRender, checkRailMount, checkDeckFollowsRail, checkRailSheetOrder,
         checkRailLadder, checkRailRooms, checkSwitchRooms,
         checkSeatIds, checkRoomScope, checkKitsFollowTheRoom, checkColumnMeasure, checkRailSeatSize,
-        checkSearchChromeOutsideList, checkSearchToggleState, checkUrlState, checkViewSwitch,
+        checkRightClusterOrder, checkSearchChromeOutsideList, checkSearchToggleState, checkUrlState, checkViewSwitch,
     ];
 
     // MARK: the door

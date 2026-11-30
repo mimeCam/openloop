@@ -168,9 +168,7 @@
 /* the reveal comes last — the lower-specificity :hover / :focus-visible states precede it (no-descending-specificity) */
 .filter-wrap.armed .filter-x { opacity: 1; visibility: visible; }
 
-/* Running-tasks badge — the skin lives in runningbadge.css; this dark room re-inks one token and rhymes its corner with the 8px instrument chrome. */
-/* the corner is geometry, not ink — it stays unscoped so both rooms rhyme */
-.running-badge { --rb-radius: 8px; }
+/* Running-tasks badge — the skin lives in runningbadge.css; this dark room re-inks one token */
 /* the live ink is a room decision: unscoped, --rb-live-ink on a light rail resolves to 3.3:1 for an 11px digit */
 .ntf-room .running-badge { --rb-live-ink: var(--accent-green); }
 
@@ -400,7 +398,6 @@ mark.hl {
 /* rail priority ladder as width shrinks — title + pill + actions always survive */
 @media (max-width: 480px) { .ntf-scope { display: none; } }
 @media (max-width: 420px) { #ntf-running-timer { display: none; } }
-@media (max-width: 360px) { .running-badge { display: none; } }
 @media (prefers-reduced-motion: reduce) {
     .filter-bar { transition: none; }
 }

@@ -4,7 +4,7 @@
     // MARK: typedefs
     /** @typedef {{ key: 'running' | 'pass' | 'fail', pose: 'loading' | 'empty' | 'fail', title: string, chipTitle: string }} DoorState */
     /** @typedef {{ seat: string, rest: (state: DoorState) => void, stub: () => typeof fetch, checks: (() => void | Promise<void>)[], settle?: () => void | Promise<void> }} DoorSpec */
-    /** @typedef {{ door: (spec: DoorSpec) => Promise<void>, mode: () => 'phone' | 'desktop', mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement }} SanityKit */
+    /** @typedef {{ door: (spec: DoorSpec) => Promise<void>, mode: () => 'phone' | 'desktop', mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, assertOnePainter: (selector: string, home: string, what: string) => void }} SanityKit */
     /** @typedef {{ view: string, scope: string, selector: string, script: string }} Guest */
     /** @typedef {{ match: string, payload: () => object }} Route */
     /** @typedef {{ onChange?: (view: string) => void }} SwitchOptions */
@@ -22,6 +22,14 @@
     const RAIL_COUNT = 1;
     const RAIL_LEFT = '.hdr-left';
     const RAIL_RIGHT = '.hdr-right';
+    const RAIL_RIGHT_ALIGN = 'flex-end'; // the chip rides the cluster's flex-end to the corner — its left edge is one x on every pane
+    const CHIP_CLASS = '.countdown-chip';
+    const CHIP_PAGE_MARGIN = '0px'; // the cluster's 8px gap is the whole spacing; a margin nudges the chip off the corner
+    const BADGE_CLASS = '.running-badge';
+    const TIMER_CLASS = '.rt';
+    /** the classes the right cluster reads — everything else it holds is chrome, not a reading */
+    const READING_SEATS = `${TIMER_CLASS}, ${BADGE_CLASS}`;
+    const BRAND_SELECTOR = '.app-brand';
     const CENTRE = '.hdr-center';
     const RAIL_POSITION = 'sticky';
     const RAIL_TOP = '0px';
@@ -102,6 +110,13 @@
 
     // MARK: the tables
     const EMBEDDED_VIEWS = [IDEAS_VIEW, INDEX_VIEW, NOTIFICATIONS_VIEW];
+    /** what each pane's right cluster reads, in order — the timer leads the badge, and the ideas pane wears neither */
+    /** @type {{ [view: string]: string[] | undefined }} */
+    const CLUSTER_SEATS = {
+        [IDEAS_VIEW]: [],
+        [INDEX_VIEW]: ['running-timer', 'running-badge'],
+        [NOTIFICATIONS_VIEW]: ['ntf-running-timer', 'ntf-running-badge'],
+    };
     /** @type {Record<string, string>} */
     const VIEW_TITLES = {
         [IDEAS_VIEW]: 'openloop — idea queue',
@@ -228,6 +243,7 @@
             ideas: [{ ...FIXTURE_IDEA, steps: FIXTURE_STEPS.length, mini_subtasks: FIXTURE_STEPS }],
             paused: [],
             done: [],
+            running: [],
             engine_paused: false,
             project_pauses: {},
         };
@@ -511,6 +527,46 @@
         const declared = getComputedStyle(rail).rowGap, gap = parseFloat(declared);
         if (Number.isNaN(gap)) throw new Error(`rail: the phone rail declares no numeric row-gap — read '${declared}'`);
         return gap;
+    }
+
+    // one corner for every pane: the chip closes the right cluster, so a swap rotates the clusters behind a still chip
+    function checkChipSeats() {
+        const clusters = document.querySelectorAll(`${RAIL} ${RAIL_RIGHT}${PANE}`);
+        console.assert(clusters.length === EMBEDDED_VIEWS.length,
+            `chip: every right cluster belongs to a declared pane — read ${clusters.length}, want ${EMBEDDED_VIEWS.length}`);
+        EMBEDDED_VIEWS.forEach(assertChipClosesItsPane);
+        console.log(`OK: checkChipSeats (${EMBEDDED_VIEWS.length} panes)`);
+    }
+
+    /** @param {string} view */
+    function assertChipClosesItsPane(view) {
+        const seat = `${RAIL} ${RAIL_RIGHT}${paneSelector(view)}`, slot = mustFind(seat);
+        // scoped to this pane's own cluster: a chip that drifted is markup drift, so the lookup names it — a wider search would seat the stray and read green
+        const chip = sanityKit.mustFind(slot, CHIP_CLASS, `${view}'s right cluster`);
+        const align = getComputedStyle(slot).justifyContent, margin = getComputedStyle(chip).marginLeft, closes = slot.lastElementChild === chip;
+        const chips = slot.querySelectorAll(CHIP_CLASS);
+        console.assert(chips.length === 1, `chip: one poll chip per pane — read ${chips.length} in ${seat}`);
+        console.assert(closes && align === RAIL_RIGHT_ALIGN && margin === CHIP_PAGE_MARGIN,
+            `chip: ${view}'s poll chip closes the right cluster, carried by its ${RAIL_RIGHT_ALIGN} alignment — read last child ${closes} in ${seat}, ${align}, margin ${margin}`);
+    }
+
+    function checkClusterSeats() {
+        EMBEDDED_VIEWS.forEach(assertClusterSeats);
+        console.log(`OK: checkClusterSeats (${EMBEDDED_VIEWS.length} panes)`);
+    }
+
+    /** @param {string} view */
+    function assertClusterSeats(view) {
+        const want = CLUSTER_SEATS[view];
+        if (want === undefined) throw new Error(`rail: ${view} has no row in CLUSTER_SEATS — a new view decides what its right cluster reads, by name`);
+        const worn = [...mustFind(`${RAIL} ${RAIL_RIGHT}${paneSelector(view)}`).querySelectorAll(READING_SEATS)].map(seat => seat.id);
+        console.assert(worn.join(' · ') === want.join(' · '),
+            `rail: ${view}'s right cluster reads ${want.join(' · ') || 'no reading seat'} — read ${worn.join(' · ') || 'none'}`);
+    }
+
+    /** matches() reads selectors, never visibility — the hidden projects pane needs no swap */
+    function checkBrandSources() {
+        sanityKit.assertOnePainter(BRAND_SELECTOR, TOKENS_SHEET, 'brand sources');
     }
 
     function checkSwapDecision() {
@@ -1174,7 +1230,7 @@
     function switchCheck() { mountedSwitch(); } // mount() answers a bare closure, so the name lives here for the isolated tour's wound line
 
     const SANITY_CHECKS = [
-        checkRailMount, checkPanes, checkSheetOrder, checkScriptOrder, checkCentre,
+        checkRailMount, checkPanes, checkSheetOrder, checkScriptOrder, checkCentre, checkChipSeats, checkClusterSeats, checkBrandSources,
         checkNoDuplicateIds, checkHermeticRoad, checkPaneRooms, checkDeckFollowsTheRail,
         checkSwapDecision, checkSwapShowOnADetachedHost, checkTheCountSurvivesTheSwap,
         checkLandingMemory, checkOpenCardsMemory, checkGuestKeysStayInTheirPane, switchCheck, checkGuestPainted,

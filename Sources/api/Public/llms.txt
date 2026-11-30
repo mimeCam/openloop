@@ -142,7 +142,8 @@ Manual runs — launch a workflow by hand, then watch it
 
 Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.html)
   GET    /api/ideas                     → { ideas:[Idea], paused:[Idea], done:[Idea],
-                                            current:Idea?, engine_paused:Bool,
+                                            running:[Idea], current:Idea?,
+                                            machine:{id,name}, engine_paused:Bool,
                                             project_pauses:{[instancePath]:true} }
                                   engine_paused = this machine's engine-level pause
                                   flag (the /api/ideas/engine lever below).
@@ -173,11 +174,25 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   created first. done = the FINISHED shelf — ideas
                                   the executor's done check retired (state "done"),
                                   newest-finished first, never scheduled again.
-                                  current = the idea whose file says
-                                  state "running" — any machine's executor claim
-                                  (null when idle). The four lists partition every
-                                  ROTATABLE idea on this machine (queued +
-                                  paused + done + running = all non-share ideas).
+                                  current = THIS machine's own seat: the one
+                                  running idea whose claimed_by is this
+                                  machine (null when idle). An idea running on
+                                  ANOTHER computer never enters ideas and never
+                                  takes the seat — it rides running below.
+                                  running = every idea whose file says state
+                                  "running", this machine's seat FIRST, other
+                                  machines' claims after it. Paint running
+                                  MINUS current as its own "elsewhere" lane
+                                  (/ideas.html's shelf under the track): those
+                                  ideas are alive but not claimable here, and
+                                  they rejoin this machine's ideas when the
+                                  other machine releases the turn.
+                                  machine = THIS machine's {id, name} — the id
+                                  the ownership of every claimed_by is judged
+                                  against; the name never leaves its machine.
+                                  The four lists partition every ROTATABLE idea
+                                  on this machine (queued + paused + done +
+                                  running = all non-share ideas).
   GET    /api/instances/:id/ideas       → { instance_id, ideas:[Idea] } — that
                                   project's ideas only, newest-created first
   POST   /api/instances/:id/ideas       body { text, workflow_id }
@@ -192,6 +207,13 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   out of the rotation (:iid ∈ [A-Za-z0-9_-],
                                   404 unknown). A turn already in flight finishes
                                   first; the pause sticks when it releases.
+                                  409 when ANOTHER machine holds a LIVE claim on
+                                  this idea (claimed_by ≠ this machine and
+                                  younger than 16 h): the reason reads
+                                  "machine · <first 4 of its id> holds this
+                                  idea's current turn — pause it there, or wait
+                                  for the turn to finish." An EXPIRED claim is no
+                                  refusal — the idea is this machine's to take.
   POST   /api/instances/:id/ideas/:iid/resume → 200 empty. state := "idle" —
                                   back in the rotation. This is also the human's
                                   override on a DONE idea (state := "idle" +
@@ -257,10 +279,15 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   Idea : { id, text, workflow_id, workflow_name?, created_at (unix ms),
            instance_id, state, last_executed_at? (unix ms, nil = never ran),
            done_at? (unix ms), steps, mini_subtasks?,
-           claimed_by? (machine id; absent = unclaimed) }
+           claimed_by? (machine id; absent = unclaimed), live:Bool }
   claimed_by = the machine holding the current turn (MachineIdentity.id).
   Absent means nobody holds the turn (every non-running idea); files written
   before the field, null, and the interim "" spelling all read as absent.
+  live = the server's OWN staleness verdict on claimed_by, never the browser's
+  clock (two machines' clocks may disagree): true while the claim is younger
+  than the executor's 16 h window, false for a stale seat and for every
+  non-running idea. A stale seat still rides running, so a client must read
+  live before it paints "busy elsewhere" — an expired claim is not a lock.
   Several computers may share one instances folder and still work in
   parallel: one turn and one project per machine. A "running" idea with no
   owner is a DEBUG assert — a release build reads it as unclaimed.

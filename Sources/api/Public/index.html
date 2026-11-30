@@ -25,15 +25,6 @@
     <body>
         <header class="hdr">
             <div class="hdr-left">
-                <button type="button" class="countdown-chip" id="refreshBtn" aria-label="Refresh now" title="Refresh now · auto-refreshes every 30s">
-                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                        <path
-                            fill="currentColor"
-                            d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"
-                        />
-                    </svg>
-                    <span id="refreshCountdown" class="countdown-chip-digits" aria-hidden="true">--</span>
-                </button>
                 <div
                     class="lang-switcher"
                     role="group"
@@ -62,6 +53,27 @@
                         <span class="btn-glyph">🇫🇷</span>
                     </button>
                 </div>
+                <span id="ideas-engine-btn" class="idea-lever" hidden></span>
+            </div>
+            <div class="hdr-center">
+                <nav class="view-switch" aria-label="Views">
+                    <a class="btn" data-view="ideas" href="ideas.html">Ideas</a>
+                    <a class="btn" data-view="index" href="index.html" aria-current="page">Projects</a>
+                    <a class="btn" data-view="notifications" href="notifications.html">Notifications<span class="vs-count" hidden aria-hidden="true"></span></a>
+                </nav>
+            </div>
+            <div class="hdr-right">
+                <div class="app-brand">
+                    <span class="app-title">openloop</span>
+                    <a
+                        href="https://svenai.com"
+                        class="app-subtitle"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        >so dreamers can dream</a
+                    >
+                    <span class="app-version">version 1.0</span>
+                </div>
                 <span id="running-timer" class="rt is-idle" title="no active run"><span class="rt-dot" aria-hidden="true"></span><span class="rt-digits">–</span></span>
                 <span
                     id="running-badge"
@@ -85,27 +97,16 @@
                     </svg>
                     <span id="running-count" class="running-count" aria-live="polite">0</span>
                 </span>
-                <span id="ideas-engine-btn" class="idea-lever" hidden></span>
-            </div>
-            <div class="hdr-center">
-                <nav class="view-switch" aria-label="Views">
-                    <a class="btn" data-view="ideas" href="ideas.html">Ideas</a>
-                    <a class="btn" data-view="index" href="index.html" aria-current="page">Projects</a>
-                    <a class="btn" data-view="notifications" href="notifications.html">Notifications<span class="vs-count" hidden aria-hidden="true"></span></a>
-                </nav>
-            </div>
-            <div class="hdr-right">
-                <div class="app-brand">
-                    <span class="app-title">openloop</span>
-                    <a
-                        href="https://svenai.com"
-                        class="app-subtitle"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        >so dreamers can dream</a
-                    >
-                    <span class="app-version">version 1.0</span>
-                </div>
+                <!-- the poll clock — it closes the right cluster on every wearer, so the corner reads the same on every page; digits aria-hidden: a per-second value must never sit in a live region -->
+                <button type="button" class="countdown-chip" id="refreshBtn" aria-label="Refresh now" title="Refresh now · auto-refreshes every 30s">
+                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                        <path
+                            fill="currentColor"
+                            d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"
+                        />
+                    </svg>
+                    <span class="countdown-chip-digits" aria-hidden="true">--</span>
+                </button>
             </div>
         </header>
         <div class="container">

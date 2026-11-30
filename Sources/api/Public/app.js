@@ -4498,7 +4498,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const sanityDoorOpen = ISOLATED_RUN || sanityRequested;
     /** @typedef {{ key: 'running' | 'pass' | 'fail', title: string, chipTitle: string }} DoorState */
     /** @typedef {(() => void | Promise<void>)[]} CheckList */
-    /** @typedef {{ mode: () => 'phone' | 'desktop', MOBILE_BP: number, door: (spec: { seat: string, rest: (state: DoorState) => void, stub: () => typeof fetch, checks: CheckList, settle?: () => void | Promise<void> }) => Promise<void>, mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, roomProbe: (props: string[], render: (host: HTMLElement) => Element[]) => RoomFaces, assertRoomSplit: (faces: RoomFaces, ink: string[], what: string) => void, assertCardReads: (faces: RoomFaces, what: string) => void, assertLightPinTwin: (kitClass: string, props: string[], what: string) => void, ROOMS: Room[] }} SanityKit */
+    /** @typedef {{ mode: () => 'phone' | 'desktop', MOBILE_BP: number, door: (spec: { seat: string, rest: (state: DoorState) => void, stub: () => typeof fetch, checks: CheckList, settle?: () => void | Promise<void> }) => Promise<void>, mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, roomProbe: (props: string[], render: (host: HTMLElement) => Element[]) => RoomFaces, assertRoomSplit: (faces: RoomFaces, ink: string[], what: string) => void, assertCardReads: (faces: RoomFaces, what: string) => void, assertLightPinTwin: (kitClass: string, props: string[], what: string) => void, assertOnePainter: (selector: string, home: string, what: string) => void, ROOMS: Room[] }} SanityKit */
     const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
     if (!sanityKit) throw new Error('app: sanity.js failed to load — the mirror is required wiring, not an optional skin');
 
@@ -5228,6 +5228,16 @@ document.addEventListener('DOMContentLoaded', function() {
     const HDR_TOLERANCE_PX = 1;
     /** the only selectors a display rule in header.css may carry — the bar or a slot; a seat's visibility is the seat's */
     const HDR_SLOT_SELECTOR = /^\.hdr(?:-(?:left|center|right))?(?::empty)?$/;
+    /** the poll chip's one home: the right cluster, closing it — the corner is the one x content to its left cannot push around */
+    const HDR_RIGHT_SLOT = '.hdr-right';
+    const HDR_RIGHT_ALIGN = 'flex-end';
+    const CHIP_CLASS = '.countdown-chip';
+    const CHIP_PAGE_MARGIN = '0px';
+    const BADGE_SEAT = '#running-badge';
+    const TIMER_SEAT = '#running-timer';
+    /** the right cluster's reading order, left to right: the timer leads the badge, the badge leads the chip */
+    const RIGHT_CLUSTER_ORDER = [TIMER_SEAT, BADGE_SEAT, CHIP_CLASS];
+    const BRAND_SELECTOR = '.app-brand';
 
     /** @returns {{ readonly padY: string, readonly padX: string }} */
     function hdrBaseline() { return HDR_BASE[sanityKit.mode()]; }
@@ -5277,13 +5287,18 @@ document.addEventListener('DOMContentLoaded', function() {
         assertKitLoadsFirst('button.css', 'button');
         assertKitLoadsFirst(HDR_SHEET, 'header');
         assertKitLoadsFirst('viewswitch.css', 'view switch');
-        const kit = sheetRules(HDR_SHEET, 'header'), page = linkedRules(PAGE_SHEET, 'header');
+        const kit = sheetRules(HDR_SHEET, 'header'), page = sheetRules(PAGE_SHEET, 'header');
         console.assert(kit !== null && page !== null, `header: ${HDR_SHEET} and ${PAGE_SHEET} cssRules read — an engine that refuses them proves no sheet contract`);
         if (kit === null || page === null) return;
-        assertNoPageHeaderRules(page);
+        assertNoPageHeaderRules(flatRules(page).filter(rule => rule instanceof CSSStyleRule));
+        assertBrandBreakpoint(page);
         assertHeaderBreakpoint(kit);
         assertHeaderDisplayRules(kit);
         console.log('OK: checkHeaderSheet');
+    }
+
+    function checkBrandSources() {
+        sanityKit.assertOnePainter(BRAND_SELECTOR, PAGE_SHEET, 'brand sources');
     }
 
     /** @param {CSSStyleRule[]} page */
@@ -5302,6 +5317,20 @@ document.addEventListener('DOMContentLoaded', function() {
             `header: ${HDR_SHEET} carries exactly one @media ${want} — CSS cannot read panel.js's MOBILE_BP, this pin reads for it (got ${got})`);
     }
 
+    /** @param {CSSRule[]} page */
+    function assertBrandBreakpoint(page) {
+        /** @param {CSSRule} rule @returns {boolean} */
+        const selectsBrand = rule => rule instanceof CSSStyleRule && selectorsOf(rule).includes(BRAND_SELECTOR);
+        /** @param {CSSRule} rule @returns {rule is CSSMediaRule} */
+        const brandMedia = rule => rule instanceof CSSMediaRule && [...rule.cssRules].some(selectsBrand);
+        const rows = page.filter(brandMedia);
+        const want = `(min-width: ${sanityKit.MOBILE_BP + 1}px)`;
+        const got = rows.length === 0 ? 'none' : rows.map(rule => rule.conditionText).join(' · ');
+        console.assert(rows.length === 1, `brand: one @media turns the phone column into the desktop row — read ${rows.length}`);
+        console.assert(rows[0]?.conditionText === want,
+            `brand: the brand's desktop row starts at ${want} — the brand carries no other breakpoint (got ${got})`);
+    }
+
     /** @param {CSSRule[]} kit */
     function assertHeaderDisplayRules(kit) {
         const styled = flatRules(kit).filter(rule => rule instanceof CSSStyleRule);
@@ -5315,11 +5344,32 @@ document.addEventListener('DOMContentLoaded', function() {
         console.assert(center.querySelector('nav.view-switch') !== null, 'header: the centre slot carries the view switch');
         assertCurrentView(center, 'index');
         assertCentreBreath(hdr, center);
+        assertChipClosesTheRightCluster(hdr);
+        assertRightClusterOrder(hdr);
         assertRailHeight(hdr);
         const once = railHeight();
         await nextPaint();
         console.assert(railHeight() === once, 'header: --hdr-h holds across a frame — the observer never sizes its own rail (no ResizeObserver loop)');
         console.log('OK: checkHeaderContract');
+    }
+
+    /** @param {HTMLElement} hdr */
+    function assertChipClosesTheRightCluster(hdr) {
+        const right = sanityKit.mustFind(hdr, HDR_RIGHT_SLOT, 'header');
+        const align = getComputedStyle(right).justifyContent, margin = getComputedStyle(chipBtn).marginLeft;
+        const last = right.lastElementChild === chipBtn, chips = hdr.querySelectorAll(CHIP_CLASS);
+        console.assert(chips.length === 1, `header: one poll chip rides the rail — read ${chips.length}`);
+        console.assert(last && align === HDR_RIGHT_ALIGN && margin === CHIP_PAGE_MARGIN,
+            `header: the chip closes the right cluster, carried by its ${HDR_RIGHT_ALIGN} alignment — read last child ${last}, ${align}, margin ${margin}`);
+    }
+
+    /** @param {HTMLElement} hdr */
+    function assertRightClusterOrder(hdr) {
+        const right = sanityKit.mustFind(hdr, HDR_RIGHT_SLOT, 'header');
+        const worn = [...right.children].map(seat => RIGHT_CLUSTER_ORDER.find(sel => seat.matches(sel)));
+        const read = worn.filter(sel => sel !== undefined);
+        console.assert(read.join(' · ') === RIGHT_CLUSTER_ORDER.join(' · '),
+            `header: the right cluster reads ${RIGHT_CLUSTER_ORDER.join(' · ')} — read ${read.join(' · ') || 'no reading seat'}`);
     }
 
     /** @param {HTMLElement} center @param {string} view */
@@ -5497,7 +5547,7 @@ document.addEventListener('DOMContentLoaded', function() {
         checkIdeaRowMarkup, checkIdeaDraftPersistence, checkIdeaSeatRestore, checkIdeaDragHeight,
         checkIdeaSubmitTransitions, checkIdeaDiscardTransitions, checkExpandedCellsSurviveRender,
         checkHighlightMatchEscapes, checkPathSelectorEscapes, checkDelegatedInstanceActions,
-        checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkHeaderSeat, checkHeaderRooms, checkHeaderSheet, checkHeaderContract, checkViewSwitch,
+        checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkHeaderSeat, checkHeaderRooms, checkHeaderSheet, checkBrandSources, checkHeaderContract, checkViewSwitch,
         checkLogCopyButton, checkEngineToolbar,
         checkIdeasCellToggle, checkArrowIsolation,
     ];

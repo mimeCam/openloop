@@ -95,6 +95,20 @@ body {
     line-height: 1.4;
 }
 
+/* home's three-line brand block overflows the 36px switch row — one row here, so the horizon holds on the swap */
+@media (min-width: 769px) {
+    .app-brand {
+        flex-flow: row wrap;
+        align-items: baseline;
+        justify-content: flex-end;
+        column-gap: 8px;
+    }
+
+    .app-brand > * {
+        white-space: nowrap;
+    }
+}
+
 /* twin of graph.html's .lang-switcher — change both */
 .lang-switcher {
     display: flex;

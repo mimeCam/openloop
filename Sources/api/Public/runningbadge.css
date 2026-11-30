@@ -8,7 +8,7 @@
     --rb-border:    var(--border-medium, var(--border-card, rgba(0, 0, 0, 0.1)));
     --rb-live-ink:  #166534;                      /* green-900 — ≈6.2:1 on the 9% wash; dark rooms re-ink to their --accent-green */
     --rb-font:      var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
-    --rb-radius:    var(--radius-sm, 6px);
+    --rb-radius:    8px;      /* one corner in both rooms — the rail's 8px instrument chrome */
     --rb-icon:      16px;    /* both rooms' svg (16/14 attr) render one size — geometry attrs yield to CSS */
     --rb-breathe:   2.5s;    /* the engine's one heartbeat — graph.html's live-node cadence */
     display: inline-flex;
@@ -60,4 +60,19 @@
     .running-badge { transition: none; }
     .running-badge.is-running, .running-badge.badge-pop { animation: none; }
     .running-badge.is-running { border-color: color-mix(in srgb, var(--rb-live-ink) 35%, transparent); }
+}
+/* ≤360px on every wearer: visually hidden, never display:none — role=status keeps announcing the count */
+/* after the base rule — equal specificity, source order decides */
+@media (max-width: 360px) {
+    .running-badge {
+        position: absolute; /* out of the row — its gap contribution leaves with it */
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        border: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
 }

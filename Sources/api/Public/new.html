@@ -34,10 +34,6 @@
                 [data-view-pane="index"].container,
                 [data-view-pane="notifications"].ntf-stage { --page-pad: 16px; }
             }
-            /* home's three-line brand block overflows the 36px switch row — one row here, so the horizon holds on the swap */
-            @media (min-width: 769px) {
-                [data-view-pane="index"] .app-brand { flex-direction: row; align-items: baseline; gap: 8px; }
-            }
         </style>
     </head>
     <body>
@@ -52,16 +48,6 @@
             </div>
             <!-- twin of index.html's .hdr-left — app.js throws at parse without every seat, change both -->
             <div class="hdr-left" data-view-pane="index" hidden>
-                <button type="button" class="countdown-chip" id="refreshBtn" aria-label="Refresh now" title="Refresh now · auto-refreshes every 30s">
-                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                        <path
-                            fill="currentColor"
-                            d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"
-                        />
-                    </svg>
-                    <!-- no id here, unlike index.html's twin: ideas.js reads #refreshCountdown by id; app.js reads these digits relatively -->
-                    <span class="countdown-chip-digits" aria-hidden="true">--</span>
-                </button>
                 <div
                     class="lang-switcher"
                     role="group"
@@ -90,29 +76,6 @@
                         <span class="btn-glyph">🇫🇷</span>
                     </button>
                 </div>
-                <span id="running-timer" class="rt is-idle" title="no active run"><span class="rt-dot" aria-hidden="true"></span><span class="rt-digits">–</span></span>
-                <span
-                    id="running-badge"
-                    class="running-badge"
-                    role="status"
-                    aria-label="Running tasks"
-                    title="Running tasks"
-                >
-                    <svg
-                        viewBox="0 0 24 24"
-                        width="16"
-                        height="16"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                    >
-                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-                    </svg>
-                    <span id="running-count" class="running-count" aria-live="polite">0</span>
-                </span>
                 <span id="ideas-engine-btn" class="idea-lever" hidden></span>
             </div>
             <!-- twin of notifications.html's .hdr-left — change both (the ids carry the ntf- prefix: these seats collided with the two panes above) -->
@@ -151,6 +114,39 @@
                     >
                     <span class="app-version">version 1.0</span>
                 </div>
+                <span id="running-timer" class="rt is-idle" title="no active run"><span class="rt-dot" aria-hidden="true"></span><span class="rt-digits">–</span></span>
+                <span
+                    id="running-badge"
+                    class="running-badge"
+                    role="status"
+                    aria-label="Running tasks"
+                    title="Running tasks"
+                >
+                    <svg
+                        viewBox="0 0 24 24"
+                        width="16"
+                        height="16"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+                    </svg>
+                    <span id="running-count" class="running-count" aria-live="polite">0</span>
+                </span>
+                <!-- the poll clock — it closes the right cluster on every pane, so the corner holds still across the swap; the digits carry no id: app.js reads them relatively, and #refreshCountdown belongs to the ideas pane's chip button -->
+                <button type="button" class="countdown-chip" id="refreshBtn" aria-label="Refresh now" title="Refresh now · auto-refreshes every 30s">
+                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                        <path
+                            fill="currentColor"
+                            d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"
+                        />
+                    </svg>
+                    <span class="countdown-chip-digits" aria-hidden="true">--</span>
+                </button>
             </div>
             <!-- twin of notifications.html's .hdr-right — change both -->
             <div class="hdr-right" data-view-pane="notifications" hidden>

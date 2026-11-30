@@ -231,6 +231,15 @@
     border-left: 2px solid var(--accent-green);
 }
 .idea-card--done .idea-card-text { color: var(--text-secondary); } /* finished ≠ dimmed: the shelf is the good news */
+/* the elsewhere shelf — the SAME green as done, at two-thirds the light: alive, but lit in another room */
+.idea-card--elsewhere {
+    background: rgba(22, 163, 74, 0.04);
+    border-left: 2px solid rgba(22, 163, 74, 0.45);
+}
+.idea-card--elsewhere .idea-card-text { color: var(--text-primary); } /* alive reads primary, never dimmed */
+/* the hold dims PARKED ideas; a live card working one desk away stays legible */
+.idea-card--elsewhere.idea-card--held .idea-card-text { color: var(--text-primary); }
+.idea-card--elsewhere .idea-card-date { color: var(--text-secondary); } /* 8.1:1 on the wash — the tinted ground steps the date up, as next/current do */
 .idea-slot-badge {
     font-family: var(--font-mono);
     font-size: 10px;
@@ -273,6 +282,45 @@
     color: var(--lever-held-ink);
     background: color-mix(in srgb, var(--lever-held-ink) 8%, transparent);
     border: 1px solid color-mix(in srgb, var(--lever-held-ink) 45%, transparent);
+}
+.idea-slot-badge--elsewhere {
+    color: #166534; /* green-800: 6.5:1 on the badge's own ground, 7.1:1 on paper — AA at 10px */
+    background: rgba(22, 163, 74, 0.08);
+    border: 1px solid rgba(22, 163, 74, 0.30);
+}
+/* the ring is the non-colour cue: hollow and STILL, against the seat's filled pulsing dot */
+.idea-ring {
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid #166534;
+    border-radius: var(--radius-full);
+    display: inline-block;
+    flex-shrink: 0;
+}
+.idea-card-machine {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary); /* 7.8:1 on --bg-tertiary — the project chip's twin */
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-full);
+    padding: 3px 10px;
+    white-space: nowrap;
+}
+/* the dark room re-inks the lane: #166534 on #16181f is 2.5:1 — the same green, lit for that room */
+.room-dark .idea-card--elsewhere {
+    background: rgba(52, 199, 89, 0.10);
+    border-left-color: rgba(52, 199, 89, 0.55);
+}
+.room-dark .idea-slot-badge--elsewhere {
+    color: #34c759; /* 6.3:1 on the badge's dark ground, 8.0:1 on the card */
+    background: rgba(52, 199, 89, 0.14);
+    border-color: rgba(52, 199, 89, 0.40);
+}
+.room-dark .idea-ring { border-color: #34c759; }
+.room-dark .idea-card-machine {
+    color: #8e8ea0; /* 5.5:1 on the dark chip ground */
+    background: rgba(255, 255, 255, 0.06);
 }
 .idea-card--held .idea-card-text { color: var(--text-muted); }
 .idea-seat-idle {
@@ -324,6 +372,7 @@
 }
 .idea-paused-divider,
 .idea-done-divider,
+.idea-elsewhere-divider,
 .ideas-stage2 {
     max-width: var(--archive-measure);
     margin-inline: auto;
@@ -346,6 +395,18 @@
     padding-top: 14px;
 }
 .idea-done-cards {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+/* the elsewhere shelf joins the same divider grammar — third lane, same measure, same gap */
+.idea-elsewhere-divider {
+    margin-top: 14px;
+    border-top: 1px solid var(--border-light);
+    padding-top: 14px;
+}
+.idea-elsewhere-cards {
     margin-top: 10px;
     display: flex;
     flex-direction: column;

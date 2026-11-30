@@ -16,7 +16,8 @@
     /** @typedef {{ pose: 'loading' | 'empty' | 'fail', title: string, hints?: string[], cadence?: string, msg?: string }} DoorPose */
     /** @typedef {{ html: (pose: DoorPose) => string }} DoorKit */
     /** @typedef {{ seat: string, rest: (state: DoorState) => void, stub: () => typeof fetch, checks: CheckList, settle?: () => void | Promise<void> }} DoorSpec */
-    /** @typedef {{ run: typeof run, checkViewport: typeof checkViewport, mode: typeof mode, MOBILE_BP: number, door: typeof door, faceProps: typeof faceProps, mustFind: typeof mustFind, roomProbe: typeof roomProbe, assertRoomSplit: typeof assertRoomSplit, assertCardReads: typeof assertCardReads, assertLightPinTwin: typeof assertLightPinTwin, FACE_KEBABS: string[], FACE_PROPS: string[], ROOMS: Room[] }} SanityGlobal */
+    /** @typedef {{ sources: string[], rules: number, unreadable: string[] }} Painters */
+    /** @typedef {{ run: typeof run, checkViewport: typeof checkViewport, mode: typeof mode, MOBILE_BP: number, door: typeof door, faceProps: typeof faceProps, mustFind: typeof mustFind, roomProbe: typeof roomProbe, assertRoomSplit: typeof assertRoomSplit, assertCardReads: typeof assertCardReads, assertLightPinTwin: typeof assertLightPinTwin, assertOnePainter: typeof assertOnePainter, FACE_KEBABS: string[], FACE_PROPS: string[], ROOMS: Room[] }} SanityGlobal */
 
     const MIRROR_ID = 'sanity';
     const FAIL_PREFIX = 'FAIL ';
@@ -253,6 +254,119 @@
         console.assert(drift.length === 0, `${what}: the .room-light pin is the page :root's twin — differs on ${drift.join(', ')}`);
     }
 
+    // MARK: who paints a live element — the file pin's live twin
+    const INLINE_SHEET = '(inline)'; // one dialect with app.js sheetOrder() and new.js HOST_SHEET
+    const ADOPTED_SHEET = '(adopted)';
+    const STYLE_ATTRIBUTE = '(style attribute)';
+    const NO_PARENT = '';
+    const NO_SOURCES = 'nothing';
+    const LINE_GLUE = ' · ';
+
+    /** @param {CSSStyleSheet} sheet @returns {string} */
+    function sheetOrigin(sheet) {
+        const node = sheet.ownerNode;
+        if (node instanceof HTMLLinkElement) return linkName(node.href);
+        if (node instanceof HTMLStyleElement) return node.id ? `#${node.id}` : INLINE_SHEET;
+        return node === null ? ADOPTED_SHEET : node.nodeName;
+    }
+
+    /** @param {string} href @returns {string} */
+    function linkName(href) {
+        const url = new URL(href), page = new URL(document.baseURI);
+        return url.protocol === page.protocol && url.host === page.host ? url.href.slice(url.href.lastIndexOf('/') + 1) : foreignSheet(url.host);
+    }
+
+    /** @param {string} host @returns {string} */
+    function foreignSheet(host) { return `(foreign: ${host})`; }
+
+    /** every CSSStyleRule's selector under rules, each resolved against its nesting parent — @media and friends are opened, never listed
+     * @param {CSSRule[]} rules @param {string} parent @returns {string[]} */
+    function resolveSelectors(rules, parent = NO_PARENT) {
+        return rules.flatMap(rule => {
+            if (rule instanceof CSSStyleRule) {
+                const selector = nestedText(rule.selectorText, parent);
+                return [selector, ...resolveSelectors([...rule.cssRules], selector)];
+            }
+            // Chromium 156: a CSSStyleRule nests (above) yet is no CSSGroupingRule — @media, @supports and @layer are this half
+            return rule instanceof CSSGroupingRule ? resolveSelectors([...rule.cssRules], parent) : [];
+        });
+    }
+
+    /** `&` is the nesting parent as an :is() of its whole selector list — matches() reads a raw `&` as false
+     * @param {string} text @param {string} parent @returns {string} */
+    function nestedText(text, parent) {
+        if (parent === NO_PARENT) return text;
+        const scope = `:is(${parent})`;
+        return text.includes('&') ? text.replaceAll('&', scope) : `${scope} ${text}`;
+    }
+
+    /** @param {CSSStyleSheet} sheet @returns {string[] | null} null when the engine refuses cssRules (cross-origin, file:// without the gate's flag) */
+    function sheetSelectors(sheet) {
+        try { return resolveSelectors([...sheet.cssRules]); }
+        catch (error) { if (error instanceof DOMException) return null; throw error; }
+    }
+
+    /** top-level commas only — a comma inside `:is()` / `:not()` / `[attr]` is part of one selector, never a seam
+     * @param {string} text @returns {string[]} */
+    function selectorParts(text) {
+        /** @type {string[]} */ const parts = [''];
+        let depth = 0;
+        for (const ch of text) {
+            if (ch === ',' && depth === 0) parts.push('');
+            else parts[parts.length - 1] += ch;
+            if (ch === '(' || ch === '[') depth++;
+            if (ch === ')' || ch === ']') depth--;
+        }
+        return parts.map(part => part.trim());
+    }
+
+    /** a part paints the block when it names the selector AND matches the live element — a `*` reset matches without naming; no `::` part is a matches() selector
+     * @param {HTMLElement} block @param {string} selector @param {string} text @returns {boolean} */
+    function paintsBlock(block, selector, text) {
+        return selectorParts(text).some(part => part.includes(selector) && !part.includes('::') && block.matches(part));
+    }
+
+    /** @param {CSSStyleSheet} sheet @param {HTMLElement} block @param {string} selector @param {Painters} found */
+    function visitSheet(sheet, block, selector, found) {
+        const selectors = sheetSelectors(sheet);
+        if (selectors === null) { found.unreadable.push(sheetOrigin(sheet)); return; }
+        const hits = selectors.filter(text => paintsBlock(block, selector, text)).length;
+        found.rules += hits;
+        if (hits > 0) found.sources.push(sheetOrigin(sheet)); // a sheet linked twice is two sources — never de-duplicated
+    }
+
+    /** @param {HTMLElement} block @param {string} selector @returns {Painters} */
+    function painters(block, selector) {
+        /** @type {Painters} */ const found = { sources: [], rules: 0, unreadable: [] };
+        for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) visitSheet(sheet, block, selector, found);
+        if (block.style.length > 0) found.sources.push(STYLE_ATTRIBUTE);
+        return found;
+    }
+
+    /** @param {string} what @param {string} selector @param {Painters} found @returns {string} */
+    function paintersLine(what, selector, found) {
+        const unreadable = found.unreadable.length === 0 ? '' : `${LINE_GLUE}unreadable: ${found.unreadable.join(', ')}`;
+        return `OK: ${what} (${selector} painted by ${found.sources.length} source${LINE_GLUE}${found.rules} rule(s)${LINE_GLUE}${found.sources.join(', ')}${unreadable})`;
+    }
+
+    /** @param {string} selector @param {string} home @param {string} what */
+    function assertOnePainter(selector, home, what) {
+        console.assert(home !== '' && !home.includes('/'), `${what}: home is a bare sheet name, never a path — read '${home}'`);
+        const block = mustFind(document, selector, what), blocks = document.querySelectorAll(selector).length;
+        console.assert(blocks === 1, `${what}: ${selector} is one block per page — read ${blocks}; a twin is markup no file pin reads`);
+        const found = painters(block, selector);
+        if (found.unreadable.includes(home)) { skipPainters(home, what); return; }
+        const read = found.sources.length === 0 ? NO_SOURCES : found.sources.join(', ');
+        console.assert(found.sources.length === 1 && found.sources[0] === home,
+            `${what}: ${selector} is painted by ${home} alone — read ${read}; delete the second source or move its rule into ${home}`);
+        console.log(paintersLine(what, selector, found));
+    }
+
+    /** @param {string} home @param {string} what */
+    function skipPainters(home, what) {
+        console.log(`SKIP: ${what} — this engine refuses ${home}'s cssRules (file:// without --allow-file-access-from-files, or a cross-origin link)`);
+    }
+
     // MARK: the door — one face for every suite: the pose lands in the page's own seat, the verdict is read from the mirror
     const DOOR = 'door';
     const DOOR_CARD = '.placeholder';
@@ -350,6 +464,7 @@
     w.OpenLoopSanity = {
         run, checkViewport, mode, MOBILE_BP: panel.MOBILE_BP, door, faceProps, mustFind,
         roomProbe, assertRoomSplit, assertCardReads, assertLightPinTwin,
+        assertOnePainter,
         FACE_KEBABS, FACE_PROPS, ROOMS,
     };
 
@@ -565,8 +680,72 @@
         });
     }
 
+    /** @typedef {{ block: HTMLElement, style: HTMLStyleElement, adopted: CSSStyleSheet }} LivePainters */
+    const PROBE_BLOCK = 'painter-probe';
+    const PROBE_SELECTOR = `.${PROBE_BLOCK}`;
+    const PROBE_SHEET_ID = `${PROBE_BLOCK}-sheet`;
+    const PROBE_PAINTER_RULES = 8;
+    const PROBE_INLINE_GAP = '4px';
+
+    /** @returns {HTMLStyleElement} */
+    function probeSheet() {
+        const style = document.createElement('style');
+        style.id = PROBE_SHEET_ID;
+        style.textContent = `
+            ${PROBE_SELECTOR} { column-gap: 1px }
+            .zzz, ${PROBE_SELECTOR} { color: blue }
+            :is(.zzz, ${PROBE_SELECTOR}) { line-height: 2 }
+            @media (min-width: 1px) { ${PROBE_SELECTOR} { gap: 2px } }
+            body { & ${PROBE_SELECTOR} { gap: 5px } }
+            ${PROBE_SELECTOR} { &${PROBE_SELECTOR} { gap: 6px } & > * { z-index: 1 } }
+            ${PROBE_SELECTOR} > * { white-space: nowrap }
+            ${PROBE_SELECTOR}::after { content: '' }
+            ${PROBE_SELECTOR}:hover { color: red }
+            :not(${PROBE_SELECTOR}), div { outline: 0 }
+        `;
+        document.head.appendChild(style);
+        return style;
+    }
+
+    /** @returns {LivePainters} */
+    function probePainters() {
+        const block = document.createElement('div');
+        block.className = PROBE_BLOCK;
+        const adopted = new CSSStyleSheet();
+        adopted.replaceSync(`${PROBE_SELECTOR} { gap: 3px }`);
+        document.body.appendChild(block);
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, adopted];
+        return { block, style: probeSheet(), adopted };
+    }
+
+    /** @param {LivePainters} live */
+    function retirePainters(live) {
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== live.adopted);
+        live.style.remove();
+        live.block.removeAttribute('style');
+        live.block.remove();
+    }
+
+    /** @param {LivePainters} live @param {OkFn} ok */
+    function assertLivePainters(live, ok) {
+        const found = painters(live.block, PROBE_SELECTOR);
+        ok(found.sources.join('|') === `#${PROBE_SHEET_ID}|${ADOPTED_SHEET}`, `painters: the page sheet and the constructed sheet are both named — read '${found.sources.join(', ')}'`);
+        ok(found.rules === PROBE_PAINTER_RULES, `painters: ${PROBE_PAINTER_RULES} rules paint the probe — the page sheet's seven (bare, a comma part, an :is() part, under @media, nested under body, the wrapper and its nested &) plus the constructed sheet's one; > *, ::after, :hover, the nested > * and a \`div\` part beside a :not() paint nothing — read ${found.rules}`);
+        live.block.style.columnGap = PROBE_INLINE_GAP;
+        ok(painters(live.block, PROBE_SELECTOR).sources.includes(STYLE_ATTRIBUTE), 'painters: a style="" write on the block is a source of its own');
+    }
+
+    async function checkPainters() {
+        await probe('painters', async (_seat, ok) => {
+            const live = probePainters();
+            try { assertLivePainters(live, ok); } finally { retirePainters(live); }
+            const left = painters(live.block, PROBE_SELECTOR).sources;
+            ok(left.length === 0, `painters: the retired sources are gone — read '${left.join(', ')}'`);
+        });
+    }
+
     /** @type {ReadonlyArray<() => Promise<void>>} */
-    const DOOR_CHECKS = [checkPass, checkFail, checkThrow, checkSlots, checkOrder, checkList, checkSettle, checkSettleThrow, checkSettleAssert];
+    const DOOR_CHECKS = [checkPass, checkFail, checkThrow, checkSlots, checkOrder, checkList, checkSettle, checkSettleThrow, checkSettleAssert, checkPainters];
 
     async function runDoorChecks() {
         for (const check of DOOR_CHECKS) await check();

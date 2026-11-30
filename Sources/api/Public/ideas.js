@@ -39,7 +39,7 @@
     const payloadById = new Map();
     let painted = false;
     let queueSec, queueNote, track, trackLane, seatLine, pausedSec, pausedCaption, pausedCards;
-    let doneSec, doneCaption, doneCards;
+    let doneSec, doneCaption, doneCards, elsewhereSec, elsewhereCaption, elsewhereCards;
     /** @typedef {{ reducedMotion: () => boolean }} PanelKit */
     const panel = /** @type {Window & { OpenLoopPanel: PanelKit }} */ (/** @type {unknown} */ (window)).OpenLoopPanel;
     if (!panel) throw new Error('ideas: panel.js failed to load — the reveal\'s motion policy is required wiring, not an optional skin');
@@ -69,6 +69,7 @@
         if (!Array.isArray(data.done)) {
             throw new Error('Server sent a malformed finished list.');
         }
+        assertRunningLane(data);
         data.ideas.forEach(assertIdeaShape);
         data.paused.forEach(assertIdeaShape);
         for (const idea of data.done) {
@@ -77,6 +78,29 @@
                 throw new Error('Server sent a non-done idea in the finished lane.');
             }
         }
+    }
+
+    // MARK: the running lane — every live seat in the pool, this machine's and the fleet's; the elsewhere shelf reads it
+    /** @param {{ running?: FixtureIdea[], current?: FixtureIdea }} data — the lane as the gate expects it; the throws name what it rejects */
+    function assertRunningLane(data) {
+        if (!Array.isArray(data.running)) {
+            throw new Error('Server sent a malformed running lane.');
+        }
+        data.running.forEach(assertRunningIdea);
+        const current = data.current;
+        if (current && !data.running.some(idea => idea.id === current.id)) {
+            throw new Error('Server sent a current idea outside the running lane.');
+        }
+    }
+
+    /** @param {FixtureIdea} idea */
+    function assertRunningIdea(idea) {
+        assertIdeaShape(idea);
+        if (idea.state !== 'running') throw new Error('Server sent a non-running idea in the running lane.');
+        if (typeof idea.claimed_by !== 'string' || idea.claimed_by === '') {
+            throw new Error('Server sent a running idea without its claim owner.');
+        }
+        if (typeof idea.live !== 'boolean') throw new Error('Server sent a running idea without its liveness.');
     }
 
     function assertProjectPausesShape(map) {
@@ -158,7 +182,7 @@
     }
 
     // MARK: card paint — every lane maps explicitly; Record<Lane,…> flags a gap at check time, assertLane at run time
-    /** @typedef {'before'|'next'|'current'|'paused'|'done'|'rot'} Lane */
+    /** @typedef {'before'|'next'|'current'|'elsewhere'|'paused'|'done'|'rot'} Lane */
     /** @typedef {{ classes: string, badge: string, ink: string[] }} LaneSpec */
 
     /** @type {Record<Lane, LaneSpec>} */
@@ -188,7 +212,13 @@
             badge: '<span class="idea-slot-badge idea-slot-badge--done">✓ DONE</span>',
             ink: ['background-color', 'border-top-color', 'border-left-color', 'border-left-width']
         },
-        rot: { classes: 'cell idea-card', badge: '', ink: [] }
+        rot: { classes: 'cell idea-card', badge: '', ink: [] },
+        // the elsewhere shelf: alive, but another machine's turn — no seat, no beacon, no lever, and the kit's own shadow
+        elsewhere: {
+            classes: 'cell idea-card idea-card--elsewhere',
+            badge: '<span class="idea-slot-badge idea-slot-badge--elsewhere" title="Running on another machine — pause it there, or wait for the turn to finish."><span class="idea-ring" aria-hidden="true"></span>RUNNING ELSEWHERE</span>',
+            ink: ['background-color', 'border-left-color', 'border-left-width']
+        }
     };
 
     /** @param {string} lane */
@@ -218,11 +248,27 @@
         return `<span class="idea-card-project" title="${esc(idea.instance_id)}">${esc(shortPath(idea.instance_id))}</span>`;
     }
 
+    // the JS twin of IdeaHandler.swift's machineLabelPrefix / machineLabelIdLength — ONE spelling of a holder, two languages
+    const MACHINE_LABEL_PREFIX = 'machine · ';
+    const MACHINE_LABEL_ID_LENGTH = 4;
+
+    /** @param {string} claimedBy */
+    function holderLabel(claimedBy) {
+        return `${MACHINE_LABEL_PREFIX}${claimedBy.slice(0, MACHINE_LABEL_ID_LENGTH)}`;
+    }
+
+    /** a seat in the running lane — assertRunningIdea guarantees its owner @typedef {FixtureIdea & { claimed_by: string }} ClaimedIdea */
+
+    /** the owner chip — only the elsewhere lane names a holder: this machine's own seat is the page's, not a stranger's
+     * @param {ClaimedIdea} idea @param {Lane} lane */
+    function machineChipHtml(idea, lane) {
+        if (lane !== 'elsewhere') return '';
+        return `<span class="idea-card-machine" title="${esc(idea.claimed_by)}">${esc(holderLabel(idea.claimed_by))}</span>`;
+    }
+
     function dateChipHtml(idea, lane) {
-        // TODO: phase-2 runtimer seam — the "since HH:MM" claim clock is a different tense; kit pose only if a second tense-consumer appears.
-        if (lane === 'current' && idea.last_executed_at) {
-            return `<span class="idea-card-date" title="the executor's claim time">since ${esc(fmtClock(idea.last_executed_at))}</span>`;
-        }
+        // TODO(runtimer kit): `since` now has two consumers (mine + elsewhere) — promote it to a kit pose if a third appears; until then one helper, one tense
+        if (lane === 'current' || lane === 'elsewhere') return sinceChipHtml(idea);
         if (lane === 'done') {
             // done_at is the verdict's stamp; a done idea that predates the field falls back to its last claim (the server's own fallback)
             const when = `finished ${fmtDate(idea.done_at ?? idea.last_executed_at ?? idea.created_at)}`;
@@ -235,7 +281,14 @@
     }
 
     function dateSlotHtml(idea, lane) {
-        return dateChipHtml(idea, lane) + trailToggleHtml(idea) + stateBtnHtml(idea);
+        return dateChipHtml(idea, lane) + trailToggleHtml(idea) + stateBtnHtml(idea, lane);
+    }
+
+    /** the claim time on whichever machine holds the turn — this machine's seat and the elsewhere shelf both read it
+     * @param {FixtureIdea} idea @returns {string} */
+    function sinceChipHtml(idea) {
+        if (!idea.last_executed_at) return '';
+        return `<span class="idea-card-date" title="the claim time on the machine holding the turn">since ${esc(fmtClock(idea.last_executed_at))}</span>`;
     }
 
     // MARK: subtask strip — the wire's last element is the newest micro-task
@@ -372,9 +425,11 @@
         assertIdeas(Object.hasOwn(KNOWN_STATES, state), `Unknown idea state: ${state}`);
     }
 
-    function stateBtnHtml(idea) {
+    /** @param {FixtureIdea} idea @param {Lane} lane @returns {string} */
+    function stateBtnHtml(idea, lane) {
         assertState(idea.state);
-        if (idea.state === 'done') return '';
+        // nothing on the elsewhere card is actionable here — no lever to deaden (the server's 409 is the second line)
+        if (idea.state === 'done' || lane === 'elsewhere') return '';
         return ideaLever.html({
             scope: 'idea', label: '',
             held: idea.state === 'paused', live: idea.state === 'running',
@@ -453,7 +508,7 @@
         card.className = spec.classes;
         card.classList.toggle('idea-card--held', idea.held === true);
         paintSlot(card.querySelector('.idea-strip-slot'), stripHtml(idea, lane));
-        paintSlot(card.querySelector('.idea-card-meta-left'), spec.badge + heldChipHtml(idea) + wfChipHtml(idea) + projectChipHtml(idea));
+        paintSlot(card.querySelector('.idea-card-meta-left'), spec.badge + machineChipHtml(idea, lane) + heldChipHtml(idea) + wfChipHtml(idea) + projectChipHtml(idea));
         paintSlot(card.querySelector('.idea-card-date-slot'), dateSlotHtml(idea, lane));
         paintSlot(card.querySelector('.idea-trail-slot'), trailHtml(idea));
         assertTrailPair(card);
@@ -577,9 +632,10 @@
     function buildSkeleton() {
         listEl.replaceChildren();
         buildTrack();
+        buildElsewhereSection();
         buildDoneSection();
         buildPausedSection();
-        listEl.append(queueSec, doneSec, pausedSec, el('p', 'ideas-stage2', 'One idea at a time · round-robin · least-recently-touched first — the runner works while you don’t.'));
+        listEl.append(queueSec, elsewhereSec, doneSec, pausedSec, el('p', 'ideas-stage2', 'One idea at a time · round-robin · least-recently-touched first — the runner works while you don’t.'));
     }
 
     // MARK: the rotation track — the scroller and its lane are built once (buildTrack); a poll only re-orders the lane in place (settleLane)
@@ -604,6 +660,15 @@
         const seat = el('div', 'idea-seat-idle', '⏳ Between ideas — the next tick (~60 s) claims the least-recently-touched.');
         seat.setAttribute('role', 'status');
         return seat;
+    }
+
+    function buildElsewhereSection() {
+        elsewhereSec = el('div', 'idea-elsewhere-divider');
+        elsewhereSec.hidden = true;
+        elsewhereCaption = el('div', 'idea-lane-caption');
+        elsewhereCaption.title = 'These ideas rejoin this machine\'s rotation when their turns end.';
+        elsewhereCards = el('div', 'idea-elsewhere-cards');
+        elsewhereSec.append(elsewhereCaption, elsewhereCards);
     }
 
     function buildDoneSection() {
@@ -642,10 +707,11 @@
         revealSeat(seat);
     }
 
-    /** @param {TrackCut} cut @param {{ done: FixtureIdea[], paused: FixtureIdea[] }} data */
+    /** @param {TrackCut} cut @param {{ running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[] }} data */
     function paintQueueNote(cut, data) {
-        const below = [data.done.length && `${data.done.length} finished`, data.paused.length && `${data.paused.length} paused`]
-            .filter(Boolean).join(', ');
+        const elsewhere = elsewhereOf(data).length;
+        const below = [elsewhere && `${elsewhere} running elsewhere`, data.done.length && `${data.done.length} finished`,
+            data.paused.length && `${data.paused.length} paused`].filter(Boolean).join(', ');
         queueNote.hidden = Boolean(cut.upcoming.length || cut.current);
         queueNote.textContent = `Nothing queued${below ? ` — ${below} below.` : '.'}`;
     }
@@ -661,6 +727,22 @@
             else trackLane.insertBefore(node, at);
         });
         [...trackLane.children].slice(nodes.length).forEach(gone => gone.remove());
+    }
+
+    // MARK: the elsewhere shelf — running MINUS this machine's own seat: alive, listed, never claimable from here
+    /** @param {{ running: FixtureIdea[], current?: FixtureIdea }} data @returns {FixtureIdea[]} */
+    function elsewhereOf(data) {
+        assertIdeas(Array.isArray(data.running), 'elsewhereOf: the shelf reads the wire\'s running array');
+        return data.running.filter(idea => idea.id !== data.current?.id);
+    }
+
+    /** @param {FixtureIdea[]} seats */
+    function paintElsewhere(seats) {
+        elsewhereSec.hidden = !seats.length;
+        if (elsewhereSec.hidden) return;
+        elsewhereCaption.textContent = `── elsewhere · running on another machine (${seats.length}) ──`;
+        elsewhereCards.replaceChildren();
+        seats.forEach(idea => elsewhereCards.append(paintedCard(idea, 'elsewhere')));
     }
 
     // MARK: the finished shelf — DONE ideas, newest-finished first; the executor never schedules them again
@@ -726,12 +808,25 @@
         tagEl.title = 'Failures counted across every idea’s full micro-task history.';
         const parts = [`${data.ideas.length} queued`];
         if (data.current) parts.push('1 running');
-        const failed = [...data.ideas, ...data.paused, ...(data.current ? [data.current] : [])]
-            .reduce((sum, idea) => sum + subtasksOf(idea).filter(failedStep).length, 0);
+        const elsewhere = elsewhereOf(data).length;
+        if (elsewhere) parts.push(`${elsewhere} running elsewhere`);
+        const failed = failedStepsOf(data);
         if (failed) parts.push(`${failed} failed step${failed === 1 ? '' : 's'}`);
-        if (data.done.length) parts.push(`${data.done.length} done`);
-        if (data.paused.length) parts.push(`${data.paused.length} paused`);
-        writeTagIfMoved(parts.join(' · '));
+        writeTagIfMoved([...parts, ...shelfCounts(data)].join(' · '));
+    }
+
+    /** the shelves' clauses, in the page's own order — a zero count says nothing
+     * @param {{ done: FixtureIdea[], paused: FixtureIdea[] }} data */
+    function shelfCounts(data) {
+        return [data.done.length && `${data.done.length} done`, data.paused.length && `${data.paused.length} paused`]
+            .filter(Boolean);
+    }
+
+    /** current rides running, so its steps are counted once — never twice
+     * @param {{ ideas: FixtureIdea[], paused: FixtureIdea[], running: FixtureIdea[] }} data @returns {number} */
+    function failedStepsOf(data) {
+        return [...data.ideas, ...data.paused, ...data.running]
+            .reduce((sum, idea) => sum + subtasksOf(idea).filter(failedStep).length, 0);
     }
 
     /** @param {string} text */
@@ -744,6 +839,7 @@
         for (const idea of data.ideas) payloadById.set(idea.id, idea);
         for (const idea of data.paused) payloadById.set(idea.id, idea);
         for (const idea of data.done) payloadById.set(idea.id, idea);
+        for (const idea of data.running) payloadById.set(idea.id, idea); // the elsewhere card's trail repaints from here
         if (data.current) payloadById.set(data.current.id, data.current);
     }
 
@@ -759,15 +855,17 @@
         revealOpenCard(); // whatever the pose — the empty pose has no open trail, so it spends the attempt and moves nothing
     }
 
-    /** @param {TrackCut} cut @param {{ done: FixtureIdea[], paused: FixtureIdea[] }} data */
+    /** @param {TrackCut} cut @param {{ running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[] }} data */
     function isEmptyQueue(cut, data) {
-        return !cut.upcoming.length && !cut.current && !data.paused.length && !data.done.length;
+        // a foreign live seat counts: a queue whose only idea works one desk away is not empty (the bug in its worst form)
+        return !cut.upcoming.length && !cut.current && !data.paused.length && !data.done.length && !elsewhereOf(data).length;
     }
 
-    /** @param {TrackCut} cut @param {{ ideas: FixtureIdea[], done: FixtureIdea[], paused: FixtureIdea[] }} data */
+    /** @param {TrackCut} cut @param {{ ideas: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[] }} data */
     function paintLanes(cut, data) {
         if (!painted) buildSkeleton();
         paintQueue(cut, data);
+        paintElsewhere(elsewhereOf(data));
         paintDone(data);
         paintPaused(data);
         painted = true;
@@ -777,6 +875,7 @@
         const held = data.project_pauses;
         for (const idea of data.ideas) idea.held = held[idea.instance_id] === true;
         for (const idea of data.paused) idea.held = held[idea.instance_id] === true;
+        for (const idea of data.running) idea.held = held[idea.instance_id] === true;
         if (data.current) data.current.held = held[data.current.instance_id] === true;
         // DONE ideas wear no HELD chip — the hold is a rotation lever, and their rotation is over
     }
@@ -922,9 +1021,14 @@
      * @property {number} [done_at]
      * @property {number} steps
      * @property {{ id: string, task: string, result?: 'ok'|'failed', output?: string }[]} [mini_subtasks]
+     * @property {string} [claimed_by]
+     * @property {boolean} [live]
      */
 
-    /** @returns {{ ideas: FixtureIdea[], paused: FixtureIdea[], done: FixtureIdea[], current?: FixtureIdea, engine_paused: boolean, project_pauses: Record<string, boolean> }} */
+    /** the wire's own invariant, in fixtures too: `current` always rides `running` */
+    const MY_CLAIM = 'this-machine';
+
+    /** @returns {{ ideas: FixtureIdea[], paused: FixtureIdea[], done: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, engine_paused: boolean, project_pauses: Record<string, boolean> }} */
     function sanityFixture() {
         /** @type {{ id: string, task: string, result?: 'ok'|'failed' }[]} */
         const dozen = Array.from({ length: 12 }, (_, i) => ({
@@ -941,6 +1045,7 @@
             paused: [{ id: 'p', text: 'park', workflow_id: 'w', created_at: 50, state: 'paused', instance_id: '/proj/x',
                        steps: 2, mini_subtasks: [{ id: 'p1', task: 'paused one' }, { id: 'p2', task: 'paused two' }] }],
             done: [],
+            running: [],
             engine_paused: false,
             project_pauses: {}
         };
@@ -967,8 +1072,34 @@
         const claimedAtMs = 1700000000000;
         const f = sanityFixture();
         const [claimed] = f.ideas.splice(0, 1);
-        f.current = { ...claimed, state: 'running', last_executed_at: claimedAtMs, steps: 3,
+        f.current = { ...claimed, state: 'running', last_executed_at: claimedAtMs, claimed_by: MY_CLAIM, live: true, steps: 3,
                       mini_subtasks: [{ id: 'r1', task: 'step one' }, { id: 'r2', task: 'step two', result: 'ok' }, { id: 'r3', task: 'Wire the toggle' }] };
+        f.running = [f.current];
+        return f;
+    }
+
+    /** this machine's seat AND a foreign one — the tag's `1 running · 1 running elsewhere` and the shelf, in one queue */
+    function sanityElsewhereFixture() {
+        const f = sanityRunningFixture();
+        const [mine] = f.running; // the fixture's own seat — a foreign claim is the same shape with another owner
+        f.running.push({ ...mine, id: 'theirs', text: 'theirs now', instance_id: '/proj/z', claimed_by: 'other-machine-42',
+                         steps: 2, mini_subtasks: [{ id: 't1', task: 'Wiring the toggle' }, { id: 't2', task: 'Proving the trail', result: 'ok' }] });
+        return f;
+    }
+
+    /** a foreign seat with NO local claim at all — the empty pose must never fire while it is lit */
+    function sanityElsewhereOnlyFixture() {
+        const f = sanityElsewhereFixture();
+        f.ideas = [];
+        f.paused = [];
+        f.current = undefined;
+        f.running.shift();
+        return f;
+    }
+
+    function sanityElsewhereHeldFixture() {
+        const f = sanityElsewhereFixture();
+        f.project_pauses = { '/proj/z': true };
         return f;
     }
 
@@ -1017,6 +1148,8 @@
         assertQueueShape(sanityFixture());
         assertQueueShape(sanityRunningFixture());
         assertQueueShape(sanityDoneFixture());
+        assertQueueShape(sanityElsewhereFixture());
+        assertRunningLaneRules();
         const ideas = sanityFixture().ideas;
         mustThrow('a null current seat — the wire omits the key, never null', () => assertQueueShape({ ...sanityFixture(), current: null }));
         mustThrow('an unknown state — no silent parking', () => assertQueueShape({ ...sanityFixture(), ideas: ideas.map(i => ({ ...i, state: 'archived' })) }));
@@ -1041,6 +1174,19 @@
         assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: 1, mini_subtasks: [{ id: 'x', task: 'a', result: 'ok', output: 'all done' }] }] });
         mustThrow('a non-string micro-task output', () => assertQueueShape({ ...sanityFixture(), ideas: [{ ...ideas[0], steps: 1, mini_subtasks: [{ id: 'x', task: 'a', result: 'ok', output: 42 }] }] }));
         console.log('OK: checkWireGate');
+    }
+
+    /** the running lane's own promises — one wire lie per line, each failing loud instead of painting a wrong lane */
+    function assertRunningLaneRules() {
+        const seat = sanityElsewhereFixture();
+        const { running: _, ...bare } = seat;
+        mustThrow('a missing running lane', () => assertQueueShape(/** @type {*} */ (bare)));
+        mustThrow('a null running lane', () => assertQueueShape({ ...seat, running: null }));
+        mustThrow('a non-running idea in the running lane', () => assertQueueShape({ ...seat, running: [seat.ideas[0]] }));
+        mustThrow('a running idea without its claim owner', () => assertQueueShape({ ...seat, running: [{ ...seat.current, claimed_by: undefined }] }));
+        mustThrow('a running idea whose owner is an empty string', () => assertQueueShape({ ...seat, running: [{ ...seat.current, claimed_by: '' }] }));
+        mustThrow('a running idea without its liveness', () => assertQueueShape({ ...seat, running: [{ ...seat.current, live: undefined }] }));
+        mustThrow('a current idea outside the running lane', () => assertQueueShape({ ...seat, running: [seat.running[1]] }));
     }
 
     function checkFailedStepPaint() {
@@ -1211,7 +1357,7 @@
         const fixture = sanityDoneFixture();
         console.assert(fixture.done.map(i => i.id).join(',') === 'd2,d1', 'track: the finished shelf keeps the server\'s newest-finished order');
         console.assert(fixture.paused.length === 1 && fixture.paused[0].id === 'p', 'track: the parked shelf keeps its one idea');
-        const shelf = new Set([...fixture.done, ...fixture.paused].map(i => i.id));
+        const shelf = new Set([...fixture.done, ...fixture.paused, ...elsewhereOf(sanityElsewhereFixture())].map(i => i.id));
         const aboard = trackIdeas(trackOf(fixture)).filter(i => shelf.has(i.id));
         console.assert(aboard.length === 0, `track: no shelf idea ever boards the track — got ${aboard.map(i => i.id).join(',')}`);
     }
@@ -1420,9 +1566,22 @@
         const [head, ...rest] = fixture.ideas;
         if (seated === undefined || head === undefined) throw new Error('advance: the next tick needs both a seated claim and a head to claim');
         const tick = Math.max(ranAt(seated), ...fixture.ideas.map(ranAt)) + TICK_MS;
+        return { ...fixture, ideas: [...rest, retiredSeat(seated, tick)], ...nextSeat(fixture, head, tick) };
+    }
+
+    /** @param {FixtureIdea} seated @param {number} tick @returns {FixtureIdea} */
+    function retiredSeat(seated, tick) {
+        return { ...seated, state: 'idle', last_executed_at: tick + RETIRE_AFTER_CLAIM_MS, claimed_by: undefined, live: false };
+    }
+
+    /** the tick's two writes: the seat that holds the next turn, and the `running` lane that carries it
+     * @param {ReturnType<typeof sanityFixture>} fixture @param {FixtureIdea} head @param {number} tick
+     * @returns {Pick<ReturnType<typeof sanityFixture>, 'current' | 'running'>} */
+    function nextSeat(fixture, head, tick) {
         /** @type {FixtureIdea} */
-        const retired = { ...seated, state: 'idle', last_executed_at: tick + RETIRE_AFTER_CLAIM_MS };
-        return { ...fixture, ideas: [...rest, retired], current: { ...head, state: 'running', last_executed_at: tick } };
+        const claimed = { ...head, state: 'running', last_executed_at: tick, claimed_by: MY_CLAIM, live: true };
+        const kept = fixture.running.filter(idea => idea.id !== fixture.current?.id);
+        return { current: claimed, running: [...kept, claimed] };
     }
 
     /** @param {ReturnType<typeof sanityFixture>} fixture @param {number} count @returns {ReturnType<typeof sanityFixture>[]} */
@@ -1459,9 +1618,12 @@
         paint(sanityFixture());
         console.assert(Boolean(list.querySelector('.idea-seat-idle')) && Boolean(list.querySelector('.idea-card--next')),
             'paint: a queued-but-idle queue paints the seat + UP NEXT, not the empty pose');
-        paint({ ideas: [], paused: [], done: [], engine_paused: false, project_pauses: {} });
+        paint({ ideas: [], paused: [], done: [], running: [], engine_paused: false, project_pauses: {} });
         console.assert((list.textContent ?? '').includes('No ideas in the queue'),
             'paint: a truly empty queue paints the empty pose');
+        paint(sanityElsewhereOnlyFixture());
+        console.assert(!(list.textContent ?? '').includes('No ideas in the queue') && Boolean(list.querySelector('.idea-elsewhere-cards')),
+            'paint: a queue whose only idea runs elsewhere paints the shelf — never the empty pose');
         paint({ ...sanityDoneFixture(), ideas: [], paused: [] });
         console.assert((list.textContent ?? '').includes('2 finished') && Boolean(list.querySelector('.idea-done-cards')),
             'paint: a queue holding nothing but finished ideas paints the shelf, never the empty pose');
@@ -1538,6 +1700,92 @@
         console.assert(card.querySelector('.idea-step-strip--deciding'), 'running: no sediment yet — the first-step ask renders');
         console.assert(card.querySelector('.idea-trail') === null && card.querySelector('.idea-steps-toggle') === null,
             'running: no sediment — no dead trail, no dead toggle');
+    }
+
+    // MARK: the elsewhere shelf — another machine's live turn, listed here and claimable nowhere on this page
+    function checkElsewherePaint() {
+        withPaintedQueue(sanityElsewhereFixture(), list => {
+            assertElsewhereShelf(list);
+            assertElsewhereCard(need(list.querySelector('.idea-card--elsewhere'), 'the elsewhere card'));
+        });
+        assertElsewhereHeld();
+        assertNoBeaconOnElsewhere();
+        assertElsewhereDarkRoom();
+        console.log('OK: checkElsewherePaint');
+    }
+
+    /** @param {HTMLElement} list */
+    function assertElsewhereShelf(list) {
+        console.assert(need(list.querySelector('.idea-elsewhere-divider'), 'the elsewhere shelf').hidden === false,
+            'elsewhere: the shelf paints for a foreign live seat');
+        console.assert((list.querySelector('.idea-elsewhere-divider .idea-lane-caption')?.textContent ?? '').includes('(1)'),
+            'elsewhere: the caption counts the fleet\'s seats');
+        console.assert(!list.querySelector('.idea-track-lane [data-idea-id="theirs"]'), 'elsewhere: a foreign idea never boards the track');
+        console.assert(tagEl.textContent === '2 queued · 1 running · 1 running elsewhere · 1 failed step · 1 paused',
+            `elsewhere: the tag counts mine and theirs apart — got '${tagEl.textContent}'`);
+    }
+
+    /** @param {HTMLElement} card */
+    function assertElsewhereCard(card) {
+        console.assert(card.querySelector('.idea-slot-badge--elsewhere')?.textContent.includes('RUNNING ELSEWHERE'),
+            'elsewhere: the badge names the state');
+        console.assert(card.querySelector('.idea-ring') !== null && card.querySelector('.status-dot') === null,
+            'elsewhere: a still ring, never the seat\'s pulsing dot');
+        console.assert(!card.querySelector('.idea-lever-btn'), 'elsewhere: no lever — the turn is not this machine\'s to stop');
+        console.assert(card.querySelector('[role="status"]') === null, 'elsewhere: no live region — the shelf is silent');
+        console.assert(card.querySelector('.idea-card-date')?.textContent.startsWith('since'), 'elsewhere: the claim time reads "since"');
+        console.assert(card.querySelector('.idea-card-machine')?.textContent === 'machine · othe', 'elsewhere: the owner chip names the holder');
+        assertElsewhereTrail(card);
+    }
+
+    /** @param {HTMLElement} card */
+    function assertElsewhereTrail(card) {
+        console.assert(!card.querySelector('.idea-step-strip--executing') && card.querySelector('.idea-step-strip-label')?.textContent === 'Last step',
+            'elsewhere: the strip is settled — another machine\'s step is not this machine\'s turn');
+        const toggle = /** @type {HTMLButtonElement|null} */ (card.querySelector('.idea-steps-toggle'));
+        console.assert(toggle instanceof HTMLButtonElement, 'elsewhere: the trail door is the card\'s one control');
+        if (!(toggle instanceof HTMLButtonElement)) return;
+        toggleTrail(toggle);
+        console.assert(card.querySelector('.idea-trail') !== null, 'elsewhere: the trail opens — its payload rode cachePayloads');
+        expandedIdeas.delete(card.dataset.ideaId);
+    }
+
+    /** the hold is a project-level fact: worn on a live card, but it must not dim one */
+    function assertElsewhereHeld() {
+        const free = elsewhereTextColour(sanityElsewhereFixture());
+        const held = elsewhereTextColour(sanityElsewhereHeldFixture());
+        console.assert(free !== '' && free === held, `elsewhere: the hold does not dim a live card — read '${free}' vs '${held}'`);
+    }
+
+    /** @param {ReturnType<typeof sanityFixture>} fixture @returns {string} */
+    function elsewhereTextColour(fixture) {
+        let colour = '';
+        withPaintedQueue(fixture, list => {
+            colour = getComputedStyle(need(list.querySelector('.idea-card--elsewhere .idea-card-text'), 'the elsewhere text')).color;
+        });
+        return colour;
+    }
+
+    function assertNoBeaconOnElsewhere() {
+        const idea = { ...sanityElsewhereFixture().running[1] };
+        const card = paintedCard(idea, 'next');
+        paintedCard(idea, 'elsewhere');
+        console.assert(!card.classList.contains('beacon'), 'elsewhere: boarding the shelf fires no beacon — that arrival belongs to the seat');
+    }
+
+    /** the light-room green is 2.5:1 on the dark card — the badge, its ring and the chip re-ink with the room */
+    function assertElsewhereDarkRoom() {
+        const faces = sanityKit.roomProbe(['color'], elsewhereChrome);
+        const badge = faces.dark.nodes[0]?.color, ring = faces.dark.nodes[1]?.color;
+        console.assert(faces.light.nodes[0]?.color === 'rgb(22, 101, 52)' && badge === 'rgb(52, 199, 89)',
+            `elsewhere: the badge re-inks for the dark room — read '${faces.light.nodes[0]?.color}' / '${badge}'`);
+        console.assert(ring === 'rgb(52, 199, 89)', `elsewhere: the ring wears the badge's own ink in the dark room — read '${ring}'`);
+    }
+
+    /** @param {HTMLElement} host @returns {Element[]} */
+    function elsewhereChrome(host) {
+        const card = host.appendChild(paintedCard({ ...sanityElsewhereFixture().running[1], id: 'room-elsewhere' }, 'elsewhere'));
+        return [need(card.querySelector('.idea-slot-badge--elsewhere'), 'the elsewhere badge'), need(card.querySelector('.idea-ring'), 'the ring')];
     }
 
     function checkStateButtons() {
@@ -1846,6 +2094,12 @@
         updateTag(sanityFixture());
         console.assert(!tagEl.textContent.includes('running'), `tag: idle — no running count — got ${tagEl.textContent}`);
         console.assert(tagEl.textContent.includes('1 failed step'), `tag: a failed micro-task counts as a failed step — got ${tagEl.textContent}`);
+        updateTag(sanityElsewhereFixture());
+        console.assert(tagEl.textContent.includes('1 running · 1 running elsewhere'),
+            `tag: mine and theirs are counted apart — got ${tagEl.textContent}`);
+        updateTag(sanityElsewhereOnlyFixture());
+        console.assert(tagEl.textContent === '0 queued · 1 running elsewhere',
+            `tag: a foreign seat with no local claim reads exactly this — got '${tagEl.textContent}'`);
         console.log('OK: checkTagCounts');
     }
 
@@ -1895,6 +2149,12 @@
         parked.engine_paused = true;
         paintEngine(parked);
         console.assert(engineToggle.textContent === 'Ideas · paused', `engine: paused with no claim says paused — got ${engineToggle.textContent}`);
+        const foreignSeat = sanityElsewhereFixture();
+        foreignSeat.engine_paused = true;
+        foreignSeat.current = undefined;
+        paintEngine(foreignSeat);
+        console.assert(engineToggle.textContent === 'Ideas · paused',
+            `engine: a foreign seat with the engine paused says paused — another machine's turn is not this one's to finish — got ${engineToggle.textContent}`);
         console.log('OK: checkEnginePaint');
     }
 
@@ -1926,6 +2186,7 @@
         before: () => paintedCard({ ...sanityFixture().ideas[2], id: 'face-before' }, 'before'),
         next: () => paintedCard({ ...sanityFixture().ideas[0], id: 'face-next' }, 'next'),
         current: () => paintedCard({ ...sanityRunningFixture().current, id: 'face-current' }, 'current'),
+        elsewhere: () => paintedCard({ ...sanityElsewhereFixture().running[1], id: 'face-elsewhere' }, 'elsewhere'),
         paused: () => paintedCard({ ...sanityFixture().paused[0], id: 'face-paused' }, 'paused'),
         done: () => paintedCard({ ...sanityDoneFixture().done[0], id: 'face-done' }, 'done'),
         rot: () => paintedCard({ ...sanityFixture().ideas[1], id: 'face-rot' }, 'rot')
@@ -2539,7 +2800,8 @@
 
     const SANITY_CHECKS = [
         checkWireGate, checkFailedStepPaint, checkOutcomePaint, checkTrackCut, checkTrackOrder, checkTrackGeometry, checkTrackReveal,
-        checkQueuePaint, checkCardPaint, checkBeaconOnCurrentEntry, checkRunningPaint, checkStateButtons, checkHeldPaint, checkDonePaint,
+        checkQueuePaint, checkCardPaint, checkBeaconOnCurrentEntry, checkRunningPaint, checkElsewherePaint, checkStateButtons,
+        checkHeldPaint, checkDonePaint,
         checkTrail, checkTrailCut, checkTrailBorn, checkSettledLanes, checkSingleStepLedger, checkSubtaskEscaping,
         checkStillPoll, checkDrawerSurvivesPoll, checkToggleRepaint, checkTagCounts, checkTagWritesOnChange, checkEnginePaint, checkCellFaces,
         checkCellRooms, checkCellContract, checkCountdownWiring, checkToggleResets,
