@@ -35,7 +35,7 @@
     const RUNNING_BADGE_LIVE_CLASS = 'is-running';
     const RUNNING_BADGE_LABEL = 'running badge';
     const FLEET_WIDE_BADGE_SCOPE = null;
-    const listEl = document.getElementById('ideasList');
+    const listEl = /** @type {HTMLElement} */ (document.getElementById('ideasList'));
     if (!(listEl instanceof HTMLElement)) throw new Error('ideas: #ideasList missing — the queue list is required markup');
     const tagEl = document.getElementById('queueTag');
     if (!(tagEl instanceof HTMLElement)) throw new Error('ideas: #queueTag missing — the queue tag is required markup');
@@ -64,15 +64,31 @@
     const chipBtn = document.getElementById('refreshCountdown');
     if (!(chipBtn instanceof HTMLButtonElement)) throw new Error('ideas: #refreshCountdown button missing — the countdown chip is required markup');
     /** @type {ChipClock} */ let countdown;
+    /** @type {Record<string, HTMLElement>} */
     const cards = {};
     const expandedIdeas = new Set();
     const payloadById = new Map();
     let painted = false;
-    let queueSec, trackLane, pausedSec, pausedCaption, pausedCards;
+    /** @typedef {'loading' | 'empty' | 'fail'} Pose */
+    /** @type {Record<Pose, Pose>} */
+    const POSE = Object.freeze({ loading: 'loading', empty: 'empty', fail: 'fail' });
+    /** @typedef {{ name: Pose | null, html: string }} PaintedPose */
+    /** @type {PaintedPose} */
+    let listPose = { name: null, html: '' };
+    /** @type {HTMLElement} */ let queueSec;
+    /** @type {HTMLElement} */ let trackLane;
+    /** @type {HTMLElement} */ let pausedSec;
+    /** @type {HTMLElement} */ let pausedCaption;
+    /** @type {HTMLElement} */ let pausedCards;
     /** @type {HTMLElement} */ let queueNote;
     /** @type {HTMLElement} */ let track;
     /** @type {HTMLElement} */ let seatLine;
-    let doneSec, doneCaption, doneCards, elsewhereSec, elsewhereCaption, elsewhereCards;
+    /** @type {HTMLElement} */ let doneSec;
+    /** @type {HTMLElement} */ let doneCaption;
+    /** @type {HTMLElement} */ let doneCards;
+    /** @type {HTMLElement} */ let elsewhereSec;
+    /** @type {HTMLElement} */ let elsewhereCaption;
+    /** @type {HTMLElement} */ let elsewhereCards;
     /** @type {HTMLElement} */ let heldSec;
     /** @type {HTMLElement} */ let heldCaption;
     /** @type {HTMLElement} */ let heldCards;
@@ -645,16 +661,19 @@
 
     // MARK: stillness — an unchanged string never re-injects (a re-injected strip re-runs strip-in)
     const paintedHtml = new WeakMap();
+    /** @param {HTMLElement | null} slot @param {string} html @returns {boolean} */
     function paintSlot(slot, html) {
         if (!(slot instanceof HTMLElement)) throw new Error('ideas: paintSlot needs a card slot from cardFor()');
-        if (paintedHtml.get(slot) === html) return;
+        if (paintedHtml.get(slot) === html) return false;
         slot.innerHTML = html;
         paintedHtml.set(slot, html);
+        return true;
     }
 
     /** @param {HTMLElement} card @param {FixtureIdea} idea @param {Lane} lane @param {LaneSpec} spec */
     function paintCardSlots(card, idea, lane, spec) {
-        paintSlot(card.querySelector('.idea-strip-slot'), stripHtml(idea, lane));
+        const stripChanged = paintSlot(card.querySelector('.idea-strip-slot'), stripHtml(idea, lane));
+        if (stripChanged) delete card.dataset.moved;
         paintSlot(card.querySelector('.idea-card-meta-left'), spec.badge + machineChipHtml(idea, lane) + heldChipHtml(idea, lane) + wfChipHtml(idea) + projectChipHtml(idea));
         paintSlot(card.querySelector('.idea-card-date-slot'), dateSlotHtml(idea, lane));
         paintSlot(card.querySelector('.idea-trail-slot'), trailHtml(idea));
@@ -680,7 +699,7 @@
         if (id === undefined) throw new Error('trail: a toggled card lost its idea id — the paint is keyed by it');
         if (expandedIdeas.has(id)) expandedIdeas.delete(id);
         else expandedIdeas.add(id);
-        repaintTrail(card, id);
+        withCardFocusKept(() => repaintTrail(card, id));
     }
 
     /** @param {HTMLElement} card @returns {Lane} */
@@ -712,6 +731,49 @@
         for (const id of expandedIdeas) if (!payloadById.has(id)) expandedIdeas.delete(id);
     }
 
+    // MARK: card focus
+    const LEVER_SELECTOR = '.idea-lever-btn';
+    const TRAIL_TOGGLE_SELECTOR = '.idea-steps-toggle';
+    const CARD_CONTROLS = [LEVER_SELECTOR, TRAIL_TOGGLE_SELECTOR];
+
+    /** @typedef {{ id: string, control: string }} CardFocusAddress */
+
+    /** @returns {CardFocusAddress | undefined} */
+    function cardFocusAddress() {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLElement)) return undefined;
+        const card = active.closest('.idea-card');
+        if (card === null) return undefined;
+        if (!(card instanceof HTMLElement)) throw new Error('focus: a card is an HTML element — the address reads its dataset');
+        const id = card.dataset.ideaId;
+        if (id === undefined) throw new Error('focus: a focused card lost its idea id — the address is keyed by it');
+        const control = CARD_CONTROLS.find(selector => active.matches(selector));
+        if (control === undefined) throw new Error(`focus: a reader holds only ${CARD_CONTROLS.join(' or ')} inside card ${id} — got ${active.tagName.toLowerCase()}`);
+        return { id, control };
+    }
+
+    /** @param {string} id @returns {HTMLElement | undefined} */
+    function cachedCard(id) {
+        return Object.hasOwn(cards, id) ? cards[id] : undefined;
+    }
+
+    /** @param {CardFocusAddress} address */
+    function restoreCardFocus(address) {
+        const card = cachedCard(address.id);
+        if (card === undefined) throw new Error(`focus: the card cache forgot ${address.id} — an address always resolves`);
+        assertIdeas(CARD_CONTROLS.includes(address.control), `focus: an address names a card control — got ${address.control}`);
+        const control = card.querySelector(address.control);
+        if (control instanceof HTMLButtonElement && control.isConnected && !control.disabled) control.focus({ preventScroll: true });
+    }
+
+    /** @param {() => void} body */
+    function withCardFocusKept(body) {
+        assertIdeas(typeof body === 'function', 'withCardFocusKept: body must be a function');
+        const was = cardFocusAddress();
+        body();
+        if (was !== undefined) restoreCardFocus(was);
+    }
+
     // MARK: column skeleton
     function el(tag, cls = '', text) {
         const node = document.createElement(tag);
@@ -730,7 +792,7 @@
         listEl.append(queueSec, elsewhereSec, doneSec, pausedSec, heldSec, el('p', 'ideas-stage2', 'One idea at a time · round-robin · least-recently-touched first — the runner works while you don’t.'));
     }
 
-    // MARK: the rotation track — the scroller and its lane are built once (buildTrack); a poll only re-orders the lane in place (settleLane)
+    // MARK: the rotation track — the scroller and its lane are built once (buildTrack); a poll only re-orders the lane in place (settle)
     const TRACK_LABEL = 'Idea rotation track';
     const SEAT_IDLE_ACTIVE_COPY = '⏳ Between ideas — the next tick (~60 s) claims the least-recently-touched.';
     const SEAT_IDLE_EMPTY_COPY = 'Seat idle — nothing runnable in the rotation right now.';
@@ -836,7 +898,7 @@
             `paintQueue: cut must partition wire ideas in order — got ${cut.upcoming.length}+${cut.held.length} of ${data.ideas.length}`);
         paintQueueNote(cut, data);
         const { nodes, seat } = trackNodes(cut);
-        keepAnchorAcross(anchorFor(scrollMode), () => settleLane(nodes));
+        keepAnchorAcross(anchorFor(scrollMode), () => settle(trackLane, nodes));
         console.assert(track.contains(seat), 'paintQueue: settled lane must contain the active seat');
         applyTrackScroll(seat, scrollMode);
     }
@@ -863,17 +925,30 @@
         queueNote.textContent = below ? `Nothing queued — ${below} below.` : 'Nothing queued.';
     }
 
-    // TODO: a card a lane change MOVES is still re-inserted (its strip-in re-runs, a lever focused inside it blurs) — preserve focus and animation only if the flicker is reported
-    /** @param {HTMLElement[]} nodes */
-    function settleLane(nodes) {
-        assertIdeas(new Set(nodes).size === nodes.length, 'settleLane: one node, one slot — the lane never holds a card twice');
-        nodes.forEach((node, i) => {
-            const at = trackLane.children[i];
-            if (at === node) return;
-            if (at === undefined) trackLane.append(node);
-            else trackLane.insertBefore(node, at);
-        });
-        [...trackLane.children].slice(nodes.length).forEach(gone => gone.remove());
+    // MARK: reconcile
+    const MOVED_MARK = '1';
+    const mountedBefore = new Set();
+
+    function snapshotMountedCards() {
+        mountedBefore.clear();
+        for (const card of Object.values(cards)) if (card.isConnected) mountedBefore.add(card);
+    }
+
+    /** @param {HTMLElement} host @param {HTMLElement[]} nodes */
+    function settle(host, nodes) {
+        assertIdeas(host instanceof HTMLElement, 'settle: needs a mounted host');
+        assertIdeas(nodes.every(node => node instanceof HTMLElement), 'settle: the compare is by identity — every node is an element');
+        assertIdeas(new Set(nodes).size === nodes.length, 'settle: one node, one slot — a host never holds a node twice');
+        nodes.forEach((node, i) => settleAt(host, node, i));
+        [...host.children].slice(nodes.length).forEach(gone => gone.remove());
+    }
+
+    /** @param {HTMLElement} host @param {HTMLElement} node @param {number} i */
+    function settleAt(host, node, i) {
+        const at = host.children[i];
+        if (at === node) return;
+        host.insertBefore(node, at ?? null);
+        if (mountedBefore.has(node)) node.dataset.moved = MOVED_MARK;
     }
 
     // MARK: Reader anchor
@@ -928,11 +1003,11 @@
         if (drift !== NO_DRIFT_PX) track.scrollLeft += drift;
     }
 
-    /** @param {ReaderAnchor | undefined} was @param {() => void} settle */
-    function keepAnchorAcross(was, settle) {
-        assertIdeas(typeof settle === 'function', 'keepAnchorAcross: settle must be a function');
+    /** @param {ReaderAnchor | undefined} was @param {() => void} body */
+    function keepAnchorAcross(was, body) {
+        assertIdeas(typeof body === 'function', 'keepAnchorAcross: body must be a function');
         if (was !== undefined) assertReaderAnchor(was);
-        settle();
+        body();
         if (was === undefined || was.index === SEAT_INDEX) return;
         restoreAnchorDrift(was);
     }
@@ -944,22 +1019,25 @@
         return data.running.filter(idea => idea.id !== data.current?.id);
     }
 
+    /** @param {HTMLElement} sec @param {HTMLElement} caption @param {HTMLElement} host @param {HTMLElement[]} nodes @param {string} text */
+    function paintShelf(sec, caption, host, nodes, text) {
+        assertIdeas(sec instanceof HTMLElement && caption instanceof HTMLElement, 'paintShelf: the skeleton mounts the shelf and its caption');
+        if (caption.textContent !== text) caption.textContent = text;
+        sec.hidden = nodes.length === 0;
+        settle(host, nodes);
+    }
+
     /** @param {FixtureIdea[]} seats */
     function paintElsewhere(seats) {
-        elsewhereSec.hidden = !seats.length;
-        if (elsewhereSec.hidden) return;
-        elsewhereCaption.textContent = `── elsewhere · running on another machine (${seats.length}) ──`;
-        elsewhereCards.replaceChildren();
-        seats.forEach(idea => elsewhereCards.append(paintedCard(idea, 'elsewhere')));
+        paintShelf(elsewhereSec, elsewhereCaption, elsewhereCards, seats.map(idea => paintedCard(idea, 'elsewhere')),
+            `── elsewhere · running on another machine (${seats.length}) ──`);
     }
 
     // MARK: the finished shelf — DONE ideas, newest-finished first; the executor never schedules them again
+    /** @param {{ done: FixtureIdea[] }} data */
     function paintDone(data) {
-        doneSec.hidden = !data.done.length;
-        if (doneSec.hidden) return;
-        doneCaption.textContent = `── done · out of the rotation (${data.done.length}) ──`;
-        doneCards.replaceChildren();
-        data.done.forEach(i => doneCards.append(paintedCard(i, 'done')));
+        paintShelf(doneSec, doneCaption, doneCards, data.done.map(idea => paintedCard(idea, 'done')),
+            `── done · out of the rotation (${data.done.length}) ──`);
     }
 
     /** @param {{ paused: FixtureIdea[] }} data */
@@ -967,22 +1045,18 @@
         return data.paused.filter(idea => finishingHolderOf(idea) !== '').length;
     }
 
+    /** @param {{ paused: FixtureIdea[] }} data */
     function paintPaused(data) {
-        pausedSec.hidden = !data.paused.length;
-        if (pausedSec.hidden) return;
         const finishing = finishingCount(data);
-        pausedCaption.textContent = `── paused · out of the rotation (${data.paused.length}${finishing ? ` · ${finishing} still finishing` : ''}) ──`;
-        pausedCards.replaceChildren();
-        data.paused.forEach(i => pausedCards.append(paintedCard(i, 'paused')));
+        paintShelf(pausedSec, pausedCaption, pausedCards, data.paused.map(idea => paintedCard(idea, 'paused')),
+            `── paused · out of the rotation (${data.paused.length}${finishing ? ` · ${finishing} still finishing` : ''}) ──`);
     }
 
     // MARK: the held shelf — project-paused ideas, out of the execution lane until the project's ideas are resumed
     /** @param {FixtureIdea[]} seats */
     function paintHeld(seats) {
-        heldSec.hidden = seats.length === 0;
-        if (heldSec.hidden) return;
-        heldCaption.textContent = `── held · project's ideas paused (${seats.length}) ──`;
-        heldCards.replaceChildren(...seats.map(idea => paintedCard(idea, 'held')));
+        paintShelf(heldSec, heldCaption, heldCards, seats.map(idea => paintedCard(idea, 'held')),
+            `── held · project's ideas paused (${seats.length}) ──`);
     }
 
     // MARK: the reveal — the ONE move the track owns: the track opens at the seat (and re-opens there on width resize), never on background refreshes
@@ -1092,18 +1166,30 @@
     function ensureSkeleton() {
         if (painted) return;
         buildSkeleton();
+        listPose = { name: null, html: '' };
+        clearMovedMarks();
         console.assert(isTrackMounted(), 'paintLanes: buildSkeleton must mount the track');
+    }
+
+    function clearMovedMarks() {
+        for (const card of Object.values(cards)) delete card.dataset.moved;
+    }
+
+    /** @param {TrackCut} cut @param {{ ideas: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[] }} data @param {TrackScrollMode} scrollMode */
+    function paintHosts(cut, data, scrollMode) {
+        paintQueue(cut, data, scrollMode);
+        paintElsewhere(elsewhereOf(data));
+        paintDone(data);
+        paintPaused(data);
+        paintHeld(cut.held);
     }
 
     /** @param {TrackCut} cut @param {{ ideas: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[] }} data @param {TrackScrollMode} scrollMode */
     function paintLanes(cut, data, scrollMode) {
         assertTrackScrollMode(scrollMode);
         ensureSkeleton();
-        paintQueue(cut, data, scrollMode);
-        paintElsewhere(elsewhereOf(data));
-        paintDone(data);
-        paintPaused(data);
-        paintHeld(cut.held);
+        snapshotMountedCards();
+        withCardFocusKept(() => paintHosts(cut, data, scrollMode));
         painted = true;
     }
 
@@ -1119,11 +1205,20 @@
 
     function renderEmptyTotal() {
         console.assert(expandedIdeas.size === 0, `open: the empty pose leaves nothing open — pruneOpen() runs before it — read ${[...expandedIdeas].join(',')}`);
-        listEl.innerHTML = emptyStateHtml();
+        paintPose(POSE.empty, emptyStateHtml());
         painted = false;
     }
 
     // MARK: states — the quiet moments ride the shared kit (placeholder.js)
+    /** @param {Pose} pose @param {string} html */
+    function paintPose(pose, html) {
+        assertIdeas(Object.hasOwn(POSE, pose) && typeof html === 'string',
+            `paintPose: a named pose and its html — got pose '${String(pose)}'`);
+        if (listPose.name === pose && listPose.html === html) return;
+        listPose = { name: pose, html };
+        listEl.innerHTML = html;
+    }
+
     /** @returns {string} */
     function bulbIcon() {
         return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg>';
@@ -1155,7 +1250,7 @@
     }
 
     function paintLoading() {
-        listEl.innerHTML = placeholderModule.html({ pose: 'loading', title: 'Loading…' });
+        paintPose(POSE.loading, placeholderModule.html({ pose: 'loading', title: 'Loading…' }));
     }
 
     // MARK: fetch + poll
@@ -1222,7 +1317,7 @@
     /** @param {unknown} err */
     function paintError(err) {
         if (painted) return;
-        listEl.innerHTML = errorStateHtml(err instanceof Error ? err.message : String(err));
+        paintPose(POSE.fail, errorStateHtml(err instanceof Error ? err.message : String(err)));
     }
 
     /** @param {HTMLButtonElement} chip @returns {HTMLElement} */
@@ -1281,9 +1376,9 @@
     /** @param {MouseEvent} e */
     function handleListClick(e) {
         if (!(e.target instanceof Element)) return;
-        const stateBtn = e.target.closest('.idea-lever-btn');
+        const stateBtn = e.target.closest(LEVER_SELECTOR);
         if (stateBtn instanceof HTMLButtonElement) { toggleIdeaState(stateBtn); return; }
-        const btn = e.target.closest('.idea-steps-toggle');
+        const btn = e.target.closest(TRAIL_TOGGLE_SELECTOR);
         if (btn instanceof HTMLButtonElement) toggleTrail(btn);
     }
 
@@ -1425,6 +1520,59 @@
 
     function sanityElsewhereHeldFixture() {
         return { ...sanityElsewhereFixture(), project_pauses: { '/proj/z': true } };
+    }
+
+    function sanityFullHouseFixture() {
+        const f = sanityElsewhereFixture();
+        const away = { ...f.ideas[0], id: 'away', text: 'held away', instance_id: '/proj/w' };
+        return { ...f, ideas: [...f.ideas, away], done: sanityDoneFixture().done, project_pauses: { '/proj/w': true } };
+    }
+
+    function sanitySeatGoneFixture() {
+        const f = sanityFullHouseFixture();
+        const seat = f.current;
+        if (seat === undefined) throw new Error('sanitySeatGoneFixture: the full house seats this machine — only the FOREIGN seat leaves');
+        return { ...f, running: f.running.filter(idea => idea.id === seat.id) };
+    }
+
+    function sanityEmptyFixture() {
+        return { ...sanityFixture(), ideas: [], paused: [] };
+    }
+
+    function sanityReorderedFixture() {
+        const f = sanityFixture();
+        return { ...f, ideas: [f.ideas[1], f.ideas[0], f.ideas[2]] };
+    }
+
+    function sanityReorderedAgainFixture() {
+        const f = sanityFixture();
+        return { ...f, ideas: [f.ideas[0], f.ideas[2], f.ideas[1]] };
+    }
+
+    function sanityGrownStripFixture() {
+        const f = sanityFixture();
+        const [first, deep, last] = f.ideas;
+        const ledger = deep.mini_subtasks;
+        if (ledger === undefined) throw new Error('sanityGrownStripFixture: the deep idea carries its ledger — the strip grows from it');
+        const mini_subtasks = [...ledger, { id: 'm13', task: 'story 13' }];
+        return { ...f, ideas: [first, { ...deep, steps: mini_subtasks.length, mini_subtasks }, last] };
+    }
+
+    function sanityNewcomerFixture() {
+        const f = sanityFixture();
+        const newcomer = { ...f.ideas[1], id: 'newcomer', text: 'a brand new idea' };
+        return { ...f, ideas: [f.ideas[0], f.ideas[1], newcomer, f.ideas[2]] };
+    }
+
+    function sanityStripHeldFixture() {
+        return { ...sanityGrownStripFixture(), project_pauses: { '/proj/y': true } };
+    }
+
+    function sanityStripSeatedFixture() {
+        const f = sanityFixture();
+        /** @type {FixtureIdea} */
+        const seated = { ...f.ideas[1], state: 'running', last_executed_at: CLAIMED_AT_MS, claimed_by: MY_CLAIM, live: true };
+        return { ...f, ideas: [f.ideas[0], f.ideas[2]], current: seated, running: [seated] };
     }
 
     function mustThrow(label, fn) {
@@ -1734,7 +1882,7 @@
 
     /** @returns {string} */
     function laneSignature() {
-        return [...trackLane.children].map(node => node === seatLine ? 'seat' : `${cardId(node)}:${node.dataset.lane}`).join(' ');
+        return /** @type {HTMLElement[]} */ ([...trackLane.children]).map(node => node === seatLine ? 'seat' : `${cardId(node)}:${node.dataset.lane}`).join(' ');
     }
 
     /** @typedef {[claim: string, wire: () => ReturnType<typeof sanityFixture>, want: string]} LaneCase */
@@ -1770,7 +1918,7 @@
     }
 
     function assertOneSlotPerIdea() {
-        const ids = [...trackLane.querySelectorAll('.idea-card')].map(card => card.dataset.ideaId);
+        const ids = /** @type {HTMLElement[]} */ ([...trackLane.querySelectorAll('.idea-card')]).map(card => card.dataset.ideaId);
         console.assert(new Set(ids).size === ids.length, `track: one card, one slot — got ${ids.join(',')}`);
     }
 
@@ -1830,7 +1978,7 @@
             'track: the scroller moves horizontally while leaving vertical touch and pinch-zoom free');
         assertVerticalTouchFree();
         console.assert(track.scrollWidth > track.clientWidth, 'track: the fixture overflows the scrollport');
-        assertCardWidths([...trackLane.children].map(node => node.offsetWidth));
+        assertCardWidths(/** @type {HTMLElement[]} */ ([...trackLane.children]).map(node => node.offsetWidth));
         console.assert(getComputedStyle(trackLane).alignItems === 'flex-start', 'track: a taller card never stretches its neighbours');
     }
 
@@ -1869,7 +2017,7 @@
     function assertTrailGrowsDown(fixture) {
         const deep = deepIdea();
         const card = need(trackLane.querySelector(`[data-idea-id="${deep.id}"]`), 'the deep-idea card');
-        const neighbours = () => [...trackLane.children].filter(node => node !== card).map(node => `${node.offsetTop}:${node.offsetHeight}`).join();
+        const neighbours = () => /** @type {HTMLElement[]} */ ([...trackLane.children]).filter(node => node !== card).map(node => `${node.offsetTop}:${node.offsetHeight}`).join();
         const was = card.offsetHeight;
         const others = neighbours();
         expandedIdeas.add(deep.id);
@@ -2323,8 +2471,7 @@
 
     function checkQueuePaint() {
         const list = need(listEl, '#ideasList');
-        const savedHtml = list.innerHTML;
-        const savedPainted = painted;
+        const saved = saveListState();
         paint(sanityFixture());
         console.assert(Boolean(list.querySelector('.idea-seat-idle')) && Boolean(list.querySelector('.idea-card--next')),
             'paint: a queued-but-idle queue paints the seat + UP NEXT, not the empty pose');
@@ -2338,8 +2485,7 @@
         console.assert(needText(list, '#ideasList').includes('2 finished') && Boolean(list.querySelector('.idea-done-cards')),
             'paint: a queue holding nothing but finished ideas paints the shelf, never the empty pose');
         assertHeldOnlyQueuePaint(list);
-        list.innerHTML = savedHtml;
-        painted = savedPainted;
+        restoreListState(saved);
         console.log('OK: checkQueuePaint');
     }
 
@@ -2351,11 +2497,11 @@
         host.append(card);
         console.assert(card.className.includes('idea-card--next'), 'queue: head wears the next lane');
         console.assert(!card.querySelector('.idea-card-text img'), 'queue: raw idea text must be escaped');
-        console.assert(card.querySelector('.idea-card-project').textContent === 'x', 'queue: project chip = last path component');
-        console.assert(card.querySelector('.idea-card-date').textContent.startsWith('added'), 'queue: never-ran reads "added"');
+        console.assert(need(card.querySelector('.idea-card-project'), 'the project chip').textContent === 'x', 'queue: project chip = last path component');
+        console.assert(need(card.querySelector('.idea-card-date'), 'the never-ran date').textContent.startsWith('added'), 'queue: never-ran reads "added"');
         console.assert(!card.querySelector('.idea-step-strip'), 'queue: zero steps on a settled lane — no strip (no dead control)');
         const ranCard = paintedCard(fixture.ideas[1], 'rot');
-        console.assert(ranCard.querySelector('.idea-card-date').textContent.startsWith('ran'), 'queue: has-run reads "ran"');
+        console.assert(need(ranCard.querySelector('.idea-card-date'), 'the has-run date').textContent.startsWith('ran'), 'queue: has-run reads "ran"');
         host.remove();
         console.log('OK: checkCardPaint');
     }
@@ -2408,7 +2554,7 @@
     function assertNoSediment(host) {
         const firstStep = { ...sanityRunningFixture().current, steps: 0, mini_subtasks: undefined };
         const card = host.appendChild(paintedCard(firstStep, 'current'));
-        console.assert(card.querySelector('.idea-step-strip--deciding'), 'running: no sediment yet — the first-step ask renders');
+        console.assert(Boolean(card.querySelector('.idea-step-strip--deciding')), 'running: no sediment yet — the first-step ask renders');
         console.assert(card.querySelector('.idea-trail') === null && card.querySelector('.idea-steps-toggle') === null,
             'running: no sediment — no dead trail, no dead toggle');
     }
@@ -2675,7 +2821,7 @@
             const toggle = need(card.querySelector('.idea-steps-toggle'), 'the trail toggle');
             const hiddenSteps = deepIdea().steps - STEPS_ON_THE_STRIP;
             console.assert(toggle.textContent.includes(`${hiddenSteps} more`), "trail: the count is the ledger minus the strip's own step");
-            console.assert(card.querySelector('.idea-trail').hidden, 'trail: collapsed until asked');
+            console.assert(Boolean(need(card.querySelector('.idea-trail'), 'the trail').hidden), 'trail: collapsed until asked');
             assertUnfoldsInPlace(card);
             console.assert(!paintedCard(sanityFixture().ideas[0], 'next').querySelector('.idea-steps-toggle'), 'trail: zero steps — no dead control');
         });
@@ -2914,14 +3060,14 @@
         console.assert(card.querySelector('.idea-slot-badge--done')?.textContent.includes('DONE'), 'done: the chip names the verdict');
         console.assert(!card.querySelector('.idea-lever-btn'), 'done: a finished idea offers no pause lever — there is nothing left to stop');
         console.assert(!card.querySelector('.idea-slot-badge--held'), 'done: no HELD chip — the hold is a rotation lever');
-        console.assert(card.querySelector('.idea-card-date').textContent.startsWith('finished'), 'done: the date reads "finished"');
-        const strip = card.querySelector('.idea-step-strip');
+        console.assert(need(card.querySelector('.idea-card-date'), 'the done date').textContent.startsWith('finished'), 'done: the date reads "finished"');
+        const strip = need(card.querySelector('.idea-step-strip'), 'the done strip');
         console.assert(Boolean(strip) && strip.textContent.includes('Final step'), 'done: the strip is labeled as the last one');
         console.assert(!strip.classList.contains('idea-step-strip--executing') && !strip.hasAttribute('role'),
             'done: a finished card announces nothing — it is history');
         const legacy = paintedCard({ ...fixture.done[1], done_at: undefined }, 'done');
         host.append(legacy);
-        console.assert(legacy.querySelector('.idea-card-date').textContent.startsWith('finished'),
+        console.assert(need(legacy.querySelector('.idea-card-date'), 'the unstamped done date').textContent.startsWith('finished'),
             'done: a done idea without its stamp still reads "finished"');
         updateTag(fixture);
         console.assert(tagEl.textContent.includes('2 done'), `done: the header tag counts the shelf — got ${tagEl.textContent}`);
@@ -3001,11 +3147,11 @@
         const idea = sanityRunningFixture().current;
         const card = paintedCard(idea, 'current');
         host.append(card);
-        card.querySelector('.idea-step-strip').dataset.sentinel = 'alive';
-        card.querySelector('.idea-steps-toggle').dataset.sentinel = 'alive';
+        need(card.querySelector('.idea-step-strip'), 'the strip').dataset.sentinel = 'alive';
+        need(card.querySelector('.idea-steps-toggle'), 'the toggle').dataset.sentinel = 'alive';
         paintedCard(idea, 'current');
-        console.assert(card.querySelector('.idea-step-strip').dataset.sentinel === 'alive' &&
-            card.querySelector('.idea-steps-toggle').dataset.sentinel === 'alive',
+        console.assert(need(card.querySelector('.idea-step-strip'), 'the strip').dataset.sentinel === 'alive' &&
+            need(card.querySelector('.idea-steps-toggle'), 'the toggle').dataset.sentinel === 'alive',
             'still: an unchanged poll never re-injects strip or toggle');
         host.remove();
         console.log('OK: checkStillPoll');
@@ -3074,13 +3220,232 @@
         cachePayloads(fixture);
         const card = paintedCard(fixture.paused[0], 'paused');
         host.append(card);
-        toggleTrail(card.querySelector('.idea-steps-toggle'));
+        toggleTrail(needButton(card.querySelector('.idea-steps-toggle'), 'the toggle'));
         console.assert(Boolean(card.querySelector('.idea-lever-btn')), 'toggle: the pause/resume lever survives the trail toggle');
-        console.assert(card.querySelector('.idea-steps-toggle').getAttribute('aria-expanded') === 'true',
+        console.assert(need(card.querySelector('.idea-steps-toggle'), 'the flipped toggle').getAttribute('aria-expanded') === 'true',
             'toggle: the flip lands on aria-expanded');
         expandedIdeas.delete(fixture.paused[0].id);
         host.remove();
         console.log('OK: checkToggleRepaint');
+    }
+
+    // MARK: reconcile checks
+    const STILL_POLL_COUNT = 2;
+
+    /** @returns {HTMLElement[]} */
+    function cardHosts() {
+        return [trackLane, elsewhereCards, doneCards, pausedCards, heldCards].map(host => need(host, 'a card host'));
+    }
+
+    /** @param {Element[][]} before @param {Element[][]} after @returns {boolean} */
+    function sameChildren(before, after) {
+        return before.length === after.length && before.every((nodes, i) =>
+            nodes.length === after[i].length && nodes.every((node, j) => node === after[i][j]));
+    }
+
+    /** @param {HTMLElement[]} hosts */
+    function assertHostsStill(hosts) {
+        const before = hosts.map(host => [...host.children]);
+        const observer = new MutationObserver(() => {});
+        hosts.forEach(host => observer.observe(host, { childList: true }));
+        for (let poll = 0; poll < STILL_POLL_COUNT; poll++) paint(sanityFullHouseFixture());
+        const mutations = observer.takeRecords();
+        observer.disconnect();
+        console.assert(mutations.length === 0 && sameChildren(before, hosts.map(host => [...host.children])),
+            `still: ${STILL_POLL_COUNT} unchanged polls mutate no shelf — the ${hosts.length} hosts saw ${mutations.length} childList record(s)`);
+    }
+
+    function checkStillShelves() {
+        withPaintedQueue(sanityFullHouseFixture(), () => {
+            const hosts = cardHosts();
+            console.assert(hosts.every(host => host.children.length > 0), 'still: the fixture fills every host — an empty host proves nothing');
+            assertHostsStill(hosts);
+        });
+        console.log('OK: checkStillShelves');
+    }
+
+    /** @param {HTMLElement} list @param {number} want @param {string} claim */
+    function assertShelfHolds(list, want, claim) {
+        const shelf = need(list.querySelector('.idea-elsewhere-divider'), 'the elsewhere shelf');
+        const aboard = need(list.querySelector('.idea-elsewhere-cards'), 'the elsewhere cards');
+        const ghosts = list.querySelectorAll('.idea-card--elsewhere').length - aboard.children.length;
+        console.assert(aboard.children.length === want && ghosts === 0 && shelf.hidden === (want === 0),
+            `shelf: ${claim} — ${aboard.children.length} card(s) aboard, ${ghosts} elsewhere, hidden ${shelf.hidden}`);
+    }
+
+    function checkShelfExit() {
+        withPaintedQueue(sanityFullHouseFixture(), list => {
+            assertShelfHolds(list, 1, 'the fixture seats one card on the shelf');
+            paint(sanitySeatGoneFixture());
+            assertShelfHolds(list, 0, 'the last card leaves and the shelf hides');
+        });
+        console.log('OK: checkShelfExit');
+    }
+
+    /** @param {string} id @param {string} hostSelector */
+    function assertOneHostPerIdea(id, hostSelector) {
+        const found = document.querySelectorAll(`[data-idea-id="${id}"]`);
+        console.assert(found.length === 1 && found[0] === cachedCard(id) && found[0].closest(hostSelector) !== null,
+            `settle: one idea, one host — read ${found.length} node(s) for ${id}, wanted the cached node alone aboard ${hostSelector}`);
+    }
+
+    function checkOneCardPerIdea() {
+        const [held] = sanityFixture().ideas;
+        withPaintedQueue(sanityHeldFixture(), () => {
+            assertOneHostPerIdea(held.id, '.idea-held-cards');
+            paint(sanityFixture());
+            assertOneHostPerIdea(held.id, '.idea-track-lane');
+        });
+        console.log('OK: checkOneCardPerIdea');
+    }
+
+    /** @param {HTMLElement} card @returns {number} */
+    function stripAnimations(card) {
+        return need(card.querySelector('.idea-step-strip'), 'the strip').getAnimations({ subtree: true }).length;
+    }
+
+    /** @param {HTMLElement} card @param {string} claim */
+    function assertStripRuns(card, claim) {
+        console.assert(card.dataset.moved === undefined && stripAnimations(card) === 1,
+            `animation: ${claim} — read ${stripAnimations(card)} animation(s) under mark '${card.dataset.moved}'`);
+    }
+
+    /** @param {HTMLElement} card @param {string} claim */
+    function assertStripIsStill(card, claim) {
+        console.assert(card.dataset.moved === MOVED_MARK && stripAnimations(card) === 0,
+            `animation: ${claim} — read ${stripAnimations(card)} animation(s) under mark '${card.dataset.moved}'`);
+    }
+
+    function checkSettleAnimation() {
+        withPaintedQueue(sanityFixture(), () => {
+            paint(sanityNewcomerFixture());
+            assertStripRuns(need(cachedCard('newcomer'), 'the newcomer card'), 'a born card\'s strip fades in');
+            assertAChangedStripAnimatesInPlace();
+            assertAMovedStripArrivesStill();
+        });
+        console.log('OK: checkSettleAnimation');
+    }
+
+    function assertAMovedStripArrivesStill() {
+        paint(sanityFixture());
+        paint(sanityReorderedFixture());
+        assertStripIsStill(need(cachedCard(deepIdea().id), 'the moved card'), 'a slot move starts no entry animation');
+        paint(sanityReorderedFixture());
+        assertStripIsStill(need(cachedCard(deepIdea().id), 'the moved card'), 'a still poll after a move starts no entry animation');
+        paint(sanityReorderedAgainFixture());
+        assertStripIsStill(need(cachedCard(deepIdea().id), 'the moved card'), 'a second move stays still — the mark outlived a poll');
+    }
+
+    function assertAChangedStripAnimatesInPlace() {
+        const card = need(cachedCard(deepIdea().id), 'the strip card');
+        paint(sanityGrownStripFixture());
+        assertStripRuns(card, 'a stationary card whose strip genuinely changed fades in');
+        paint(sanityStripHeldFixture());
+        assertStripIsStill(card, 'a host move (track → shelf) starts no entry animation');
+        paint(sanityStripSeatedFixture());
+        assertStripIsStill(card, 'a lane change that re-inks the strip starts no entry animation');
+    }
+
+    /** @param {HTMLElement} list */
+    function assertEmptyPoseWritesOnce(list) {
+        paint(sanityEmptyFixture());
+        const link = need(list.querySelector('a'), 'the empty pose\'s link');
+        paint(sanityEmptyFixture());
+        console.assert(list.querySelector('a') === link && link.isConnected,
+            'empty: an already-empty poll writes nothing — a reader resting on the pose\'s link stays there');
+    }
+
+    /** @param {HTMLElement} list */
+    function assertFailPoseFollowsItsReason(list) {
+        paintError(new Error('first reason'));
+        paintError(new Error('first reason'));
+        const held = needText(list, '#ideasList');
+        console.assert(held.includes('first reason'), 'fail: the pose carries its reason');
+        paintError(new Error('second reason'));
+        console.assert(needText(list, '#ideasList').includes('second reason'), 'fail: a new reason is a new picture — the pose must not hold the old one');
+    }
+
+    function checkPoseOnce() {
+        withPaintedQueue(sanityFixture(), list => {
+            assertEmptyPoseWritesOnce(list);
+            assertFailPoseFollowsItsReason(list);
+        });
+        console.log('OK: checkPoseOnce');
+    }
+
+    // MARK: focus checks
+    /** @param {HTMLElement} card @param {string} selector @returns {HTMLButtonElement} */
+    function holdControl(card, selector) {
+        const control = card.querySelector(selector);
+        if (!(control instanceof HTMLButtonElement)) throw new Error(`focus sanity: ${selector} is no button a reader can hold`);
+        control.focus({ preventScroll: true });
+        return control;
+    }
+
+    /** @param {string} id @param {string} selector @param {string} claim */
+    function assertFocusKept(id, selector, claim) {
+        const control = need(cachedCard(id), 'the cached card').querySelector(selector);
+        console.assert(control instanceof HTMLButtonElement && control.isConnected && document.activeElement === control,
+            `focus: ${claim} — the ${selector} the reader held is the one still focused`);
+    }
+
+    /** @param {number} was @param {string} claim */
+    function assertTrackUnmoved(was, claim) {
+        console.assert(track.scrollLeft === was, `focus: ${claim} never scrolls the track — read ${track.scrollLeft}, was ${was}`);
+    }
+
+    function assertFocusSurvivesSlotMove() {
+        paint(withRecruits(sanityFixture(), OVERFLOW_RECRUITS));
+        parkOnCard(PARK_ON_CARD);
+        const was = parkedAnchor();
+        holdControl(need(cachedCard(deepIdea().id), 'the strip card'), LEVER_SELECTOR);
+        paint(withRecruits(sanityReorderedFixture(), OVERFLOW_RECRUITS));
+        assertFocusKept(deepIdea().id, LEVER_SELECTOR, 'a slot move keeps the lever under the reader\'s thumb');
+        assertAnchorHeld(was, 'a slot move (the focus carry adds no second scroll)');
+    }
+
+    function assertFocusSurvivesNewInk() {
+        const [parked] = sanityFixture().paused;
+        paint(sanityFixture());
+        holdControl(need(cachedCard(parked.id), 'the parked card'), LEVER_SELECTOR);
+        const was = track.scrollLeft;
+        paint(sanityFinishingFixture());
+        assertFocusKept(parked.id, LEVER_SELECTOR, 'a stationary card whose ink changed keeps the lever');
+        assertTrackUnmoved(was, 'a stationary repaint');
+    }
+
+    function assertFocusSurvivesHostMove() {
+        paint(sanityHeldFixture());
+        const id = sanityFixture().ideas[0].id;
+        holdControl(need(cachedCard(id), 'the held card'), LEVER_SELECTOR);
+        paint(sanityFixture());
+        assertFocusKept(id, LEVER_SELECTOR, 'a host move (shelf → track) keeps the lever');
+        paint(sanityHeldFixture());
+        assertFocusKept(id, LEVER_SELECTOR, 'a host move (track → shelf) keeps the lever');
+    }
+
+    /** @param {HTMLElement} card @param {string} id */
+    function clickTrailToggle(card, id) {
+        toggleTrail(holdControl(card, TRAIL_TOGGLE_SELECTOR));
+        assertFocusKept(id, TRAIL_TOGGLE_SELECTOR, 'the trail toggle survives its own click');
+        expandedIdeas.delete(id);
+    }
+
+    function assertFocusSurvivesTrailToggle() {
+        const fixture = sanityFixture();
+        const [parked] = fixture.paused;
+        cachePayloads(fixture);
+        withHost(host => clickTrailToggle(host.appendChild(paintedCard(parked, 'paused')), parked.id));
+    }
+
+    function checkFocusKept() {
+        withPaintedQueue(sanityFixture(), () => {
+            assertFocusSurvivesSlotMove();
+            assertFocusSurvivesNewInk();
+            assertFocusSurvivesHostMove();
+        });
+        assertFocusSurvivesTrailToggle();
+        console.log('OK: checkFocusKept');
     }
 
     function assertHeldTagCounts() {
@@ -3292,12 +3657,25 @@
             'cell: every lane class leads with the kit class — paintedCard writes className wholesale');
     }
 
+    /** @typedef {{ html: string, painted: boolean, pose: PaintedPose }} SavedListState */
+    /** @returns {SavedListState} */
+    function saveListState() {
+        return { html: listEl.innerHTML, painted, pose: listPose };
+    }
+
+    /** @param {SavedListState} saved */
+    function restoreListState(saved) {
+        listEl.innerHTML = saved.html;
+        painted = saved.painted;
+        listPose = saved.pose;
+    }
+
     /** @param {ReturnType<typeof sanityFixture>} fixture @param {(list: HTMLElement) => void} check */
     function withPaintedQueue(fixture, check) {
         const list = need(listEl, '#ideasList');
-        const savedHtml = list.innerHTML, savedPainted = painted;
+        const saved = saveListState();
         paint(fixture);
-        try { check(list); } finally { list.innerHTML = savedHtml; painted = savedPainted; }
+        try { check(list); } finally { restoreListState(saved); }
     }
 
     function assertPaintedCardsWearCell() {
@@ -3575,11 +3953,11 @@
     async function withSavedQueueState(body) {
         assertIdeas(typeof body === 'function', 'withSavedQueueState: callback must be a function');
         const list = need(listEl, '#ideasList'), engine = need(engineBtn, 'engine seat');
-        const saved = { nodes: [...list.childNodes], painted, tracks: trackLets(), fetch: window.fetch, engineHidden: engine.hidden };
+        const saved = { nodes: [...list.childNodes], painted, pose: listPose, tracks: trackLets(), fetch: window.fetch, engineHidden: engine.hidden };
         try { await body(); }
         finally {
             list.replaceChildren(...saved.nodes);
-            painted = saved.painted; restoreTrackLets(saved.tracks);
+            painted = saved.painted; listPose = saved.pose; restoreTrackLets(saved.tracks);
             window.fetch = saved.fetch; engine.hidden = saved.engineHidden;
         }
     }
@@ -4492,7 +4870,9 @@
         checkFinishingPaint, checkFinishingResumeRefusal,
         checkHeldPaint, checkDonePaint,
         checkTrail, checkTrailCut, checkTrailBorn, checkSettledLanes, checkSingleStepLedger, checkSubtaskEscaping,
-        checkStillPoll, checkDrawerSurvivesPoll, checkPruneOpen, checkToggleRepaint, checkTagCounts, checkTagWritesOnChange, checkEnginePaint, checkCellFaces,
+        checkStillPoll, checkDrawerSurvivesPoll, checkPruneOpen, checkToggleRepaint,
+        checkStillShelves, checkShelfExit, checkOneCardPerIdea, checkSettleAnimation, checkPoseOnce, checkFocusKept,
+        checkTagCounts, checkTagWritesOnChange, checkEnginePaint, checkCellFaces,
         checkCellRooms, checkCellContract, checkCountdownWiring, checkBackgroundRefreshScroll, checkToggleResets,
         checkRailMount, checkRailSeats, checkInRowPredicate, checkRailTagFace, checkRailSheetOrder, checkRailHeightAtBoot, checkRailLadder, checkRailFace,
         checkExtFollowsRail, checkExtPose, checkExtToggle, checkExtLongSummary,

@@ -7,7 +7,7 @@ import Foundation
 #endif
 import shared
 
-private let ideasStateFileName = "state-ideas.\(json)"
+let ideasStateFileName = "state-ideas.\(json)"
 
 /// The machine flag's seat. A `var`, and internal, for one reason: the sanity suite points it at a throwaway folder (C11) and puts it back.
 var engineStateFile = Paths.machineStateRoot
@@ -74,12 +74,7 @@ enum IdeaExecutor {
     }
 
     static func setEnginePaused(_ paused: Bool) async throws {
-        let dir = engineStateFile.removingLastComponent()
-        guard PathIO.createDirectoryIfNotExists(atPath: dir.string) else {
-            throw Abort(.internalServerError, reason: "Failed to create the ideas engine state folder: \(dir.string)")
-        }
-        FileLoader.ensureGitignoreShield(at: dir)
-        try await FileLoader.applyEngineState(IdeaEngineState(paused: paused), at: engineStateFile)
+        try await applyState(paused: paused, at: engineStateFile, seat: .machine)
     }
 
     // MARK: - Project pause (gate 2 — one file per project; travels with the project, unlike the machine flag)
@@ -90,15 +85,7 @@ enum IdeaExecutor {
     }
 
     static func setProjectIdeasPaused(_ paused: Bool, at instancePath: String) async throws {
-        let dir = Paths.objectsRoot(forInstance: instancePath)
-        guard PathIO.createDirectoryIfNotExists(atPath: dir.string) else {
-            throw Abort(.internalServerError, reason: "Failed to create the instance data folder: \(dir.string)")
-        }
-        try await FileLoader.applyEngineState(IdeaEngineState(paused: paused), at: projectIdeasFlagFile(instancePath))
-    }
-
-    private static func projectIdeasFlagFile(_ instancePath: String) -> FilePath {
-        Paths.objectsRoot(forInstance: instancePath).appending(ideasStateFileName)
+        try await applyState(paused: paused, at: projectIdeasFlagFile(instancePath), seat: .project)
     }
 
     private static func queueHead(logger: Logger) async -> IdeaInfo? {
@@ -721,6 +708,22 @@ private func liveClaim(of idea: IdeaInfo, now: Double) -> LiveClaim {
         assert(idea.carriesOwner, "an unowned paused idea must never read as this machine's live claim")
     }
     return .mine
+}
+
+// MARK: - The pause levers' helpers
+
+private func projectIdeasFlagFile(_ instancePath: String) -> FilePath {
+    Paths.objectsRoot(forInstance: instancePath).appending(ideasStateFileName)
+}
+
+private func applyState(paused: Bool, at fp: FilePath, seat: EngineFlagSeat) async throws {
+    do {
+        try await FileLoader.applyEngineState(IdeaEngineState(paused: paused), at: fp, seat: seat)
+    } catch {
+        let reason = String(describing: error)
+        assert(reason.notEmpty, "the lever's alert is built from this reason — an empty one mutes the refusal")
+        throw Abort(.internalServerError, reason: reason)
+    }
 }
 
 /// The stale clock's one comparison — the live verdict, the fresh holder and the takeover all read it here.

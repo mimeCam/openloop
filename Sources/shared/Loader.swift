@@ -15,6 +15,18 @@ private let log = PrintLog(module: "loader")
 /// The blanket `.gitignore` a machine-state folder carries — everything under it is this machine's own, never a repo's.
 private let machineStateGitignoreRule = "*\n"
 
+public enum EngineFlagSeat: Sendable, CaseIterable {
+    case machine
+    case project
+
+    public var isShielded: Bool {
+        switch self {
+        case .machine: true
+        case .project: false
+        }
+    }
+}
+
 private let unknownMachineName = "unknown-machine"
 
 public extension FileLoader {
@@ -256,12 +268,11 @@ public extension FileLoader {
         await withReadRetry { await loadIdeaEngineStateIfReadable(fp) }
     }
 
-    /// The no-change safeguard for the pause levers: a state already in effect leaves the flag's bytes and mtime untouched.
-    static func applyEngineState(_ state: IdeaEngineState, at fp: FilePath) async throws {
-        let current = await loadIdeaEngineStateWithRetry(fp)
-        if current.effective == state { return }
-        assert(PathIO.isDirectoryExistent(atPath: fp.removingLastComponent().string),
-               "a real flip lands the flag — the caller provisions the folder: \(fp)")
+    static func applyEngineState(_ state: IdeaEngineState, at fp: FilePath, seat: EngineFlagSeat) async throws {
+        assert(fp.removingLastComponent() != fp, "a flag with no parent folder has nowhere to provision: \(fp)")
+        let current = await loadIdeaEngineStateWithRetry(fp).effective
+        if current == state { return }
+        try provisionSeat(seat, at: fp.removingLastComponent())
         try await saveIdeaEngineState(state, at: fp)
     }
 
@@ -271,6 +282,17 @@ public extension FileLoader {
         guard await File(fp.string).write(data) else {
             throw ValidationError("Failed to write idea engine state to file: \(fp.string)")
         }
+    }
+}
+
+private func provisionSeat(_ seat: EngineFlagSeat, at dir: FilePath) throws {
+    guard PathIO.createDirectoryIfNotExists(atPath: dir.string) else {
+        throw ValidationError("Failed to create the ideas state folder: \(dir.string)")
+    }
+    if seat.isShielded {
+        FileLoader.ensureGitignoreShield(at: dir)
+        assert(PathIO.isFileExistent(atPath: dir.appending(".gitignore").string),
+               "a shielded seat leaves the sync shield behind — \(dir)")
     }
 }
 

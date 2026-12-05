@@ -418,6 +418,69 @@ public struct LogManager {
         }.first
     }
 
+    /// One interrupted run — logs exist but no `run_ends` row: the kill/abort
+    /// signature (runner killed, crashed, rebooted mid-run). A run that failed
+    /// but finished writes `run_ends` with `success = false`, so it is never
+    /// listed here. Read-only — the resume/relaunch decision stays with the caller.
+    /// `workflowIds` is the raw recorded set (attribution is the caller's job).
+    public struct InterruptedRun: Sendable, Equatable {
+        /// The run's session — shared across the whole nested tree.
+        public let session: String
+        /// Distinct `workflow_id`s recorded across the session's rows, sorted.
+        public let workflowIds: [String]
+        /// The earliest logged start, reference-date Double — the run's approximate birth.
+        public let startedAt: Double
+
+        public init(session: String, workflowIds: [String], startedAt: Double) {
+            self.session = session
+            self.workflowIds = workflowIds
+            self.startedAt = startedAt
+        }
+    }
+
+    /// Sessions that have logs and no `run_ends` row, with at least one row at
+    /// or after `since` (reference-date Double). Sorted by `startedAt` ascending.
+    public static func fetchInterruptedRuns(
+        at instancePath: String,
+        since: Double
+    ) throws -> [InterruptedRun] {
+        let db = try getConnection(try logsDbPath(at: instancePath))
+        let stmt = try db.prepare(
+            """
+            SELECT session, started_at, workflow_id
+            FROM logs
+            WHERE started_at >= ?
+              AND session NOT IN (SELECT session FROM run_ends)
+            ORDER BY started_at ASC;
+            """,
+            since
+        )
+
+        struct Group {
+            var startedAt: Double
+            var workflowIds: Set<String>
+        }
+        var bySession: [String: Group] = [:]
+        for row in stmt {
+            guard let session = row[0] as? String,
+                  let startedAt = row[1] as? Double,
+                  let workflowId = row[2] as? String else { continue }
+            var entry = bySession[session] ?? Group(startedAt: startedAt, workflowIds: [])
+            entry.startedAt = min(entry.startedAt, startedAt)
+            entry.workflowIds.insert(workflowId)
+            bySession[session] = entry
+        }
+
+        return bySession.map { session, group in
+            InterruptedRun(
+                session: session,
+                workflowIds: group.workflowIds.sorted(),
+                startedAt: group.startedAt
+            )
+        }
+        .sorted { $0.startedAt < $1.startedAt }
+    }
+
     public static func fetchFirstAsk(session: String, at instancePath: String) throws -> String? {
         let db = try getConnection(try logsDbPath(at: instancePath))
         let rows = try db.prepare(

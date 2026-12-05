@@ -27,6 +27,10 @@ private let pastCutoffDeltaSecs: Double = 1
 private let flagBackdateSeconds: TimeInterval = 60
 private let handWrittenPausedFlag = "{paused: true}"
 private let garbageFlag = "{ not json5"
+private let shieldRule = "*\n"
+private let blockerName = "blocker"
+private let freshMachineSeatPrefix = "openloop-ideas-fresh-"
+private let freshProjectSeatPrefix = "openloop-project-fresh-"
 
 extension IdeaExecutor {
 
@@ -74,6 +78,8 @@ extension IdeaExecutor {
         try await checkTheIdeasRotationIsMachineAwareOneTurnPerMachineAndOneProjectPerMachineSoSeveralComputersMayShareOneSyncedProjectFolderAndStillWorkInParallel(logger: log)
         try await checkEnginePauseGate(logger: log)
         try await checkProjectPauseGate(logger: log)
+        try await checkANoOpLeverProvisionsNothing()
+        try await checkARefusedProvisioningKeepsItsReason()
         print("OK. ISOLATED_RUN_IDEAS (executor) completed.")
     }
 
@@ -581,6 +587,58 @@ private func assertRepeatTouchesNothing(at path: String, _ what: String,
     aassert(try flagSnapshot(path) == before, what)
 }
 
+private func assertNothingProvisioned(at dir: FilePath, _ what: String) {
+    aassert(!PathIO.isDirectoryExistent(atPath: dir.string), "\(what): no folder appears")
+    aassert(!PathIO.isFileExistent(atPath: dir.appending(".gitignore").string), "\(what): no shield appears")
+    aassert(!PathIO.isFileExistent(atPath: dir.appending(ideasStateFileName).string), "\(what): no flag appears")
+}
+
+private func assertSeatProvisioned(at dir: FilePath, as seat: EngineFlagSeat, _ what: String) {
+    aassert(PathIO.isDirectoryExistent(atPath: dir.string), "\(what): the folder lands")
+    aassert(PathIO.isFileExistent(atPath: dir.appending(ideasStateFileName).string), "\(what): the flag lands")
+    let shield = try? String(contentsOfFile: dir.appending(".gitignore").string, encoding: .utf8)
+    aassert(seat.isShielded ? shield == shieldRule : shield == nil, "\(what): the shield is the seat's property — \(seat)")
+}
+
+private func withFreshMachineSeat(_ body: (FilePath) async throws -> Void) async throws {
+    let saved = engineStateFile
+    let dir = FilePath(NSTemporaryDirectory() + freshMachineSeatPrefix + UUID().uuidString)
+    assert(!PathIO.isDirectoryExistent(atPath: dir.string), "a fresh seat starts absent — a leftover folder passes the no-op rows vacuously")
+    engineStateFile = dir.appending(ideasStateFileName)
+    defer {
+        engineStateFile = saved
+        try? FileManager.default.removeItem(atPath: dir.string)
+    }
+    try await body(dir)
+}
+
+private func withFreshProjectSeat(_ body: (FilePath) async throws -> Void) async throws {
+    let project = FilePath(NSTemporaryDirectory() + freshProjectSeatPrefix + UUID().uuidString)
+    try FileManager.default.createDirectory(atPath: project.string, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: project.string) }
+    assert(!PathIO.isDirectoryExistent(atPath: project.appending(Paths.dataFolderName).string),
+           "a synced project arrives with no .openloop — the gap's exact shape")
+    try await body(project)
+}
+
+private func assertTheRefusalSpeaks() async {
+    do {
+        try await IdeaExecutor.setEnginePaused(true)
+        aassert(false, "a seat blocked by a file refuses — it never writes, never provisions")
+    } catch {
+        assertTheRefusalSpeaks(error)
+    }
+}
+
+private func assertTheRefusalSpeaks(_ error: Error) {
+    guard let abort = error as? AbortError else {
+        aassert(false, "the refusal must be a Vapor Abort the UI can speak — got \(error)")
+        return
+    }
+    aassert(abort.reason.contains("Failed to create the ideas state folder"),
+            "the refusal keeps its sentence, got: \(abort.reason)")
+}
+
 private extension IdeaExecutor {
 
     private static func checkFullRotation(logger: Logger) async throws {
@@ -998,7 +1056,7 @@ private extension IdeaExecutor {
     private static func checkEnginePauseGate(logger: Logger) async throws {
         let saved = engineStateFile
         let dir = FilePath(NSTemporaryDirectory() + "openloop-ideas-engine-\(UUID().uuidString)")
-        engineStateFile = dir.appending("state-ideas.\(json)")
+        engineStateFile = dir.appending(ideasStateFileName)
         defer {
             engineStateFile = saved
             try? FileManager.default.removeItem(atPath: dir.string)
@@ -1009,7 +1067,7 @@ private extension IdeaExecutor {
 
         try await setEnginePaused(true)
         aassert(PathIO.isDirectoryExistent(atPath: dir.string), "the write provisions the state folder")
-        aassert(try String(contentsOfFile: dir.appending(".gitignore").string, encoding: .utf8) == "*\n",
+        aassert(try String(contentsOfFile: dir.appending(".gitignore").string, encoding: .utf8) == shieldRule,
                 "the state folder carries a blanket .gitignore shield")
         let scans = ScanCounter()
         await tick(logger: logger, scan: { _ in await scans.bumpAndEnd() })
@@ -1067,7 +1125,7 @@ private extension IdeaExecutor {
             try? FileManager.default.removeItem(atPath: dirA)
             try? FileManager.default.removeItem(atPath: dirB)
         }
-        let flagA = FilePath(dirA).appending(".openloop/state-ideas.\(json)")
+        let flagA = FilePath(dirA).appending(Paths.dataFolderName).appending(ideasStateFileName)
 
         let fresh = await collectRotationPool(paths: [dirA, dirB], logger: logger)
         aassert(fresh.count == 2, "fresh projects — both ideas pool, got \(fresh.count)")
@@ -1079,7 +1137,7 @@ private extension IdeaExecutor {
 
         let dirC = NSTemporaryDirectory() + "openloop-ideas-project-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: dirC) }
-        let flagC = FilePath(dirC).appending(".openloop/state-ideas.\(json)")
+        let flagC = FilePath(dirC).appending(Paths.dataFolderName).appending(ideasStateFileName)
         aassert(!PathIO.isDirectoryExistent(atPath: FilePath(dirC).appending(".openloop").string),
                 "fixture C starts with no .openloop")
         try await setProjectIdeasPaused(true, at: dirC)
@@ -1123,6 +1181,47 @@ private extension IdeaExecutor {
                                  "a project pause mid-run lets the turn finish and release")
         let pool = await collectRotationPool(paths: [dir], logger: logger)
         aassert(pool.isEmpty, "after the mid-run hold the project's ideas stay out of the pool")
+    }
+
+    // MARK: - C61 + C62: provisioning belongs to the real flip alone, never to the request
+
+    private static func checkANoOpLeverProvisionsNothing() async throws {
+        try await checkTheMachineSeat()
+        try await checkTheProjectSeat()
+        print("OK. ISOLATED_RUN_IDEAS (executor) C62: a no-op lever provisions nothing (folder, shield, flag).")
+    }
+
+    private static func checkTheMachineSeat() async throws {
+        try await withFreshMachineSeat { dir in
+            try await setEnginePaused(false)
+            assertNothingProvisioned(at: dir, "a no-op machine resume")
+            aassert(await !enginePaused(), "the read side still fails open")
+            try await setEnginePaused(true)
+            assertSeatProvisioned(at: dir, as: .machine, "a real machine pause")
+        }
+    }
+
+    private static func checkTheProjectSeat() async throws {
+        try await withFreshProjectSeat { project in
+            let seat = project.appending(Paths.dataFolderName)
+            try await setProjectIdeasPaused(false, at: project.string)
+            assertNothingProvisioned(at: seat, "a no-op project resume")
+            aassert(await !projectIdeasPaused(at: project.string), "the read side still fails open")
+            try await setProjectIdeasPaused(true, at: project.string)
+            assertSeatProvisioned(at: seat, as: .project, "a real project pause")
+        }
+    }
+
+    private static func checkARefusedProvisioningKeepsItsReason() async throws {
+        try await withFreshMachineSeat { dir in
+            try FileManager.default.createDirectory(atPath: dir.string, withIntermediateDirectories: true)
+            let blocker = dir.appending(blockerName)
+            aassert(FileManager.default.createFile(atPath: blocker.string, contents: nil),
+                    "fixture: a file sits where the state folder must go")
+            engineStateFile = blocker.appending(ideasStateFileName)
+            await assertTheRefusalSpeaks()
+        }
+        print("OK. ISOLATED_RUN_IDEAS (executor) C61: a refused provisioning reaches the UI as a sentence (never Vapor's bare 500).")
     }
 
     private static func checkFailureRecorded(logger: Logger) async throws {

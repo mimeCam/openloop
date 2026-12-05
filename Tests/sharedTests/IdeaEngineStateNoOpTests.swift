@@ -4,8 +4,12 @@ import SystemPackage
 import shared
 
 private let tmpDirPrefix = "openloop-flag-noop-"
+private let matrixSeat = EngineFlagSeat.project
+private let flagFileName = "state-ideas.\(json)"
+private let garbageFlag = "{ not json5"
+private let emptyFlag = ""
+private let shieldRule = "*\n"
 
-/// What sits on disk before the lever is pulled — seeded as raw bytes where a canonical save would re-encode it.
 private enum FlagLayout: Equatable {
     case legacyJSON5(paused: Bool)
     case canonical(paused: Bool)
@@ -26,13 +30,15 @@ private enum FlagLayout: Equatable {
 
     func plant(at fp: FilePath, file: StaticString = #filePath, line: UInt = #line) async throws {
         switch self {
-        case .legacyJSON5(let paused): try writeRaw("{paused: \(paused)}", at: fp, file: file, line: line)
+        case .legacyJSON5(let paused): try writeRaw(Self.rawFlag(paused), at: fp, file: file, line: line)
         case .canonical(let paused): try await FileLoader.saveIdeaEngineState(IdeaEngineState(paused: paused), at: fp)
-        case .garbage: try writeRaw("{ not json5", at: fp, file: file, line: line)
-        case .empty: try writeRaw("", at: fp, file: file, line: line)
+        case .garbage: try writeRaw(garbageFlag, at: fp, file: file, line: line)
+        case .empty: try writeRaw(emptyFlag, at: fp, file: file, line: line)
         case .absent: break
         }
     }
+
+    private static func rawFlag(_ paused: Bool) -> String { "{paused: \(paused)}" }
 
     private func writeRaw(_ raw: String, at fp: FilePath, file: StaticString, line: UInt) throws {
         try raw.write(toFile: fp.string, atomically: true, encoding: .utf8)
@@ -71,20 +77,18 @@ final class IdeaEngineStateNoOpTests: XCTestCase {
 
     func testARepeatChangesNothing() async throws {
         for flag in FlagCase.all where !flag.writes {
-            if flag.layout == .absent {
-                try await assertNoFileAppears(flag)
-            } else {
-                try await assertPlantedFlagStaysPut(flag)
+            switch flag.layout {
+            case .absent: try await assertNoFileAppears(flag)
+            case .legacyJSON5, .canonical, .garbage, .empty: try await assertPlantedFlagStaysPut(flag)
             }
         }
     }
 
     func testARealFlipStillWrites() async throws {
         for flag in FlagCase.all where flag.writes {
-            if flag.layout == .absent {
-                try await assertTheFirstPauseLandsTheFlag(flag)
-            } else {
-                try await assertAFlipWrites(flag)
+            switch flag.layout {
+            case .absent: try await assertTheFirstPauseLandsTheFlag(flag)
+            case .legacyJSON5, .canonical, .garbage, .empty: try await assertAFlipWrites(flag)
             }
         }
     }
@@ -99,14 +103,57 @@ final class IdeaEngineStateNoOpTests: XCTestCase {
         }
     }
 
+    func testARepeatResumeOnAFreshSeatProvisionsNothing() async throws {
+        for seat in EngineFlagSeat.allCases {
+            let s = freshSeat()
+            try await FileLoader.applyEngineState(IdeaEngineState(paused: false), at: s.fp, seat: seat)
+            assertNothingAppears(at: s, "\(seat): a resume on a seat that never paused")
+        }
+    }
+
+    func testAFirstRealPauseOnAFreshSeatProvisionsIt() async throws {
+        for seat in EngineFlagSeat.allCases {
+            let s = freshSeat()
+            try await FileLoader.applyEngineState(IdeaEngineState(paused: true), at: s.fp, seat: seat)
+            XCTAssertTrue(PathIO.isDirectoryExistent(atPath: s.dir.string), "\(seat): a real flip lands the folder")
+            XCTAssertEqual(try? String(contentsOfFile: s.dir.appending(".gitignore").string, encoding: .utf8),
+                           seat.isShielded ? shieldRule : nil, "\(seat): the shield is the seat's property")
+        }
+    }
+
+    func testReadingAFreshSeatLeavesItUntouched() async {
+        for seat in EngineFlagSeat.allCases {
+            let s = freshSeat()
+            let read = await FileLoader.loadIdeaEngineStateWithRetry(s.fp)
+            XCTAssertFalse(read.effective.paused, "\(seat): a missing flag fails open")
+            assertNothingAppears(at: s, "\(seat): a read of a seat that never paused")
+        }
+    }
+
     // MARK: - Private
+
+    private func freshSeat() -> (dir: FilePath, fp: FilePath) {
+        let dir = FilePath(tmp).appending("fresh-\(UUID().uuidString)")
+        assert(!PathIO.isDirectoryExistent(atPath: dir.string), "a fresh seat starts absent — a leftover folder hides provisioning")
+        return (dir, dir.appending(flagFileName))
+    }
+
+    private func assertNothingAppears(at seat: (dir: FilePath, fp: FilePath), _ what: String,
+                                      file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(PathIO.isDirectoryExistent(atPath: seat.dir.string),
+                       "\(what): no folder appears", file: file, line: line)
+        XCTAssertFalse(PathIO.isFileExistent(atPath: seat.dir.appending(".gitignore").string),
+                       "\(what): no shield appears", file: file, line: line)
+        XCTAssertFalse(PathIO.isFileExistent(atPath: seat.fp.string),
+                       "\(what): no flag appears", file: file, line: line)
+    }
 
     private func assertNoFileAppears(_ flag: FlagCase,
                                      file: StaticString = #filePath, line: UInt = #line) async throws {
         assert(!flag.writes, "\(flag.label): the absent-flag check takes a stated no-op row")
         let fp = FilePath(tmp).appending(flag.fileName)
         try await flag.layout.plant(at: fp, file: file, line: line)
-        try await FileLoader.applyEngineState(IdeaEngineState(paused: flag.asked), at: fp)
+        try await FileLoader.applyEngineState(IdeaEngineState(paused: flag.asked), at: fp, seat: matrixSeat)
         XCTAssertFalse(PathIO.isFileExistent(atPath: fp.string),
                        "\(flag.label): a no-op must leave the flag absent — no file may appear", file: file, line: line)
     }
@@ -117,7 +164,7 @@ final class IdeaEngineStateNoOpTests: XCTestCase {
         let fp = FilePath(tmp).appending(flag.fileName)
         try await flag.layout.plant(at: fp, file: file, line: line)
         let before = try backdateAndSnapshot(fp.string, file: file, line: line)
-        try await FileLoader.applyEngineState(IdeaEngineState(paused: flag.asked), at: fp)
+        try await FileLoader.applyEngineState(IdeaEngineState(paused: flag.asked), at: fp, seat: matrixSeat)
         XCTAssertEqual(try fileSnapshot(fp.string, file: file, line: line), before,
                        "\(flag.label): a repeat must preserve bytes and mtime", file: file, line: line)
     }
@@ -128,7 +175,7 @@ final class IdeaEngineStateNoOpTests: XCTestCase {
         let fp = FilePath(tmp).appending(flag.fileName)
         try await flag.layout.plant(at: fp, file: file, line: line)
         let before = try backdateAndSnapshot(fp.string, file: file, line: line)
-        try await FileLoader.applyEngineState(IdeaEngineState(paused: flag.asked), at: fp)
+        try await FileLoader.applyEngineState(IdeaEngineState(paused: flag.asked), at: fp, seat: matrixSeat)
         let after = try fileSnapshot(fp.string, file: file, line: line)
         XCTAssertNotEqual(after.bytes, before.bytes, "\(flag.label): a real flip must update the bytes", file: file, line: line)
         XCTAssertGreaterThan(after.mtime, before.mtime, "\(flag.label): a real flip must advance mtime", file: file, line: line)
@@ -141,7 +188,7 @@ final class IdeaEngineStateNoOpTests: XCTestCase {
         assert(flag.writes && flag.layout == .absent, "\(flag.label): the first-pause check takes an absent, stated-write row")
         let fp = FilePath(tmp).appending(flag.fileName)
         try await flag.layout.plant(at: fp, file: file, line: line)
-        try await FileLoader.applyEngineState(IdeaEngineState(paused: flag.asked), at: fp)
+        try await FileLoader.applyEngineState(IdeaEngineState(paused: flag.asked), at: fp, seat: matrixSeat)
         XCTAssertTrue(PathIO.isFileExistent(atPath: fp.string),
                       "\(flag.label): a first real pause lands the flag", file: file, line: line)
         let landed = await FileLoader.loadIdeaEngineStateIfReadable(fp)

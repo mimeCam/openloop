@@ -8,7 +8,7 @@
 # 7. one home for the count: no page and no script carries the retired rail bell (#notif-badge / .notif-count) or the retired title pill (#unread-pill / .unread-pill) — the unread count lives on the switch's notifications seat as viewswitch.css's .vs-count, and a well-meaning paste is the only way it comes back. The /api/instances poller inventory is pinned too: a poller feeds the count or is allow-listed, so a new one can never ship a blank badge.
 # 8. one home for the poll chip: on the three rail pages every .countdown-chip rides a .hdr-right slot and CLOSES it (nothing to its right, ever), the chip is one markup modulo its per-wearer id, and the ids stay per-wearer — #refreshCountdown is the ideas chip's button, never a second element on another page. graph.html is no wearer: its chip closes a private toolbar (.gt-right), not a .hdr rail.
 # 9. retired brand guard: .app-brand / .app-title / .app-subtitle / .app-version, .gt-title-group / .gt-subtitle / .gt-version, and "so dreamers can dream" stay gone from every Sources/api/Public/*.{html,css,js} file; index.html and graph.html <header> blocks carry none of "openloop", "so dreamers can dream", or "version 1.0" (scoped to <header> so <title> tags and JS identifiers stay untouched); graph.html's <header> keeps .gt-title reading "Graph", and graph.js's SANITY_CHECKS names checkToolbarHeader.
-# 10. one home for the running badge: every .running-badge in every page carries an id and rides a .hdr-right slot — never .hdr-left, never a stray div — alone in its slot and before that slot's .countdown-chip. The scan reads markup with no page list — a page that wears no badge is no wearer.
+# 10. one home for the running badge: every .running-badge in every page carries an id and rides the RAIL's .hdr-right slot — never .hdr-left, never a stray div outside the rail, never a body seat — alone in its slot and before that slot's .countdown-chip. The scan reads markup with no page list — a page that wears no badge is no wearer; a badge outside the rail is a wound, never a silent pass.
 # 11. one home for the run timer: every .rt inside a rail carries an id and rides a .hdr-right slot — never .hdr-left, never a stray — alone in its slot and followed by that slot's .running-badge. The scan reads the rail only (the log rows' .rt seats are body content) and no page list — a page that wears no timer is no wearer. Wearers of the seat: index.html, notifications.html. The narrow-screen rung rides with the sheet (§13) — the seat stays rail-only, never a hiding rule.
 # 12. one home for the badge skin: runningbadge.css carries every whole-selector .running-badge rule and exactly one @media (max-width: 360px) rung, after its base block — the rung is visually hidden (position + clip), never display:none, so role=status keeps announcing the count where 400% zoom lands; no other sheet and no page <style> writes a whole-selector .running-badge rule (a scoped room token — .ntf-room .running-badge — is another rule with another job, and #ntf-running-badge[hidden] is the door's rest: the pin reads selector TEXT, so neither is a wound); and every whole-selector rule in that sheet sits under a scope the pin names — the bare rule, the rung or the reduced-motion stamp — so a rule under a new at-scope wounds instead of passing unseen.
 # 13. one home for the timer skin: runtimer.css carries the strip's whole-selector .rt base skin and the rail-scoped narrow rung (.hdr-right .rt — one @media (max-width: 360px), after the base block, visually hidden, never display:none, never a parked whole-selector rung), and no page face or other sheet writes a whole-selector .rt rule — styles.css keeps exactly one bare token-only .rt rule (the carve-out) and its scoped .rt rules stay legal as geometry only (never a token); every whole-selector .rt rule in the sheet sits under a known scope (the bare base or the reduced-motion stamp). The sheet also carries exactly ONE fixed-width rail seat — the same .hdr-right .rt selector, unscoped, between the base and the rung, flooring in ch, anchored flex-end, refusing to shrink, and carrying nothing else (no width, no overflow, no padding/border/background/display, no --rt-* token: the seat is invisible geometry, so the right cluster never shifts on a pose change); the rung resets that floor (min-width: 0), and no other sheet or page <style> scopes .rt to the rail (a `.hdr… .rt` selector), so the seat is one rule in one sheet.
@@ -259,14 +259,17 @@ node -e '
     assert(typeof parserPath === "string" && parserPath.length > 0 && fs.existsSync(parserPath), "the pin reads rail-seats.js - pass its path as the second argument");
     const { stripHtmlComments, slotsOf, seatOf } = require(parserPath);
     assert([stripHtmlComments, slotsOf, seatOf].every(helper => typeof helper === "function"), "rail-seats.js exports stripHtmlComments, slotsOf, seatOf");
-    const BADGE = /<span\b[^>]*\bclass="running-badge"[^>]*>/g;
+    const HTML_FILE_EXTENSION = ".html";
+    const BADGE = /<span\b[^>]*\bclass="(?:[^"]*\s)?running-badge(?:\s[^"]*)?"[^>]*>/g;
     const CHIP = /<button\b[^>]*\bclass="countdown-chip"[^>]*>/g;
     const SPAN = /<span\b[^>]*>|<\/span>/g;
-    /** @typedef {{ id: string | null, end: number, seat: { side: "left" | "right" } | undefined }} Worn */
-    /** @typedef {{ id: string, end: number, seat: { side: "left" | "right" } }} Seated */
+    const RAIL = /<header\b[^>]*\bclass="(?:[^"]*\s)?hdr(?:\s[^"]*)?"[^>]*>[\s\S]*?<\/header>/;
+    /** @typedef {{ id: string | null, end: number, seat: { start: number, close: number, side: "left" | "right" } | undefined }} Worn */
+    /** @typedef {{ id: string, end: number, seat: { start: number, close: number, side: "left" | "right" } }} Seated */
 
     /** @param {string} name @param {Seated} badge @returns {string} */
     function sideWound(name, badge) {
+        assert(badge.seat !== undefined, "sideWound reads a seated badge");
         switch (badge.seat.side) {
             case "right": return "";
             case "left": return name + ": the badge rides .hdr-left — the count reads from the right-hand controls slot on every wearer";
@@ -276,18 +279,25 @@ node -e '
 
     /** @param {string} name @param {Seated} badge @param {Worn[]} worn @returns {string} */
     function twinsWound(name, badge, worn) {
+        assert(badge.seat !== undefined, "twinsWound reads a seated badge");
+        assert(Array.isArray(worn) && worn.length > 0, "twinsWound reads a non-empty worn list");
         const twins = worn.filter(other => other.seat === badge.seat).length;
         return twins === 1 ? "" : name + ": " + twins + " badges ride one slot — one reading, one home";
     }
 
     /** @param {string} name @param {Seated} badge @param {RegExpExecArray[]} chips @returns {string} */
     function orderWound(name, badge, chips) {
+        assert(badge.seat !== undefined, "orderWound reads a seated badge");
+        assert(Array.isArray(chips), "orderWound reads a chip matches list");
         const followed = chips.some(chip => chip.index >= badge.end && chip.index < badge.seat.close);
         return followed ? "" : name + ": no .countdown-chip follows the badge in its slot — the chip closes the cluster, so the badge goes before it";
     }
 
     /** @param {string} file @param {Worn} badge @param {Worn[]} worn @param {RegExpExecArray[]} chips @returns {string[]} */
     function badgeWounds(file, badge, worn, chips) {
+        assert(typeof file === "string" && file.length > 0, "badgeWounds reads a filename");
+        assert(Array.isArray(worn) && worn.length > 0, "badgeWounds reads a non-empty worn list");
+        assert(Array.isArray(chips), "badgeWounds reads a chip matches list");
         if (badge.id === null) return [file + ": a badge carries no id - no wearer can read its count"];
         const name = file + "#" + badge.id;
         if (badge.seat === undefined) return [name + ": the badge sits in no rail slot — a stray div is not a seat"];
@@ -296,18 +306,40 @@ node -e '
             .filter(wound => wound !== "");
     }
 
+    /** @param {string} file @returns {string} */
+    const noRailWound = file => file + ": a .running-badge sits outside the rail — a page that wears the badge must wear its <header class=\"hdr\">, never a stray div";
+
+    /** @param {string} file @returns {string} */
+    const outsideRailWound = file => file + ": a .running-badge sits outside the rail — the rail is its one seat, never a stray div";
+
+    /** @param {string} file @param {string} railHtml @param {RegExpExecArray[]} badges @returns {string[]} */
+    function railWounds(file, railHtml, badges) {
+        const slots = [...slotsOf(railHtml, "left"), ...slotsOf(railHtml, "right")];
+        const worn = badges.map(badge => seatOf(railHtml, badge, slots, SPAN));
+        const chips = [...railHtml.matchAll(CHIP)];
+        return worn.flatMap(badge => badgeWounds(file, badge, worn, chips));
+    }
+
+    /** @param {string} file @param {string} html @returns {string[]} */
+    function pageWounds(file, html) {
+        const pageBadges = [...html.matchAll(BADGE)];
+        if (pageBadges.length === 0) return [];
+        const rail = html.match(RAIL);
+        if (rail === null) return [noRailWound(file)];
+        const badgesInRail = [...rail[0].matchAll(BADGE)];
+        const badgesOutsideRail = pageBadges.length - badgesInRail.length;
+        assert(badgesOutsideRail >= 0, "the rail is a slice of the page - its badge read can never outnumber the page read");
+        const outsideWounds = badgesOutsideRail > 0 ? [outsideRailWound(file)] : [];
+        return [...outsideWounds, ...railWounds(file, rail[0], badgesInRail)];
+    }
+
     /** @type {string[]} */
     const wounds = [];
-    for (const file of fs.readdirSync(dir).filter(name => name.endsWith(".html"))) {
-        const html = stripHtmlComments(fs.readFileSync(path.join(dir, file), "utf8"));
-        const badges = [...html.matchAll(BADGE)];
-        if (badges.length === 0) continue;
-        const slots = [...slotsOf(html, "left"), ...slotsOf(html, "right")];
-        const worn = badges.map(badge => seatOf(html, badge, slots, SPAN)), chips = [...html.matchAll(CHIP)];
-        wounds.push(...worn.flatMap(badge => badgeWounds(file, badge, worn, chips)));
+    for (const file of fs.readdirSync(dir).filter(/** @param {string} name */ name => name.endsWith(HTML_FILE_EXTENSION))) {
+        wounds.push(...pageWounds(file, stripHtmlComments(fs.readFileSync(path.join(dir, file), "utf8"))));
     }
     if (wounds.length) { console.error(wounds.join("\n")); process.exit(1); }
-' "$public" "$here/_node_tools/rail-seats.js" || { echo "check-js: FAILED - one badge, one home: it rides .hdr-right before the chip on every page that wears it (drift above)" >&2; fail=1; }
+' "$public" "$here/_node_tools/rail-seats.js" || { echo "check-js: FAILED - one badge, one home: it rides the rail's .hdr-right before the chip on every page that wears it (drift above)" >&2; fail=1; }
 
 node -e '
     const assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
@@ -315,18 +347,20 @@ node -e '
     assert(dir !== undefined, "the pin reads a directory - pass Sources/api/Public as its argument");
     assert(typeof parserPath === "string" && parserPath.length > 0 && fs.existsSync(parserPath), "the pin reads rail-seats.js - pass its path as the second argument");
     // §10 with the noun changed — two self-contained blocks on purpose: a merged pin means editing a green one to add a seat.
-    // a class attribute is a token list, never a prefix: "is-idle rt" is the same seat and "page hdr" the same rail, so both patterns take the token anywhere in the list — a pin that reads only the first token is green on a page it cannot see
+    // a class attribute is a token list, never a prefix: "is-idle rt" is the same timer, "page hdr" the same rail and "is-running running-badge" the same badge — the timer, the badge and the rail all take the token anywhere in the list, and a pin that reads only the first token is green on a page it cannot see
     const { stripHtmlComments, slotsOf, seatOf } = require(parserPath);
     assert([stripHtmlComments, slotsOf, seatOf].every(helper => typeof helper === "function"), "rail-seats.js exports stripHtmlComments, slotsOf, seatOf");
+    const HTML_FILE_EXTENSION = ".html";
     const TIMER = /<span\b[^>]*\bclass="(?:[^"]*\s)?rt(?:\s[^"]*)?"[^>]*>/g;
-    const BADGE = /<span\b[^>]*\bclass="running-badge"[^>]*>/g;
+    const BADGE = /<span\b[^>]*\bclass="(?:[^"]*\s)?running-badge(?:\s[^"]*)?"[^>]*>/g;
     const RAIL = /<header\b[^>]*\bclass="(?:[^"]*\s)?hdr(?:\s[^"]*)?"[^>]*>[\s\S]*?<\/header>/;
     const SPAN = /<span\b[^>]*>|<\/span>/g;
-    /** @typedef {{ id: string | null, end: number, seat: { side: "left" | "right" } | undefined }} Worn */
-    /** @typedef {{ id: string, end: number, seat: { side: "left" | "right" } }} Seated */
+    /** @typedef {{ id: string | null, end: number, seat: { start: number, close: number, side: "left" | "right" } | undefined }} Worn */
+    /** @typedef {{ id: string, end: number, seat: { start: number, close: number, side: "left" | "right" } }} Seated */
 
     /** @param {string} name @param {Seated} timer @returns {string} */
     function sideWound(name, timer) {
+        assert(timer.seat !== undefined, "sideWound reads a seated run timer");
         switch (timer.seat.side) {
             case "right": return "";
             case "left": return name + ": the run timer rides .hdr-left — the elapsed time reads from the right-hand controls slot on every wearer";
@@ -336,6 +370,8 @@ node -e '
 
     /** @param {string} name @param {Seated} timer @param {Worn[]} worn @returns {string} */
     function twinsWound(name, timer, worn) {
+        assert(timer.seat !== undefined, "twinsWound reads a seated run timer");
+        assert(Array.isArray(worn) && worn.length > 0, "twinsWound reads a non-empty worn list");
         const twins = worn.filter(other => other.seat === timer.seat).length;
         return twins === 1 ? "" : name + ": " + twins + " run timers ride one slot — one elapsed reading, one home";
     }
@@ -343,12 +379,17 @@ node -e '
     /** the one wound §10 has not: the timer leads the badge, as the badge leads the chip */
     /** @param {string} name @param {Seated} timer @param {RegExpExecArray[]} badges @returns {string} */
     function badgeAfterWound(name, timer, badges) {
+        assert(timer.seat !== undefined, "badgeAfterWound reads a seated run timer");
+        assert(Array.isArray(badges), "badgeAfterWound reads a badge matches list");
         const followed = badges.some(badge => badge.index >= timer.end && badge.index < timer.seat.close);
         return followed ? "" : name + ": no .running-badge follows the run timer in its slot — the timer leads the badge, the badge leads the chip";
     }
 
     /** @param {string} file @param {Worn} timer @param {Worn[]} worn @param {RegExpExecArray[]} badges @returns {string[]} */
     function timerWounds(file, timer, worn, badges) {
+        assert(typeof file === "string" && file.length > 0, "timerWounds reads a filename");
+        assert(Array.isArray(worn) && worn.length > 0, "timerWounds reads a non-empty worn list");
+        assert(Array.isArray(badges), "timerWounds reads a badge matches list");
         if (timer.id === null) return [file + ": a run timer carries no id - no wearer can mount its feed"];
         const name = file + "#" + timer.id;
         if (timer.seat === undefined) return [name + ": the run timer sits in no rail slot — a stray span is not a seat"];
@@ -359,7 +400,7 @@ node -e '
 
     /** @type {string[]} */
     const wounds = [];
-    for (const file of fs.readdirSync(dir).filter(name => name.endsWith(".html"))) {
+    for (const file of fs.readdirSync(dir).filter(/** @param {string} name */ name => name.endsWith(HTML_FILE_EXTENSION))) {
         const rail = stripHtmlComments(fs.readFileSync(path.join(dir, file), "utf8")).match(RAIL);
         if (rail === null) continue;
         const timers = [...rail[0].matchAll(TIMER)];

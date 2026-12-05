@@ -313,7 +313,6 @@ public struct MachineIdentity: Codable, Sendable, Equatable {
 
 /// The ideas-pause flag's SHAPE — two seats, one name (`state-ideas.json5`): the machine engine flag (`~/.local/state/openloop/`) and the per-project hold (`<project>/.openloop/`, deliberately NOT gitignored — travels with the project).
 public struct IdeaEngineState: Codable, Sendable, Equatable {
-    /// The fail-open value: a flag that is missing or unreadable holds nothing back.
     public static let notPaused = IdeaEngineState(paused: false)
 
     public let paused: Bool
@@ -324,7 +323,12 @@ public struct IdeaEngineState: Codable, Sendable, Equatable {
 }
 
 public extension Optional where Wrapped == IdeaEngineState {
-    var effective: IdeaEngineState { self ?? IdeaEngineState.notPaused }
+    var effective: IdeaEngineState {
+        switch self {
+        case .some(let state): state
+        case .none: .notPaused
+        }
+    }
 }
 
 // MARK: -

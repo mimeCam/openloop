@@ -146,6 +146,7 @@
     margin-top: 2px;
 }
 @keyframes strip-in { from { opacity: 0; transform: translateY(2px); } }
+.idea-card[data-moved] .idea-step-strip { animation: none; }
 .idea-step-strip--failed { border-color: var(--danger-border-rest); background: var(--danger-fill-rest); }
 .idea-step-strip--failed .idea-step-strip-label { color: var(--danger-text); }
 .idea-step-strip--failed .idea-step-strip-body { color: var(--danger-text); }
