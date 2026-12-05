@@ -9,3 +9,7 @@
 
 .stfolder
 *.env
+
+# self-hosted stylelint tree and its generated house config (scripts/agent/_check_css.sh)
+node_modules/
+scripts/agent/_node_tools/stylelint/sl.house.json

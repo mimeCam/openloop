@@ -61,14 +61,7 @@
         }
 
         .gt-left { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-        .gt-title-group {
-            display: flex; flex-direction: column; gap: 0;
-            line-height: 1.4; flex-shrink: 0;
-        }
-        .gt-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
-        .gt-subtitle { font-size: 10px; color: var(--text-muted); text-decoration: none; }
-        .gt-subtitle:hover { color: var(--accent-green); }
-        .gt-version { font-size: 11px; color: var(--text-faint); }
+        .gt-title { font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--text-primary); white-space: nowrap; flex-shrink: 0; }
 
         #graph-chain {
             position: fixed;
@@ -1132,7 +1125,6 @@
         }
 
         @media (max-width: 768px) {
-            .gt-subtitle, .gt-version { display: none; }
             .crumb-path { display: none; } /* a phone bar buys no full paths — the name keeps the line */
             #mcp-auth-warn .gt-warn-label { display: none; } /* the count + tooltip carry it on a phone */
             /* every other seat takes the kit's own 44px floor (button.css) — no page copy to keep in sync */
@@ -1193,10 +1185,7 @@
                 <button type="button" class="btn lang-btn" data-size="sm" data-lang="fr" aria-label="Passer au français" aria-pressed="false" title="Français"><span class="btn-glyph">🇫🇷</span></button>
             </div>
         </div>
-        <div class="gt-title-group">
-            <span class="gt-title">openloop graph</span>
-            <span class="gt-version">version 1.0</span>
-        </div>
+        <span class="gt-title">Graph</span>
         <button id="mcp-auth-warn" hidden aria-live="polite"
                 title="Some cells use an MCP that needs its authorization key set on this computer — tap to open the first one">
             <span class="gt-warn-label">mcp key missing</span>

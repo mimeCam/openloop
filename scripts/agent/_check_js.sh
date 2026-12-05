@@ -1,16 +1,26 @@
 #!/usr/bin/env bash
 # _check_js.sh - the web frontend check gate (no build step, no manifest: the Public/ scripts are plain window globals).
-# 1. syntax: node --check on every Sources/api/Public/*.js  2. types: tsc --strict --checkJs on the typed seam contracts (typed= below)
+# 1. syntax: node --check on every Sources/api/Public/*.js and on scripts/agent/_node_tools/rail-seats.js  2. types: tsc --strict --checkJs on the typed seam contracts (typed= below)
 # 3. the button wall: button-preview.html's inline <script>, extracted and run through both tiers.
 # 4. relative assets: no <script src="/x"> / <link rel="stylesheet" href="/x"> in any page.
 # 5. one face per view: ideas.html links ideas.css, notifications.html links notifications.css, and neither carries a <style> — a view's face is one source, never a twin.
-# 6. one switch markup: index.html, ideas.html, new.html and notifications.html hand-write the same nav.view-switch — the string pin compares them where no browser looks (the aria-current mark is each page's own seat, so it is stripped before the compare and counted once per wearer), the badge rides exactly one seat on every wearer, runningbadge.js loads before viewswitch.js (the mount reads the count kit), and the notifications seat stays the nav's last (the badge overhangs it).
+# 6. one switch markup: index.html, ideas.html and notifications.html hand-write the same nav.view-switch — the string pin compares them where no browser looks (the aria-current mark is each page's own seat, so it is stripped before the compare and counted once per wearer), the badge rides exactly one seat on every wearer, runningbadge.js loads before viewswitch.js (the mount reads the count kit), and the notifications seat stays the nav's last (the badge overhangs it).
 # 7. one home for the count: no page and no script carries the retired rail bell (#notif-badge / .notif-count) or the retired title pill (#unread-pill / .unread-pill) — the unread count lives on the switch's notifications seat as viewswitch.css's .vs-count, and a well-meaning paste is the only way it comes back. The /api/instances poller inventory is pinned too: a poller feeds the count or is allow-listed, so a new one can never ship a blank badge.
-# 8. one home for the poll chip: on the four rail pages every .countdown-chip rides a .hdr-right slot and CLOSES it (nothing to its right, ever), the chip is one markup modulo its per-wearer id, and the ids stay per-wearer — #refreshCountdown is the ideas chip's button, never a second element on another page. graph.html is no wearer: its chip closes a private toolbar (.gt-right), not a .hdr rail.
-# 9. one home for the brand row: no page <style> and no sheet but styles.css selects .app-brand — the name-block spacing is one source, so the rail holds one horizon across the view swap.
-# 10. one home for the running badge: every .running-badge in every page carries an id and rides a .hdr-right slot — never .hdr-left, never a stray div — alone in its slot and before that slot's .countdown-chip; on a page with several right clusters its id names its pane (BADGE_PANE is the row, the ntf- prefix the notifications pane's). The scan reads markup with no page list — a page that wears no badge is no wearer.
-# 11. one home for the run timer: every .rt inside a rail carries an id and rides a .hdr-right slot — never .hdr-left, never a stray — alone in its slot and followed by that slot's .running-badge; on a page with several right clusters its id names its pane (TIMER_PANE is the row, the ntf- prefix the notifications pane's). The scan reads the rail only (the log rows' .rt seats are body content) and no page list — a page that wears no timer is no wearer. Twins of the seat: index.html, new.html's index pane, notifications.html, new.html's notifications pane.
+# 8. one home for the poll chip: on the three rail pages every .countdown-chip rides a .hdr-right slot and CLOSES it (nothing to its right, ever), the chip is one markup modulo its per-wearer id, and the ids stay per-wearer — #refreshCountdown is the ideas chip's button, never a second element on another page. graph.html is no wearer: its chip closes a private toolbar (.gt-right), not a .hdr rail.
+# 9. retired brand guard: .app-brand / .app-title / .app-subtitle / .app-version, .gt-title-group / .gt-subtitle / .gt-version, and "so dreamers can dream" stay gone from every Sources/api/Public/*.{html,css,js} file; index.html and graph.html <header> blocks carry none of "openloop", "so dreamers can dream", or "version 1.0" (scoped to <header> so <title> tags and JS identifiers stay untouched); graph.html's <header> keeps .gt-title reading "Graph", and graph.js's SANITY_CHECKS names checkToolbarHeader.
+# 10. one home for the running badge: every .running-badge in every page carries an id and rides a .hdr-right slot — never .hdr-left, never a stray div — alone in its slot and before that slot's .countdown-chip. The scan reads markup with no page list — a page that wears no badge is no wearer.
+# 11. one home for the run timer: every .rt inside a rail carries an id and rides a .hdr-right slot — never .hdr-left, never a stray — alone in its slot and followed by that slot's .running-badge. The scan reads the rail only (the log rows' .rt seats are body content) and no page list — a page that wears no timer is no wearer. Wearers of the seat: index.html, notifications.html. The narrow-screen rung rides with the sheet (§13) — the seat stays rail-only, never a hiding rule.
 # 12. one home for the badge skin: runningbadge.css carries every whole-selector .running-badge rule and exactly one @media (max-width: 360px) rung, after its base block — the rung is visually hidden (position + clip), never display:none, so role=status keeps announcing the count where 400% zoom lands; no other sheet and no page <style> writes a whole-selector .running-badge rule (a scoped room token — .ntf-room .running-badge — is another rule with another job, and #ntf-running-badge[hidden] is the door's rest: the pin reads selector TEXT, so neither is a wound); and every whole-selector rule in that sheet sits under a scope the pin names — the bare rule, the rung or the reduced-motion stamp — so a rule under a new at-scope wounds instead of passing unseen.
+# 13. one home for the timer skin: runtimer.css carries the strip's whole-selector .rt base skin and the rail-scoped narrow rung (.hdr-right .rt — one @media (max-width: 360px), after the base block, visually hidden, never display:none, never a parked whole-selector rung), and no page face or other sheet writes a whole-selector .rt rule — styles.css keeps exactly one bare token-only .rt rule (the carve-out) and its scoped .rt rules stay legal as geometry only (never a token); every whole-selector .rt rule in the sheet sits under a known scope (the bare base or the reduced-motion stamp). The sheet also carries exactly ONE fixed-width rail seat — the same .hdr-right .rt selector, unscoped, between the base and the rung, flooring in ch, anchored flex-end, refusing to shrink, and carrying nothing else (no width, no overflow, no padding/border/background/display, no --rt-* token: the seat is invisible geometry, so the right cluster never shifts on a pose change); the rung resets that floor (min-width: 0), and no other sheet or page <style> scopes .rt to the rail (a `.hdr… .rt` selector), so the seat is one rule in one sheet.
+# 14. one home for the wheel rule: field.css carries the only rule that ties a typing surface's overflow to :not(:focus) — no second sheet and no page <style> twin (an unfocused field is not a scroll container; a focused one claims the wheel); index.html links field.css before styles.css (equal specificity, so source order decides whether the light room's --field-* re-ink or the kit's dark defaults win); and app.js's SANITY_CHECKS names checkIdeaWheelRule, because a dropped check leaves the door green while proving nothing. Behaviour (computed overflow, a real page scroll) is the door's job, never this pin's.
+# 15. one home for the saved face: field.css alone declares the saved state of a typing surface (.field.saved / .field-capsule.saved — the LAST rung of the state ladder, after :hover / :focus-within, and never over a focus ring), derives border, wash and the label from the ONE --field-saved-ink token in that sheet's :root, and carries the 1.2s reduced-motion colour fade itself (a colour fade is not motion). No other sheet and no page <style> paints a .saved typing surface — an ALLOW-LIST, not a pattern: a ban keyed on .field|textarea|input never matches a seat-class prefix like ".idea-capture.saved .idea-text", so the leftover would survive its own ban. The light rooms re-ink the token page-side; the mixes never change per room. app.js's SANITY_CHECKS names checkIdeaSavedFace, because a dropped check leaves the door green while proving nothing. Behaviour (the computed face, in both rooms) is the door's job, never this pin's.
+# 16. one home for the reader's stillness: both thread pages (graph.js, workflow-log.js) wear bubble.js's snapshotReading/restoreReading at their thread repaint and NOWHERE else — exactly one call each, because a second copy of that engine is the drift this kit has already paid for once. No other Public script carries the engine's own names (the row anchor, the endpoint address, the hit-test probe: elementFromPoint), the export surface is one frozen object spelled against one PUBLIC_BUBBLE name list, bubbleHtml's text element stays ONE childless text node (a character offset is only meaningful while it does — an inline chip inside it shifts every anchor), and each door names what proves it: graph.js's SANITY_CHECKS names checkThreadReadingStill and its list calls bubble.js's suite, workflow-log.js's names checkBubbleSuite. Behaviour (a real Range and a real scroll anchor surviving a repaint) is the doors' job, never this pin's.
+# 17. retired ideas back-link guard: .ideas-back-link stays gone from every Sources/api/Public/*.{html,css,js} file, ideas.html's <header> carries no "Instances" or left arrow, its .hdr-left holds no <a> and keeps .ideas-title (scoped strictly to ideas.html's <header> so body placeholders and index.html's <title> stay untouched), and ideas.js's SANITY_CHECKS names checkRailSeats, checkInRowPredicate and checkReaderAnchor.
+# 18. one home for the ideas-engine lever: every .idea-lever carries an id, rests hidden, opens .hdr-right alone, is worn on index.html and ideas.html, and is named in both doors (uses _node_tools/rail-seats.js).
+# 19. one home for the composer's line count: app.js's SANITY_CHECKS names checkIdeaFiveLineComposer, because a dropped check leaves the door green while proving nothing. Behaviour (the open composer at five lines from rows under height:auto, a hand drag beating that default across a rebuild and Escape clearing it, the closed strip at one line — at every width, in both rooms) is the door's job, never this pin's; the row count itself is app.js's IDEA_COMPOSER_ROWS, pinned nowhere.
+# 20. one home for the sheet's focus return: header.js's setOpen is the only place a closed .hdr-ext hands focus back (the seat, never the page) — never a wearer's close handler — and notifications.js's SANITY_CHECKS names checkSheetFocusReturn, because a dropped check leaves the door green while proving nothing. Behaviour (a real Escape inside the open sheet, at 500px and on the docked pose) is the door's job, never this pin's.
+# 21. one home for the width reveal: ideas.js calls bindWidthResizeReveal() exactly ONCE and ABOVE the `if (sanityDoorOpen)` split — a second call below the split ships green and kills the live page, because the door returns before the live wiring runs — owns exactly ONE resize listener (a raw twin beside the guarded one arms two timers per turn), keeps the guard sentence that refuses a second bind, and names checkResizeReveal in SANITY_CHECKS. Behaviour (the guard's throw, one timer per width change) is the door's job, never this pin's.
+# 22. the bare address is the front door: the home page's file name is never an address (no page and no script under Sources/api/Public wears index.html as an attribute value or a quoted literal — the only reason to write it is to navigate to it), the home page writes no URL (none of the scripts index.html loads — the list is read from the page, never hand-copied — assigns location / location.href / location.pathname or calls location.replace/assign or history.pushState/replaceState: graph.js and notifications.js legitimately do, index.html loads neither, and a blanket pin is born red and gets weakened instead of obeyed), and the road home is ONE spelling — viewswitch.js's HOME_HREF is the href the Projects seat wears on all three wearers (the seat contract compares hrefs to hrefOf at runtime, where no gate reads a console.assert). The address bar itself — the HTTP front door, the click, the round trip — is scripts/agent/_check_address.sh's job, never this pin's.
 # Legacy bodies stay guarded at runtime (instanceof fail-loud), not typed - do not bulk-migrate here.
 set -o errexit
 set -o nounset
@@ -25,8 +35,9 @@ fail=0
 for js in "$public"/*.js; do
     node --check "$js" || fail=1
 done
+node --check "$here/_node_tools/rail-seats.js" || fail=1
 
-typed=(countdown.js esc.js beacon.js runningbadge.js idealever.js agetime.js placeholder.js runtimer.js sanity.js header.js viewswitch.js new.js)
+typed=(countdown.js esc.js beacon.js runningbadge.js idealever.js agetime.js placeholder.js runtimer.js sanity.js header.js viewswitch.js)
 for js in "${typed[@]}"; do
     tsc --allowJs --checkJs --noEmit --strict --target es2022 --lib es2022,dom "$public/$js" || fail=1
 done
@@ -75,11 +86,9 @@ node -e '
     }
 ' "$public" || { echo "check-js: FAILED - a view face is not one source (link its sheet, carry no <style>)" >&2; fail=1; }
 
-# TODO(face): new.html still carries two inline rules (the [data-view-pane][hidden] cascade, the two panes' shared stage rule with its phone override) — move them into a sheet and extend the pin above to new.html in the same change, re-pointing new.js's precedes(sheets, face, HOST_SHEET) and hostRules(); the pane owner's call. (The stage rule grew a second selector for the notifications pane; its home did not move.)
-
 node -e '
     const fs = require("fs"), path = require("path");
-    const wearers = ["index.html", "ideas.html", "new.html", "notifications.html"];
+    const wearers = ["index.html", "ideas.html", "notifications.html"];
     const mark = / aria-current="page"/g;
     const navOf = file => {
         const html = fs.readFileSync(path.join(process.argv[1], file), "utf8");
@@ -123,14 +132,14 @@ node -e '
         console.error("the notifications seat is the nav\x27s last on every wearer - .vs-count overhangs that seat by 8px: " + notLast.join(", "));
         process.exit(1);
     }
-' "$public" || { echo "check-js: FAILED - four pages wear the switch, so its markup is one source (drift above)" >&2; fail=1; }
+' "$public" || { echo "check-js: FAILED - three pages wear the switch, so its markup is one source (drift above)" >&2; fail=1; }
 
 node -e '
     const fs = require("fs"), path = require("path");
     const dir = process.argv[1];
     const retired = /notif-badge|notif-count|unread-pill|unread_pill|unreadPill/;
     const blockComment = /\/\*[\s\S]*?\*\//g;
-    const pages = ["index.html", "ideas.html", "new.html", "notifications.html"];
+    const pages = ["index.html", "ideas.html", "notifications.html"];
     const files = fs.readdirSync(dir).filter(file => /\.(html|css|js)$/.test(file));
     const rulesOf = file => fs.readFileSync(path.join(dir, file), "utf8").replace(blockComment, "");
     const risen = files.filter(file => retired.test(rulesOf(file)));
@@ -151,10 +160,18 @@ node -e '
     const FEEDERS = ["app.js", "ideas.js", "notifications.js"];
     const unfed = FEEDERS.filter(file => !/countUnread\(/.test(fs.readFileSync(path.join(dir, file), "utf8")));
     if (unfed.length) { console.error("every page that polls /api/instances feeds the count - missing in: " + unfed.join(", ")); process.exit(1); }
+    // the count belongs to the FLEET on every wearer: the ?instance= page scopes its own badge and its own timer, never the switch.
+    // No runtime door can catch a scoped argument (instanceParam is a module-level const read at load), so the pin reads the call itself.
+    const ntfSource = fs.readFileSync(path.join(dir, "notifications.js"), "utf8");
+    const narrowed = !/countUnread\(document,\s*data\)/.test(ntfSource) || /countUnread\([^)]*scopedInstances/.test(ntfSource);
+    if (narrowed) {
+        console.error("the switch reads the fleet, never the ?instance= slice - scope the badge and the timer, never the count (notifications.js feeds countUnread(document, data), the raw payload)");
+        process.exit(1);
+    }
     // the poller inventory is a pin, not a list: a poller that neither feeds the count nor is allow-listed below is a blank badge with no red line anywhere
     const SWITCHLESS = { "graph.js": "graph.html", "workflow-log.js": "workflow-log.html" }; // their pages carry no nav.view-switch
     const pollers = files.filter(file => file.endsWith(".js") && /[\x27"\x60]\/api\/instances[\x27"\x60]/.test(rulesOf(file)));
-    const unlisted = pollers.filter(file => !FEEDERS.includes(file) && !(file in SWITCHLESS) && file !== "new.js"); // new.js stubs the fleet road for its door; the host\x27s guests feed the count
+    const unlisted = pollers.filter(file => !FEEDERS.includes(file) && !(file in SWITCHLESS));
     if (unlisted.length) { console.error("a poller joined the fleet road without joining the count - feed it countUnread or allow-list it here: " + unlisted.join(", ")); process.exit(1); }
     const grew = Object.entries(SWITCHLESS).filter(([, page]) => /nav class="view-switch"/.test(fs.readFileSync(path.join(dir, page), "utf8")));
     if (grew.length) { console.error("a switch-less poller mounted the switch - it joins the wearers AND the feeders in one change: " + grew.map(([file]) => file).join(", ")); process.exit(1); }
@@ -172,7 +189,6 @@ node -e '
         "index.html": ["refreshBtn"],
         "ideas.html": ["refreshCountdown"],
         "notifications.html": ["ntf-refreshCountdown"],
-        "new.html": ["refreshBtn", "refreshCountdown", "ntf-refreshCountdown"],
     };
     const RAIL_PAGE_PROBE = /<div class="hdr-right"/;
     const SLOT_SCAN = new RegExp(RAIL_PAGE_PROBE.source + "[^>]*>", "g");
@@ -238,46 +254,24 @@ node -e '
 
 node -e '
     const assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
-    const dir = process.argv[1];
+    const [, dir, parserPath] = process.argv;
     assert(dir !== undefined, "the pin reads a directory - pass Sources/api/Public as its argument");
+    assert(typeof parserPath === "string" && parserPath.length > 0 && fs.existsSync(parserPath), "the pin reads rail-seats.js - pass its path as the second argument");
+    const { stripHtmlComments, slotsOf, seatOf } = require(parserPath);
+    assert([stripHtmlComments, slotsOf, seatOf].every(helper => typeof helper === "function"), "rail-seats.js exports stripHtmlComments, slotsOf, seatOf");
     const BADGE = /<span\b[^>]*\bclass="running-badge"[^>]*>/g;
     const CHIP = /<button\b[^>]*\bclass="countdown-chip"[^>]*>/g;
-    const SLOT = { left: /<div class="hdr-left"[^>]*>/g, right: /<div class="hdr-right"[^>]*>/g };
-    const DIV = /<div\b[^>]*>|<\/div>/g, SPAN = /<span\b[^>]*>|<\/span>/g, NOTE = /<!--[\s\S]*?-->/g;
-    /** @type {{ [id: string]: string | undefined }} */
-    const BADGE_PANE = { "running-badge": "index", "ntf-running-badge": "notifications" };
-    /** @typedef {{ start: number, close: number, side: "left" | "right", pane: string | null }} Slot */
-    /** @typedef {{ id: string | null, end: number, seat: Slot | undefined }} Worn */
-    /** @typedef {{ id: string, end: number, seat: Slot }} Seated */
-
-    /** @param {string} html @param {number} from @param {RegExp} TAG @returns {number} */
-    function closeOf(html, from, TAG) {
-        let depth = 1;
-        TAG.lastIndex = from;
-        for (let m = TAG.exec(html); m; m = TAG.exec(html)) {
-            depth += m[0].startsWith("</") ? -1 : 1;
-            if (depth === 0) return m.index;
-        }
-        assert.fail("a markup block never closes - an unclosed seat escapes every pin");
-    }
-
-    /** @param {string} html @param {"left" | "right"} side @returns {Slot[]} */
-    function slotsOf(html, side) {
-        return [...html.matchAll(SLOT[side])].map(m => {
-            const start = m.index + m[0].length, pane = m[0].match(/data-view-pane="([^"]+)"/);
-            return { start, close: closeOf(html, start, DIV), side, pane: pane === null ? null : pane[1] };
-        });
-    }
-
-    /** @param {string} html @param {RegExpExecArray} badge @param {Slot[]} slots @returns {Worn} */
-    function seatOf(html, badge, slots) {
-        const id = badge[0].match(/\bid="([^"]+)"/), end = closeOf(html, badge.index + badge[0].length, SPAN);
-        return { id: id === null ? null : id[1], end, seat: slots.find(slot => badge.index >= slot.start && end <= slot.close) };
-    }
+    const SPAN = /<span\b[^>]*>|<\/span>/g;
+    /** @typedef {{ id: string | null, end: number, seat: { side: "left" | "right" } | undefined }} Worn */
+    /** @typedef {{ id: string, end: number, seat: { side: "left" | "right" } }} Seated */
 
     /** @param {string} name @param {Seated} badge @returns {string} */
     function sideWound(name, badge) {
-        return badge.seat.side === "right" ? "" : name + ": the badge rides .hdr-" + badge.seat.side + " — the count reads from the right-hand controls slot on every wearer";
+        switch (badge.seat.side) {
+            case "right": return "";
+            case "left": return name + ": the badge rides .hdr-left — the count reads from the right-hand controls slot on every wearer";
+        }
+        return assert.fail("unexpected rail slot side: " + String(badge.seat.side));
     }
 
     /** @param {string} name @param {Seated} badge @param {Worn[]} worn @returns {string} */
@@ -286,112 +280,64 @@ node -e '
         return twins === 1 ? "" : name + ": " + twins + " badges ride one slot — one reading, one home";
     }
 
-    /** @param {string} name @param {Seated} badge @returns {string} */
-    function paneWound(name, badge) {
-        const pane = badge.seat.pane, want = BADGE_PANE[badge.id];
-        if (pane === null || pane === want) return "";
-        return want === undefined
-            ? name + ": a badge id with no pane row — name its pane in BADGE_PANE (read " + pane + " here)"
-            : name + ": the badge sits in the " + pane + " pane — its id names the " + want + " pane";
-    }
-
     /** @param {string} name @param {Seated} badge @param {RegExpExecArray[]} chips @returns {string} */
     function orderWound(name, badge, chips) {
         const followed = chips.some(chip => chip.index >= badge.end && chip.index < badge.seat.close);
         return followed ? "" : name + ": no .countdown-chip follows the badge in its slot — the chip closes the cluster, so the badge goes before it";
     }
 
-    /** @param {string} file @param {Slot[]} slots @returns {string[]} */
-    function paneMarkWounds(file, slots) {
-        const rights = slots.filter(slot => slot.side === "right"), bare = rights.filter(slot => slot.pane === null).length;
-        return rights.length > 1 && bare > 0
-            ? [file + ": " + rights.length + " right clusters and " + bare + " carry no data-view-pane — a badge id cannot name its pane"] : [];
-    }
-
     /** @param {string} file @param {Worn} badge @param {Worn[]} worn @param {RegExpExecArray[]} chips @returns {string[]} */
     function badgeWounds(file, badge, worn, chips) {
-        if (badge.id === null) return [file + ": a badge carries no id - no pane row can name it, and no wearer can read its count"];
+        if (badge.id === null) return [file + ": a badge carries no id - no wearer can read its count"];
         const name = file + "#" + badge.id;
         if (badge.seat === undefined) return [name + ": the badge sits in no rail slot — a stray div is not a seat"];
         const seated = { id: badge.id, end: badge.end, seat: badge.seat };
-        return [sideWound(name, seated), twinsWound(name, seated, worn), paneWound(name, seated), orderWound(name, seated, chips)]
+        return [sideWound(name, seated), twinsWound(name, seated, worn), orderWound(name, seated, chips)]
             .filter(wound => wound !== "");
     }
 
     /** @type {string[]} */
     const wounds = [];
     for (const file of fs.readdirSync(dir).filter(name => name.endsWith(".html"))) {
-        const html = fs.readFileSync(path.join(dir, file), "utf8").replace(NOTE, "");
+        const html = stripHtmlComments(fs.readFileSync(path.join(dir, file), "utf8"));
         const badges = [...html.matchAll(BADGE)];
         if (badges.length === 0) continue;
         const slots = [...slotsOf(html, "left"), ...slotsOf(html, "right")];
-        const worn = badges.map(badge => seatOf(html, badge, slots)), chips = [...html.matchAll(CHIP)];
+        const worn = badges.map(badge => seatOf(html, badge, slots, SPAN)), chips = [...html.matchAll(CHIP)];
         wounds.push(...worn.flatMap(badge => badgeWounds(file, badge, worn, chips)));
-        wounds.push(...paneMarkWounds(file, slots));
     }
     if (wounds.length) { console.error(wounds.join("\n")); process.exit(1); }
-' "$public" || { echo "check-js: FAILED - one badge, one home: it rides .hdr-right before the chip on every page that wears it (drift above)" >&2; fail=1; }
+' "$public" "$here/_node_tools/rail-seats.js" || { echo "check-js: FAILED - one badge, one home: it rides .hdr-right before the chip on every page that wears it (drift above)" >&2; fail=1; }
 
 node -e '
     const assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
-    const dir = process.argv[1];
+    const [, dir, parserPath] = process.argv;
     assert(dir !== undefined, "the pin reads a directory - pass Sources/api/Public as its argument");
-    // §10 with the noun changed (closeOf / slotsOf / seatOf are byte-identical there) — two self-contained blocks on purpose: a merged pin means editing a green one to add a seat. A third rail seat pin promotes the three helpers into scripts/agent/_node_tools/ — not before.
+    assert(typeof parserPath === "string" && parserPath.length > 0 && fs.existsSync(parserPath), "the pin reads rail-seats.js - pass its path as the second argument");
+    // §10 with the noun changed — two self-contained blocks on purpose: a merged pin means editing a green one to add a seat.
     // a class attribute is a token list, never a prefix: "is-idle rt" is the same seat and "page hdr" the same rail, so both patterns take the token anywhere in the list — a pin that reads only the first token is green on a page it cannot see
+    const { stripHtmlComments, slotsOf, seatOf } = require(parserPath);
+    assert([stripHtmlComments, slotsOf, seatOf].every(helper => typeof helper === "function"), "rail-seats.js exports stripHtmlComments, slotsOf, seatOf");
     const TIMER = /<span\b[^>]*\bclass="(?:[^"]*\s)?rt(?:\s[^"]*)?"[^>]*>/g;
     const BADGE = /<span\b[^>]*\bclass="running-badge"[^>]*>/g;
     const RAIL = /<header\b[^>]*\bclass="(?:[^"]*\s)?hdr(?:\s[^"]*)?"[^>]*>[\s\S]*?<\/header>/;
-    const SLOT = { left: /<div class="hdr-left"[^>]*>/g, right: /<div class="hdr-right"[^>]*>/g };
-    const DIV = /<div\b[^>]*>|<\/div>/g, SPAN = /<span\b[^>]*>|<\/span>/g, NOTE = /<!--[\s\S]*?-->/g;
-    /** @type {{ [id: string]: string | undefined }} */
-    const TIMER_PANE = { "running-timer": "index", "ntf-running-timer": "notifications" };
-    /** @typedef {{ start: number, close: number, side: "left" | "right", pane: string | null }} Slot */
-    /** @typedef {{ id: string | null, end: number, seat: Slot | undefined }} Worn */
-    /** @typedef {{ id: string, end: number, seat: Slot }} Seated */
-
-    /** @param {string} html @param {number} from @param {RegExp} TAG @returns {number} */
-    function closeOf(html, from, TAG) {
-        let depth = 1;
-        TAG.lastIndex = from;
-        for (let m = TAG.exec(html); m; m = TAG.exec(html)) {
-            depth += m[0].startsWith("</") ? -1 : 1;
-            if (depth === 0) return m.index;
-        }
-        assert.fail("a markup block never closes - an unclosed seat escapes every pin");
-    }
-
-    /** @param {string} html @param {"left" | "right"} side @returns {Slot[]} */
-    function slotsOf(html, side) {
-        return [...html.matchAll(SLOT[side])].map(m => {
-            const start = m.index + m[0].length, pane = m[0].match(/data-view-pane="([^"]+)"/);
-            return { start, close: closeOf(html, start, DIV), side, pane: pane === null ? null : pane[1] };
-        });
-    }
-
-    /** @param {string} html @param {RegExpExecArray} timer @param {Slot[]} slots @returns {Worn} */
-    function seatOf(html, timer, slots) {
-        const id = timer[0].match(/\bid="([^"]+)"/), end = closeOf(html, timer.index + timer[0].length, SPAN);
-        return { id: id === null ? null : id[1], end, seat: slots.find(slot => timer.index >= slot.start && end <= slot.close) };
-    }
+    const SPAN = /<span\b[^>]*>|<\/span>/g;
+    /** @typedef {{ id: string | null, end: number, seat: { side: "left" | "right" } | undefined }} Worn */
+    /** @typedef {{ id: string, end: number, seat: { side: "left" | "right" } }} Seated */
 
     /** @param {string} name @param {Seated} timer @returns {string} */
     function sideWound(name, timer) {
-        return timer.seat.side === "right" ? "" : name + ": the run timer rides .hdr-" + timer.seat.side + " — the elapsed time reads from the right-hand controls slot on every wearer";
+        switch (timer.seat.side) {
+            case "right": return "";
+            case "left": return name + ": the run timer rides .hdr-left — the elapsed time reads from the right-hand controls slot on every wearer";
+        }
+        return assert.fail("unexpected rail slot side: " + String(timer.seat.side));
     }
 
     /** @param {string} name @param {Seated} timer @param {Worn[]} worn @returns {string} */
     function twinsWound(name, timer, worn) {
         const twins = worn.filter(other => other.seat === timer.seat).length;
         return twins === 1 ? "" : name + ": " + twins + " run timers ride one slot — one elapsed reading, one home";
-    }
-
-    /** @param {string} name @param {Seated} timer @returns {string} */
-    function paneWound(name, timer) {
-        const pane = timer.seat.pane, want = TIMER_PANE[timer.id];
-        if (pane === null || pane === want) return "";
-        return want === undefined
-            ? name + ": a timer id with no pane row — name its pane in TIMER_PANE (read " + pane + " here)"
-            : name + ": the run timer sits in the " + pane + " pane — its id names the " + want + " pane";
     }
 
     /** the one wound §10 has not: the timer leads the badge, as the badge leads the chip */
@@ -401,81 +347,150 @@ node -e '
         return followed ? "" : name + ": no .running-badge follows the run timer in its slot — the timer leads the badge, the badge leads the chip";
     }
 
-    /** @param {string} file @param {Slot[]} slots @returns {string[]} */
-    function paneMarkWounds(file, slots) {
-        const rights = slots.filter(slot => slot.side === "right"), bare = rights.filter(slot => slot.pane === null).length;
-        return rights.length > 1 && bare > 0
-            ? [file + ": " + rights.length + " right clusters and " + bare + " carry no data-view-pane — a timer id cannot name its pane"] : [];
-    }
-
     /** @param {string} file @param {Worn} timer @param {Worn[]} worn @param {RegExpExecArray[]} badges @returns {string[]} */
     function timerWounds(file, timer, worn, badges) {
-        if (timer.id === null) return [file + ": a run timer carries no id - no pane row can name it, and no wearer can mount its feed"];
+        if (timer.id === null) return [file + ": a run timer carries no id - no wearer can mount its feed"];
         const name = file + "#" + timer.id;
         if (timer.seat === undefined) return [name + ": the run timer sits in no rail slot — a stray span is not a seat"];
         const seated = { id: timer.id, end: timer.end, seat: timer.seat };
-        return [sideWound(name, seated), twinsWound(name, seated, worn), paneWound(name, seated), badgeAfterWound(name, seated, badges)]
+        return [sideWound(name, seated), twinsWound(name, seated, worn), badgeAfterWound(name, seated, badges)]
             .filter(wound => wound !== "");
     }
 
     /** @type {string[]} */
     const wounds = [];
     for (const file of fs.readdirSync(dir).filter(name => name.endsWith(".html"))) {
-        const rail = fs.readFileSync(path.join(dir, file), "utf8").replace(NOTE, "").match(RAIL);
+        const rail = stripHtmlComments(fs.readFileSync(path.join(dir, file), "utf8")).match(RAIL);
         if (rail === null) continue;
         const timers = [...rail[0].matchAll(TIMER)];
         if (timers.length === 0) continue;
         const slots = [...slotsOf(rail[0], "left"), ...slotsOf(rail[0], "right")];
-        const worn = timers.map(timer => seatOf(rail[0], timer, slots)), badges = [...rail[0].matchAll(BADGE)];
+        const worn = timers.map(timer => seatOf(rail[0], timer, slots, SPAN)), badges = [...rail[0].matchAll(BADGE)];
         wounds.push(...worn.flatMap(timer => timerWounds(file, timer, worn, badges)));
-        wounds.push(...paneMarkWounds(file, slots));
     }
     if (wounds.length) { console.error(wounds.join("\n")); process.exit(1); }
-' "$public" || { echo "check-js: FAILED - one timer, one home: it rides .hdr-right ahead of the badge on every page that wears it (drift above)" >&2; fail=1; }
+' "$public" "$here/_node_tools/rail-seats.js" || { echo "check-js: FAILED - one timer, one home: it rides .hdr-right ahead of the badge on every page that wears it (drift above)" >&2; fail=1; }
 
-node -e '
+node - "$public" <<'JS' || { echo "check-js: FAILED - retired brand guard: .app-*/.gt-* branding stays retired, index.html & graph.html headers stay brand-free with Graph title, and checkToolbarHeader stays pinned (drift above)" >&2; fail=1; }
     const assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
-    const dir = process.argv[1];
-    assert(dir !== undefined, "the pin reads a directory - pass Sources/api/Public as its argument");
-    const HOME_SHEET = "styles.css";
-    const BRAND_SELECTOR = /\.app-brand(?![\w-])/g;
+    const PUBLIC_DIR_ARG_INDEX = 2;
+    const rawDir = process.argv[PUBLIC_DIR_ARG_INDEX];
+    assert(typeof rawDir === "string" && rawDir.length > 0 && fs.existsSync(rawDir), "the pin reads an existing directory - pass Sources/api/Public as its argument");
+    const dir = rawDir;
+    const INDEX_PAGE = "index.html";
+    const GRAPH_PAGE = "graph.html";
+    const GRAPH_SCRIPT = "graph.js";
+    const GUARDED_PAGES = Object.freeze([INDEX_PAGE, GRAPH_PAGE]);
+    const TEXT_ENCODING = "utf8";
+    const EXPECTED_HEADER_COUNT = 1;
     const COMMENT = /\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g;
-    const STYLE = /<style\b[^>]*>([\s\S]*?)<\/style>/g;
-    const SCAN = /\.(html|css)$/;
-    const QUOTE_CHARS = 90;
-    /** @type {string[]} */ const wounds = [];
+    const LINE_COMMENT = /\/\/[^\n]*/g;
+    const SCAN = /\.(html|css|js)$/;
+    const RETIRED_CLASS = /(?<![\w-])(?:app-(?:brand|title|subtitle|version)|gt-(?:title-group|subtitle|version))(?![\w-])/;
+    const RETIRED_SLOGAN = /so dreamers can dream/i;
+    const RETIRED_TOKEN_PATTERNS = Object.freeze([RETIRED_CLASS, RETIRED_SLOGAN]);
+    const HEADER_BLOCK = /<header\b[^>]*>[\s\S]*?<\/header>/gi;
+    const HEADER_BANS = Object.freeze([/\bopenloop\b/i, RETIRED_SLOGAN, /\bversion\s+1\.0\b/i]);
+    const GRAPH_TITLE_PATTERN = /<span\b[^>]*\bclass="(?:[^"]*\s)?gt-title(?:\s[^"]*)?"[^>]*>\s*Graph\s*<\/span>/;
+    const SANITY_LIST_PATTERN = /const SANITY_CHECKS = \[([\s\S]*?)\];/;
+    const GRAPH_HEADER_CHECK_NAME = "checkToolbarHeader";
+    const GRAPH_HEADER_CHECK_PATTERN = /\bcheckToolbarHeader\b/;
+
     /** @param {string} file @returns {boolean} */
-    const isPage = file => file.endsWith(".html");
+    const isScannable = file => SCAN.test(file);
+
+    /** @param {string} text @param {readonly RegExp[]} patterns @returns {string[]} */
+    function matchedTokens(text, patterns) {
+        assert(typeof text === "string" && patterns.length > 0, "matchedTokens requires text and non-empty patterns");
+        return patterns.flatMap(rx => {
+            const m = text.match(rx);
+            return m ? [m[0]] : [];
+        });
+    }
 
     /** @param {string} file @returns {string} */
-    function cssTextOf(file) {
-        const text = fs.readFileSync(path.join(dir, file), "utf8").replace(COMMENT, "");
-        return isPage(file) ? [...text.matchAll(STYLE)].map(m => m[1]).join("\n") : text;
+    function readClean(file) {
+        assert(typeof file === "string" && file.length > 0, "readClean requires a non-empty filename");
+        const full = path.join(dir, file);
+        assert(fs.existsSync(full), `${file} is missing - a ban alone passes an empty world green`);
+        return fs.readFileSync(full, TEXT_ENCODING).replace(COMMENT, "");
     }
 
-    /** @param {string} css @param {RegExpExecArray} m @returns {string} */
-    function selectorOf(css, m) {
-        const before = css.slice(0, m.index);
-        const open = Math.max(before.lastIndexOf("{"), before.lastIndexOf("}"), before.lastIndexOf(";"));
-        const close = css.indexOf("{", m.index);
-        const selector = css.slice(open + 1, close < 0 ? css.length : close).replace(/\s+/g, " ").trim();
-        assert(selector.includes(m[0]), "the quoted prelude carries the wound it names - read \"" + selector.slice(0, QUOTE_CHARS) + "\"");
-        return selector;
+    /** @param {string} parent @returns {string[]} */
+    function nestedScannable(parent) {
+        assert(typeof parent === "string" && fs.existsSync(parent), "nestedScannable requires an existing directory");
+        return fs.readdirSync(parent, { withFileTypes: true }).flatMap(entry => {
+            const full = path.join(parent, entry.name);
+            if (entry.isDirectory()) return nestedScannable(full);
+            return isScannable(entry.name) ? [path.relative(dir, full)] : [];
+        });
     }
 
-    const nested = fs.readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory())
-        .flatMap(entry => fs.readdirSync(path.join(dir, entry.name)).filter(file => SCAN.test(file)).map(file => entry.name + "/" + file));
-    assert(nested.length === 0, "this scan reads Public/ flat, so a nested page or sheet is invisible to it: " + nested.join(", "));
-    assert(fs.existsSync(path.join(dir, HOME_SHEET)), HOME_SHEET + " carries the brand row - the pin reads it, and it is not there");
-    for (const file of fs.readdirSync(dir).filter(file => SCAN.test(file) && file !== HOME_SHEET)) {
-        const css = cssTextOf(file);
-        for (const m of css.matchAll(BRAND_SELECTOR)) {
-            wounds.push(file + ": \"" + selectorOf(css, m).slice(0, QUOTE_CHARS) + "\"" + (isPage(file) ? " in its <style>" : "") + " - the brand row has one home, " + HOME_SHEET);
+    /** @returns {string[]} */
+    function scannableFiles() {
+        const subdirs = fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory());
+        const nested = subdirs.flatMap(e => nestedScannable(path.join(dir, e.name)));
+        assert(nested.length === 0, `this scan reads Public/ flat, so a nested file is invisible to it: ${nested.join(", ")}`);
+        const files = fs.readdirSync(dir).filter(isScannable);
+        assert(files.length > 0, "Public/ carries no scannable files - a ban alone passes an empty world green");
+        for (const req of [...GUARDED_PAGES, GRAPH_SCRIPT]) assert(files.includes(req), `${req} is missing from Public/`);
+        return files;
+    }
+
+    /** @param {string} file @returns {string[]} */
+    function retiredTokenWounds(file) {
+        return matchedTokens(readClean(file), RETIRED_TOKEN_PATTERNS)
+            .map(token => `${file}: retired brand token "${token}" - header branding was retired from Public/`);
+    }
+
+    /** @param {string} page @returns {string} */
+    function soleHeaderOf(page) {
+        assert(GUARDED_PAGES.includes(page), `soleHeaderOf expects a guarded page, got: ${page}`);
+        const headers = [...readClean(page).matchAll(HEADER_BLOCK)];
+        assert(headers.length === EXPECTED_HEADER_COUNT && headers[0][0].trim() !== "", `${page} must declare exactly one non-empty <header> (found ${headers.length})`);
+        return headers[0][0];
+    }
+
+    /** @param {string} page @param {string} header @returns {string[]} */
+    function headerBanWounds(page, header) {
+        assert(header.trim() !== "", `${page}: headerBanWounds requires a non-empty header`);
+        return matchedTokens(header, HEADER_BANS)
+            .map(token => `${page} <header>: forbidden brand text "${token}" - keep the header brand-free`);
+    }
+
+    /** @param {string} header @returns {string[]} */
+    function graphTitleWounds(header) {
+        assert(header.trim() !== "", `${GRAPH_PAGE}: graphTitleWounds requires a non-empty header`);
+        return GRAPH_TITLE_PATTERN.test(header)
+            ? []
+            : [`${GRAPH_PAGE} <header>: missing single-line <span class="gt-title">Graph</span>`];
+    }
+
+    /** @param {string} page @returns {string[]} */
+    function pageHeaderWounds(page) {
+        assert(GUARDED_PAGES.includes(page), `pageHeaderWounds expects a guarded page, got: ${page}`);
+        const header = soleHeaderOf(page);
+        switch (page) {
+            case INDEX_PAGE: return headerBanWounds(page, header);
+            case GRAPH_PAGE: return [...headerBanWounds(page, header), ...graphTitleWounds(header)];
         }
+        return assert.fail(`unhandled guarded page: ${page}`);
     }
-    if (!cssTextOf(HOME_SHEET).match(BRAND_SELECTOR)) wounds.push(HOME_SHEET + " declares no .app-brand rule - the brand row lost its home; a ban alone passes an empty world green");
+
+    /** @returns {string[]} */
+    function graphDoorWounds() {
+        const match = readClean(GRAPH_SCRIPT).match(SANITY_LIST_PATTERN);
+        assert(match !== null && match[1].trim() !== "", `${GRAPH_SCRIPT} declares no SANITY_CHECKS array`);
+        const body = match[1].replace(LINE_COMMENT, "");
+        return GRAPH_HEADER_CHECK_PATTERN.test(body)
+            ? []
+            : [`${GRAPH_SCRIPT}: SANITY_CHECKS must list ${GRAPH_HEADER_CHECK_NAME}`];
+    }
+
+    const files = scannableFiles();
+    const wounds = [...files.flatMap(retiredTokenWounds), ...GUARDED_PAGES.flatMap(pageHeaderWounds), ...graphDoorWounds()];
     if (wounds.length) { console.error(wounds.join("\n")); process.exit(1); }
-' "$public" || { echo "check-js: FAILED - one brand row, one home: the name-block spacing lives in styles.css alone (drift above)" >&2; fail=1; }
+JS
 
 node -e '
     const assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
@@ -543,6 +558,977 @@ node -e '
     }
     if (wounds.length) { console.error(wounds.join("\n")); process.exit(1); }
 ' "$public" || { echo "check-js: FAILED - one badge skin, one home: the narrow-screen rule is runningbadge.css alone, after its base block, and no page writes the badge (drift above)" >&2; fail=1; }
+
+node -e '
+    const assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
+    const dir = process.argv[1];
+    assert(dir !== undefined, "the pin reads a directory - pass Sources/api/Public as its argument");
+    // cssTextOf / rulesOf twin §12 on purpose — a node -e pin is its own process, and a shared prelude would edit a green pin to add a skin
+    const HOME_SHEET = "runtimer.css";
+    const SUBJECT = ".rt";
+    const RUNG = "@media (max-width: 360px)";
+    const MOTION = "@media (prefers-reduced-motion: reduce)";
+    const RUNG_SCOPE = ".hdr-right .rt";
+    const SEAT = RUNG_SCOPE; // the fixed-width rail seat — the rung sibling, one home in this sheet
+    const SEAT_FACE_BAN = ["width", "text-overflow", "overflow", "padding", "border", "background", "display"];
+    const CARVE_OUT = "styles.css";
+    const INK_TOKENS = ["--rt-ink", "--rt-live-ink", "--rt-idle-ink"];
+    const INK_DECLARATION = /^(--rt-[\w-]+)\s*:/;
+    const COMMENT = /\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g;
+    const STYLE = /<style\b[^>]*>([\s\S]*?)<\/style>/g;
+    const SCAN = /\.(html|css)$/;
+    const QUOTE_CHARS = 90;
+    /** @type {string[]} */ const wounds = [];
+    /** @typedef {{ prelude: string, scope: string, body: string, at: number }} Rule */
+
+    /** @param {string} file @returns {string} */
+    function cssTextOf(file) {
+        const text = fs.readFileSync(path.join(dir, file), "utf8").replace(COMMENT, "");
+        return file.endsWith(".html") ? [...text.matchAll(STYLE)].map(m => m[1]).join("\n") : text;
+    }
+
+    /** @param {string} css @returns {Rule[]} one pass — a brace counter, never a parser: every rule with the @-prelude it sits under */
+    function rulesOf(css) {
+        /** @type {Rule[]} */ const rules = [];
+        /** @type {string[]} */ const scopes = [];
+        let start = 0;
+        for (let i = 0; i < css.length; i++) {
+            const c = css[i];
+            if (c === "{") {
+                const prelude = css.slice(start, i).replace(/\s+/g, " ").trim();
+                if (prelude.startsWith("@")) { scopes.push(prelude); start = i + 1; continue; }
+                const end = css.indexOf("}", i);
+                assert(end > i, "a rule never closes - an unclosed body escapes every pin");
+                rules.push({ prelude, scope: scopes.length === 0 ? "" : scopes[scopes.length - 1], body: css.slice(i + 1, end), at: start });
+                i = end; start = end + 1;
+            } else if (c === "}") { scopes.pop(); start = i + 1; }
+            else if (c === ";") { start = i + 1; }
+        }
+        return rules;
+    }
+
+    /** @param {Rule} rule @returns {boolean} the WHOLE selector, never a part of one */
+    const isSubject = rule => rule.prelude === SUBJECT;
+
+    /** @param {string} body @returns {string[]} the declared property names — a declaration, never a var() inside one */
+    function propsOf(body) {
+        return body.split(";").map(line => line.trim()).filter(line => line !== "")
+            .map(line => line.slice(0, line.indexOf(":")).trim().toLowerCase());
+    }
+
+    /** @param {Rule} seat @returns {string[]} the seat grammar: a ch floor, a flex-end anchor, no shrinking */
+    function seatGrammarWounds(seat) {
+        const props = propsOf(seat.body);
+        /** @type {string[]} */ const out = [];
+        if (!props.includes("min-width") || !/min-width\s*:\s*[^;]*[\d.]+ch/.test(seat.body)) out.push(HOME_SHEET + ": the seat floors in ch - read \"" + seat.body.replace(/\s+/g, " ").trim().slice(0, QUOTE_CHARS) + "\"");
+        if (!props.includes("justify-content") || !/justify-content\s*:\s*flex-end/.test(seat.body)) out.push(HOME_SHEET + ": the seat anchors its readout at flex-end - the digits hug the badge edge in every pose");
+        if (!props.includes("flex-shrink") || !/flex-shrink\s*:\s*0/.test(seat.body)) out.push(HOME_SHEET + ": the seat refuses to shrink - the rail\x27s flex never squeezes the readout");
+        return out;
+    }
+
+    /** @param {Rule} seat @returns {string[]} the seat is invisible geometry: a fill or an edge would make it a third chip in the corner */
+    function seatFaceWounds(seat) {
+        const worn = propsOf(seat.body).filter(prop => SEAT_FACE_BAN.includes(prop) || prop.startsWith("--rt-"));
+        return worn.length ? [HOME_SHEET + ": the seat is invisible geometry - read " + worn.join(", ") + " (no width, no overflow, no padding/border/background/display, no --rt-* token)"] : [];
+    }
+
+    /** @param {Rule} seat @param {Rule} base @param {Rule} rung @returns {string[]} */
+    function seatOrderWounds(seat, base, rung) {
+        if (seat.at > base.at && seat.at < rung.at) return [];
+        return [HOME_SHEET + ": the seat sits between the base and the narrow rung - the rung shares its selector and must win at " + RUNG + " (read seat at " + seat.at + ", base " + base.at + ", rung " + rung.at + ")"];
+    }
+
+    /** @param {Rule} rung @returns {string[]} */
+    function rungResetWounds(rung) {
+        if (/min-width\s*:\s*0\b/.test(rung.body)) return [];
+        return [HOME_SHEET + ": the narrow rung resets the seat\x27s floor - a 1px width does not beat a min-width, so the hidden seat paints ~56px; add min-width: 0"];
+    }
+
+    /** @param {string} file @param {Rule[]} rules @returns {string[]} any sheet or page <style> that scopes the strip to the rail */
+    function railStrayWounds(file, rules) {
+        return rules.filter(rule => /\.hdr[\w-]*/.test(rule.prelude) && /\.rt(?![\w-])/.test(rule.prelude))
+            .map(rule => file + ": \"" + rule.prelude + "\" under [" + (rule.scope === "" ? "no media block" : rule.scope) + "] - the fixed rail seat has one home, " + HOME_SHEET + "; a page or a sheet that scopes .rt to the rail shifts the right cluster");
+    }
+
+    assert(fs.existsSync(path.join(dir, HOME_SHEET)), HOME_SHEET + " carries the timer skin - the pin reads it, and it is not there");
+    const own = rulesOf(cssTextOf(HOME_SHEET));
+    const subjects = own.filter(isSubject);
+    const base = subjects.filter(rule => rule.scope === "");
+    assert(base.length > 0, HOME_SHEET + " declares no bare " + SUBJECT + " rule - the timer lost its base skin");
+    for (const rule of subjects.filter(rule => rule.scope !== "" && rule.scope !== MOTION)) {
+        wounds.push(HOME_SHEET + ": a " + SUBJECT + " rule sits under [" + rule.scope + "] - the rung (" + RUNG + ") is rail-scoped (" + RUNG_SCOPE + "), and the only other known scope is the " + MOTION + " stamp; a whole-selector copy under the rung hides the log-row seats");
+    }
+    const rungs = own.filter(rule => rule.scope === RUNG);
+    for (const rule of rungs.filter(rule => rule.prelude !== RUNG_SCOPE)) {
+        wounds.push(HOME_SHEET + ": a rung sits under [" + RUNG + "] with selector [" + rule.prelude + "] - the rung is rail-scoped (" + RUNG_SCOPE + "); a rung under any other scope is the same wound");
+    }
+    const seated = rungs.filter(rule => rule.prelude === RUNG_SCOPE);
+    if (seated.length !== 1) wounds.push(HOME_SHEET + " carries exactly one " + RUNG + " " + RUNG_SCOPE + " rung - read " + seated.length + " (absence is a property of the width, so the rung is one rule in one sheet)");
+    for (const rung of seated) {
+        if (/display\s*:/.test(rung.body)) wounds.push(HOME_SHEET + ": the narrow rung sets display - it goes visually hidden (position + clip), never display:none");
+        if (!/position\s*:\s*absolute/.test(rung.body) || !/clip-path\s*:\s*inset\(50%\)/.test(rung.body)) wounds.push(HOME_SHEET + ": the narrow rung must take the strip out of the row and clip it to nothing - read \"" + rung.body.replace(/\s+/g, " ").trim().slice(0, QUOTE_CHARS) + "\"");
+        if (rung.at < base[0].at) wounds.push(HOME_SHEET + ": the narrow rung precedes the base rule - it must ride after it");
+    }
+    const seats = own.filter(rule => rule.prelude === SEAT && rule.scope === "");
+    if (seats.length !== 1) wounds.push(HOME_SHEET + " carries exactly one bare " + SEAT + " seat - read " + seats.length + " (the rung is its sibling, so the seat is one rule in one sheet)");
+    for (const seat of seats) wounds.push(...seatGrammarWounds(seat), ...seatFaceWounds(seat));
+    for (const seat of seats) for (const rung of seated) wounds.push(...seatOrderWounds(seat, base[0], rung));
+    for (const rung of seated) wounds.push(...rungResetWounds(rung));
+    for (const file of fs.readdirSync(dir).filter(name => SCAN.test(name) && name !== HOME_SHEET)) {
+        wounds.push(...railStrayWounds(file, rulesOf(cssTextOf(file))));
+    }
+    const hasCarveOut = fs.existsSync(path.join(dir, CARVE_OUT));
+    const carveSheet = hasCarveOut ? rulesOf(cssTextOf(CARVE_OUT)) : [];
+    if (!hasCarveOut) wounds.push(CARVE_OUT + " is missing - the carve-out has no sheet to wound from, and the light room loses its one ink rule");
+    const carveOut = carveSheet.filter(isSubject);
+    if (carveOut.length !== 1) wounds.push(CARVE_OUT + " carries exactly one whole-selector " + SUBJECT + " rule (the carve-out) - read " + carveOut.length);
+    for (const carve of carveOut) {
+        if (carve.scope !== "") {
+            wounds.push(CARVE_OUT + ": the carve-out " + SUBJECT + " rule sits under [" + carve.scope + "] - the carve-out is the bare re-ink, never a parked rung");
+            continue;
+        }
+        const declarations = carve.body.split(";").map(line => line.trim()).filter(line => line !== "");
+        const inkTokens = declarations.map(line => INK_DECLARATION.exec(line)).filter(m => m !== null).map(m => m[1]);
+        const other = declarations.filter(line => !INK_DECLARATION.test(line));
+        const isInkOnly = other.length === 0 && inkTokens.length === INK_TOKENS.length && INK_TOKENS.every(token => inkTokens.includes(token));
+        if (!isInkOnly) wounds.push(CARVE_OUT + ": the carve-out " + SUBJECT + " rule carries the three ink tokens only - read [" + inkTokens.join(", ") + "]" + (other.length ? " + other declarations [" + other[0].slice(0, QUOTE_CHARS) + "]" : ""));
+    }
+    for (const rule of carveSheet.filter(rule => !isSubject(rule) && /--rt-[\w-]+\s*:/.test(rule.body))) {
+        wounds.push(CARVE_OUT + ": \"" + rule.prelude + "\" carries a token — the carve-out ink lives in the bare " + SUBJECT + " rule above; a scoped " + SUBJECT + " rule is geometry only, never an ink re-ink");
+    }
+    for (const file of fs.readdirSync(dir).filter(name => SCAN.test(name) && name !== HOME_SHEET && name !== CARVE_OUT)) {
+        for (const rule of rulesOf(cssTextOf(file)).filter(isSubject)) {
+            wounds.push(file + ": \"" + rule.prelude + "\" under [" + (rule.scope === "" ? "no media block" : rule.scope) + "] - the timer skin has one home, " + HOME_SHEET + "; a page face decides neither its corner nor its visibility");
+        }
+    }
+    if (wounds.length) { console.error(wounds.join("\n")); process.exit(1); }
+' "$public" || { echo "check-js: FAILED - one timer skin, one home: the narrow-screen rule is runtimer.css alone, after its base block, no page writes the timer, and the fixed-width rail seat is one unscoped .hdr-right .rt rule between the base and the rung (ch floor, flex-end, flex-shrink 0, nothing else), reset by the rung and scoped to the rail in no other sheet (drift above)" >&2; fail=1; }
+
+node -e '
+    const assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
+    const dir = process.argv[1];
+    assert(dir !== undefined, "the pin reads a directory - pass Sources/api/Public as its argument");
+    // cssTextOf / rulesOf twin §12 on purpose — a node -e pin is its own process, and a shared prelude would edit a green pin to add a skin
+    const HOME_SHEET = "field.css";
+    const PROOF_PAGE = "index.html";
+    const PROOF_SHEET = "styles.css";
+    const CHECK = "checkIdeaWheelRule";
+    const NOT_FOCUS = /:not\(\s*:focus\s*\)/;
+    const TYPING_SURFACE = /(?:\.field(?:-capsule)?|textarea|input)(?![\w-])/;
+    const COMMENT = /\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g;
+    const STYLE = /<style\b[^>]*>([\s\S]*?)<\/style>/g;
+    const SCAN = /\.(html|css)$/;
+    const QUOTE_CHARS = 90;
+    /** @type {string[]} */ const wounds = [];
+    /** @typedef {{ prelude: string, scope: string, body: string, at: number }} Rule */
+
+    /** @param {string} file @returns {string} */
+    function cssTextOf(file) {
+        const text = fs.readFileSync(path.join(dir, file), "utf8").replace(COMMENT, "");
+        return file.endsWith(".html") ? [...text.matchAll(STYLE)].map(m => m[1]).join("\n") : text;
+    }
+
+    /** @param {string} css @returns {Rule[]} */
+    function rulesOf(css) {
+        /** @type {Rule[]} */ const rules = [];
+        /** @type {string[]} */ const scopes = [];
+        let start = 0;
+        for (let i = 0; i < css.length; i++) {
+            const c = css[i];
+            if (c === "{") {
+                const prelude = css.slice(start, i).replace(/\s+/g, " ").trim();
+                if (prelude.startsWith("@")) { scopes.push(prelude); start = i + 1; continue; }
+                const end = css.indexOf("}", i);
+                assert(end > i, "a rule never closes - an unclosed body escapes every pin");
+                rules.push({ prelude, scope: scopes.length === 0 ? "" : scopes[scopes.length - 1], body: css.slice(i + 1, end), at: start });
+                i = end; start = end + 1;
+            } else if (c === "}") { scopes.pop(); start = i + 1; }
+            else if (c === ";") { start = i + 1; }
+        }
+        return rules;
+    }
+
+    /** @param {string} body @returns {string[]} */
+    function propsOf(body) {
+        return body.split(";").map(line => line.trim()).filter(line => line !== "")
+            .map(line => line.slice(0, line.indexOf(":")).trim().toLowerCase());
+    }
+
+    /** @param {Rule} rule @returns {boolean} */
+    const isWheelRule = rule => NOT_FOCUS.test(rule.prelude) && TYPING_SURFACE.test(rule.prelude)
+        && propsOf(rule.body).some(prop => prop === "overflow" || prop.startsWith("overflow-"));
+
+    /** @param {string} file @returns {string[]} */
+    function linksOf(file) {
+        return [...fs.readFileSync(path.join(dir, file), "utf8").matchAll(/<link\b[^>]*rel="stylesheet"[^>]*>/g)]
+            .map(m => {
+                const href = m[0].match(/\bhref="([^"]+)"/);
+                assert(href !== null, file + ": a stylesheet link carries no readable href - read \"" + m[0].replace(/\s+/g, " ").trim().slice(0, QUOTE_CHARS) + "\" (the pin compares link order, so it may not drop a link)");
+                return href[1];
+            });
+    }
+
+    assert(fs.existsSync(path.join(dir, HOME_SHEET)), HOME_SHEET + " carries the wheel rule - the pin reads it, and it is not there");
+    const home = rulesOf(cssTextOf(HOME_SHEET)).filter(isWheelRule);
+    assert(home.length > 0, HOME_SHEET + " declares no :not(:focus) overflow rule - the wheel rule lost its home, and a ban alone passes an empty world green");
+    for (const file of fs.readdirSync(dir).filter(name => SCAN.test(name) && name !== HOME_SHEET)) {
+        for (const rule of rulesOf(cssTextOf(file)).filter(isWheelRule)) {
+            wounds.push(file + ": \"" + rule.prelude.slice(0, QUOTE_CHARS) + "\" writes overflow under :not(:focus)" + (file.endsWith(".html") ? " in its <style>" : "")
+                + " - the wheel rule has one home, " + HOME_SHEET + "; a twin here is a second rule to keep in sync");
+        }
+    }
+    const links = linksOf(PROOF_PAGE), kitAt = links.indexOf(HOME_SHEET), pageAt = links.indexOf(PROOF_SHEET);
+    if (kitAt === -1) wounds.push(PROOF_PAGE + " does not link " + HOME_SHEET + " - the idea field cannot wear the kit, so the wheel rule cannot reach it");
+    else if (pageAt !== -1 && kitAt > pageAt) {
+        wounds.push(PROOF_PAGE + " links " + HOME_SHEET + " after " + PROOF_SHEET + " - equal specificity resolves by source order, so the light room re-ink would lose to the kit dark defaults (read " + links.join(" → ") + ")");
+    }
+    const list = fs.readFileSync(path.join(dir, "app.js"), "utf8").match(/const SANITY_CHECKS = \[([\s\S]*?)\];/);
+    if (list === null) wounds.push("app.js declares no SANITY_CHECKS list - the home door has no suite to name the wheel rule in");
+    else if (!new RegExp("\\b" + CHECK + "\\b").test(list[1])) {
+        wounds.push("SANITY_CHECKS does not name " + CHECK + " - a dropped check leaves the door green while proving nothing");
+    }
+    if (wounds.length) { console.error(wounds.join("\n")); process.exit(1); }
+' "$public" || { echo "check-js: FAILED - one wheel rule, one home: field.css alone ties a typing surface overflow to :not(:focus), index.html links it before styles.css, and SANITY_CHECKS names checkIdeaWheelRule (drift above)" >&2; fail=1; }
+
+node -e '
+    const assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
+    const rawDir = process.argv[1];
+    assert(rawDir !== undefined, "the pin reads a directory - pass Sources/api/Public as its argument");
+    const dir = rawDir;
+    const HOME_SHEET = "field.css";
+    const CHECK = "checkIdeaSavedFace";
+    const TOKEN = "--field-saved-ink";
+    const TOKEN_DECL = new RegExp(TOKEN + "\\s*:");
+    const FIELD_SAVED = ".field.saved:not(:focus)";
+    const CAPSULE_SAVED = ".field-capsule.saved:not(:focus-within)";
+    const MOTION = "@media (prefers-reduced-motion: reduce)";
+    const ALLOWED_OUTSIDE = [".btn.saved", ".idea-capture.saved", ".idea-capture.saved .idea-saved-note", ".save-indicator.saved", ".wf-save-indicator.saved"];
+    const COMMENT = /\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g;
+    const STYLE = /<style\b[^>]*>([\s\S]*?)<\/style>/g;
+    const SCAN = /\.(html|css)$/;
+    const SAVED = /\.saved(?![\w-])/;
+    const QUOTE_CHARS = 90;
+    /** @typedef {{ prelude: string, scope: string, body: string, at: number }} Rule */
+
+    /** @param {string} body @returns {string} */
+    const quote = body => body.replace(/\s+/g, " ").trim().slice(0, QUOTE_CHARS);
+
+    /** @param {string} file @returns {string} */
+    function cssTextOf(file) {
+        const text = fs.readFileSync(path.join(dir, file), "utf8").replace(COMMENT, "");
+        switch (path.extname(file)) {
+            case ".html": return [...text.matchAll(STYLE)].map(m => m[1]).join("\n");
+            case ".css": return text;
+        }
+        throw new Error("cssTextOf: unexpected asset extension on " + file);
+    }
+
+    /** @param {string} css @param {number} at @param {number} start @param {string[]} scopes @returns {{ rule?: Rule, next: number }} */
+    function openRule(css, at, start, scopes) {
+        const prelude = css.slice(start, at).replace(/\s+/g, " ").trim();
+        if (prelude.startsWith("@")) { scopes.push(prelude); return { next: at }; }
+        const end = css.indexOf("}", at);
+        assert(end > at, "a rule never closes - an unclosed body escapes every pin");
+        const scope = scopes.length === 0 ? "" : scopes[scopes.length - 1];
+        return { rule: { prelude, scope, body: css.slice(at + 1, end), at: start }, next: end };
+    }
+
+    /** @param {string[]} scopes */
+    function popScope(scopes) {
+        assert(scopes.length > 0, "unmatched closing brace - malformed CSS escapes every pin");
+        scopes.pop();
+    }
+
+    /** @param {string} css @returns {Rule[]} */
+    function rulesOf(css) {
+        /** @type {{ rules: Rule[], scopes: string[] }} */ const state = { rules: [], scopes: [] };
+        for (let i = 0, start = 0; i < css.length; i++) {
+            if (css[i] === "{") { const step = openRule(css, i, start, state.scopes); if (step.rule !== undefined) state.rules.push(step.rule); i = step.next; start = step.next + 1; }
+            else if (css[i] === "}") { popScope(state.scopes); start = i + 1; }
+            else if (css[i] === ";") start = i + 1;
+        }
+        assert(state.scopes.length === 0, "unclosed at-rule block - malformed CSS escapes every pin");
+        return state.rules;
+    }
+
+    const OPENER = "([", CLOSER = ")]";
+    /** @param {string} ch @returns {number} */
+    const depthDelta = ch => OPENER.includes(ch) ? 1 : CLOSER.includes(ch) ? -1 : 0;
+
+    /** @param {string} text @returns {string[]} */
+    function partsOf(text) {
+        /** @type {string[]} */ const parts = [""];
+        let depth = 0;
+        for (const ch of text) {
+            if (ch === "," && depth === 0) parts.push(""); else parts[parts.length - 1] += ch;
+            depth += depthDelta(ch);
+            assert(depth >= 0, "unmatched closing delimiter in selector: " + text);
+        }
+        assert(depth === 0, "unclosed delimiter in selector: " + text);
+        return parts.map(part => part.trim());
+    }
+
+    /** @param {Rule[]} rules @param {string} selector @returns {{ rule: Rule | undefined, wounds: string[] }} */
+    function soleOf(rules, selector) {
+        const found = rules.filter(rule => partsOf(rule.prelude).includes(selector));
+        const wounds = found.length === 1 ? [] : [HOME_SHEET + " declares exactly one [" + selector + "] rule - read " + found.length + " (a state is one rule in one sheet, and absence passes an empty world green)"];
+        return { rule: found[0], wounds };
+    }
+
+    /** @param {Rule | undefined} saved @param {Rule | undefined} beat @param {string} beatName @returns {string[]} */
+    function orderWounds(saved, beat, beatName) {
+        if (saved === undefined || beat === undefined || saved.at >= beat.at) return [];
+        return [HOME_SHEET + ": the saved rule precedes " + beatName + " (read " + saved.at + " vs " + beat.at + ") - equal specificity, so source order decides, and a receipt a hover erases is not a receipt"];
+    }
+
+    /** @param {Rule | undefined} saved @param {string} selector @returns {string[]} */
+    function grammarWounds(saved, selector) {
+        if (saved === undefined) return [];
+        /** @type {string[]} */ const out = [];
+        if (!/border-color\s*:[^;]*var\(--field-saved-ink\)/.test(saved.body) || !/background\s*:[^;]*var\(--field-saved-ink\)/.test(saved.body)) {
+            out.push(HOME_SHEET + ": " + selector + " derives its border-color AND its background from var(--field-saved-ink) - read \"" + quote(saved.body) + "\"");
+        }
+        if (/var\(--field-surface\)/.test(saved.body)) out.push(HOME_SHEET + ": " + selector + " routes the wash through --field-surface - a seat re-inks that token at (0,3,0), and a state that loses to a seat token is not a state");
+        return out;
+    }
+
+    /** @param {Rule[]} bare @param {string} selector @returns {string[]} */
+    function baseTransitionWounds(bare, selector) {
+        const base = soleOf(bare, selector);
+        const fade = base.rule !== undefined && !/transition\s*:[^;]*background-color/.test(base.rule.body)
+            ? [HOME_SHEET + ": " + selector + " fades background-color - read \"" + quote(base.rule.body) + "\""] : [];
+        return [...base.wounds, ...fade];
+    }
+
+    /** @param {Rule[]} bare @returns {string[]} */
+    function baseFadeWounds(bare) {
+        const token = bare.some(rule => rule.prelude === ":root" && TOKEN_DECL.test(rule.body))
+            ? [] : [HOME_SHEET + " :root declares " + TOKEN + " - the receipt has no ink to derive from"];
+        return [...token, ...[".field", ".field-capsule"].flatMap(selector => baseTransitionWounds(bare, selector))];
+    }
+
+    /** @param {Rule[]} own @returns {string[]} */
+    function motionWounds(own) {
+        const twins = own.filter(rule => rule.scope === MOTION && partsOf(rule.prelude).some(part => SAVED.test(part)));
+        const out = twins.length === 1 ? [] : [HOME_SHEET + " carries exactly one saved rule under its " + MOTION + " stamp - read " + twins.length + " (a second twin is a second curve to keep in sync)"];
+        for (const twin of twins) {
+            if (!/transition\s*:[^;]*1\.2s/.test(twin.body)) out.push(HOME_SHEET + ": the reduced-motion saved rule fades over 1.2s, both properties - read \"" + quote(twin.body) + "\"");
+        }
+        return out;
+    }
+
+    /** @param {string} file @param {Rule} rule @returns {string[]} */
+    function ruleStrayWounds(file, rule) {
+        const saved = partsOf(rule.prelude).filter(part => SAVED.test(part));
+        if (saved.length === 0) return [];
+        const out = saved.filter(part => !ALLOWED_OUTSIDE.includes(part))
+            .map(part => file + ": \"" + part + "\" paints .saved outside " + HOME_SHEET + " - the saved face has one home, the kit; the seats it does not own are exactly " + ALLOWED_OUTSIDE.join(" | "));
+        if (/transition\s*:/.test(rule.body)) {
+            out.push(file + ": \"" + rule.prelude.slice(0, QUOTE_CHARS) + "\" still fades a .saved surface - the 1.2s reduced-motion twin rides in " + HOME_SHEET);
+        }
+        return out;
+    }
+
+    /** @returns {string[]} */
+    function outsideWounds() {
+        const files = fs.readdirSync(dir).filter(name => SCAN.test(name) && name !== HOME_SHEET);
+        return files.flatMap(file => rulesOf(cssTextOf(file)).flatMap(rule => ruleStrayWounds(file, rule)));
+    }
+
+    /** @returns {string[]} */
+    function doorWounds() {
+        const list = fs.readFileSync(path.join(dir, "app.js"), "utf8").match(/const SANITY_CHECKS = \[([\s\S]*?)\];/);
+        if (list === null) return ["app.js declares no SANITY_CHECKS list - the home door has no suite to name the saved face in"];
+        return new RegExp("\\b" + CHECK + "\\b").test(list[1])
+            ? [] : ["SANITY_CHECKS does not name " + CHECK + " - a dropped check leaves the door green while proving nothing"];
+    }
+
+    /** @param {Rule[]} own @returns {string[]} */
+    function homeWounds(own) {
+        const bare = own.filter(rule => rule.scope === "");
+        const fieldSaved = soleOf(bare, FIELD_SAVED), hover = soleOf(bare, ".field:hover");
+        const capsuleSaved = soleOf(bare, CAPSULE_SAVED), focusWithin = soleOf(bare, ".field-capsule:focus-within");
+        return [...fieldSaved.wounds, ...hover.wounds, ...capsuleSaved.wounds, ...focusWithin.wounds,
+            ...orderWounds(fieldSaved.rule, hover.rule, ":hover"), ...orderWounds(capsuleSaved.rule, focusWithin.rule, ":focus-within"),
+            ...grammarWounds(fieldSaved.rule, FIELD_SAVED), ...grammarWounds(capsuleSaved.rule, CAPSULE_SAVED),
+            ...baseFadeWounds(bare), ...motionWounds(own)];
+    }
+
+    assert(fs.existsSync(path.join(dir, HOME_SHEET)), HOME_SHEET + " carries the saved state - the pin reads it, and it is not there");
+    const wounds = [...homeWounds(rulesOf(cssTextOf(HOME_SHEET))), ...outsideWounds(), ...doorWounds()];
+    if (wounds.length) { console.error(wounds.join("\n")); process.exit(1); }
+' "$public" || { echo "check-js: FAILED - one saved face, one home: field.css alone styles a saved typing surface (last rung, focus guarded, one --field-saved-ink token, the reduced-motion fade in the kit), no other sheet or page <style> paints one, and SANITY_CHECKS names checkIdeaSavedFace (drift above)" >&2; fail=1; }
+
+node - "$public" <<'JS' || { echo "check-js: FAILED - one home for the reader's stillness: bubble.js owns it, both thread pages wear it once, the export surface is the pinned name list, and both doors name what proves it (drift above)" >&2; fail=1; }
+    const assert = require('node:assert/strict'), fs = require('fs'), path = require('path');
+    const dir = process.argv[2];
+    assert(dir !== undefined, 'the pin reads a directory - pass Sources/api/Public as its argument');
+    const HOME = 'bubble.js';
+    const GRAPH_PAGE = 'graph.js';
+    const LOG_PAGE = 'workflow-log.js';
+    const PAGES = [GRAPH_PAGE, LOG_PAGE];
+    const JS_EXT = '.js';
+    const EXPECTED_WEAR_COUNT = 1;
+    const WEAR_CALLS = ['snapshotReading(', 'restoreReading('];
+    const ENGINE = ['anchorBubbleOf', 'topBubbleOf', 'correctScroll', 'rangeFromAnchor', 'readingEnd', 'bubbleOfAnchor', 'spanOf', 'elementFromPoint'];
+    const EXPORT_GLOBAL = 'OpenLoopBubble';
+    const IDENT_PATTERN = /[A-Za-z_][A-Za-z0-9_]*/g;
+    const PUBLIC_LIST_PATTERN = /PUBLIC_BUBBLE = Object\.freeze\((\[[^\]]*\])/;
+    const EXPORT_LITERAL_PATTERN = /window\.OpenLoopBubble = Object\.freeze\(\{([\s\S]*?)\}\);/;
+    const CHILDLESS_TEXT_PATTERN = /<div class="\$\{textCls\}"\$\{free\}>\$\{esc\(text\)\}<\/div>/;
+    const SANITY_LIST_PATTERN = /const SANITY_CHECKS = \[([\s\S]*?)\];/;
+    const SUITE_CALL_PATTERN = /OpenLoopBubble\.runBubbleSanityChecks\(\)/;
+    const GRAPH_CHECK = 'checkThreadReadingStill';
+    const LOG_CHECK = 'checkBubbleSuite';
+
+    /** @param {string} file @returns {string} */
+    function read(file) {
+        const full = path.join(dir, file);
+        assert(fs.existsSync(full), `${file} must exist in ${dir}`);
+        return fs.readFileSync(full, 'utf8');
+    }
+
+    /** @returns {string[]} */
+    function otherScripts() {
+        return fs.readdirSync(dir).filter(name => name.endsWith(JS_EXT) && name !== HOME);
+    }
+
+    /** @param {string} text @returns {string[]} */
+    function namesOf(text) {
+        const names = text.match(IDENT_PATTERN);
+        if (!names) throw new Error(`${HOME}: the export list spells no names - an empty surface is drift, never a green compare`);
+        return names.sort();
+    }
+
+    /** @param {string[]} scripts @returns {string[]} */
+    function engineCopyWounds(scripts) {
+        assert(ENGINE.length > 0, 'ENGINE name inventory must be non-empty');
+        return scripts.flatMap(file => {
+            const text = read(file);
+            return ENGINE.filter(name => new RegExp(`\\b${name}\\b`).test(text))
+                .map(name => `${file}: carries ${name} — the reader's stillness has one home, ${HOME}, and a private copy drifts`);
+        });
+    }
+
+    /** @returns {string[]} */
+    function wearSiteWounds() {
+        assert(PAGES.length > 0 && WEAR_CALLS.length > 0, 'PAGES and WEAR_CALLS must be non-empty');
+        return PAGES.flatMap(page => {
+            const text = read(page);
+            return WEAR_CALLS.flatMap(call => {
+                const count = text.split(call).length - 1;
+                return count === EXPECTED_WEAR_COUNT ? [] : [`${page}: wears ${call} ${count} times — one thread repaint, one snapshot and one restore, never a twin`];
+            });
+        });
+    }
+
+    /** @param {string} bubble @param {string} callers @returns {string[]} */
+    function exportSurfaceWounds(bubble, callers) {
+        const list = bubble.match(PUBLIC_LIST_PATTERN), literal = bubble.match(EXPORT_LITERAL_PATTERN);
+        if (!list || !literal) return [`${HOME}: the export surface is one frozen object spelled against one PUBLIC_BUBBLE list`];
+        const listed = namesOf(list[1]), exported = namesOf(literal[1]), out = [];
+        if (listed.length !== exported.length || listed.some((name, i) => name !== exported[i])) {
+            out.push(`${HOME}: PUBLIC_BUBBLE and the frozen export object name different sets — a new name is spelled in both, a dead one goes private`);
+        }
+        const dead = listed.filter(name => !new RegExp(`\\b${EXPORT_GLOBAL}\\.${name}\\b`).test(callers));
+        return dead.length ? [...out, `${HOME}: dead export(s) in PUBLIC_BUBBLE (${dead.join(', ')}) — private by default; remove unused names from the export surface`] : out;
+    }
+
+    /** @param {string} bubble @returns {string[]} */
+    function textNodeWounds(bubble) {
+        return CHILDLESS_TEXT_PATTERN.test(bubble) ? []
+            : [`${HOME}: bubbleHtml's text element is one childless text node — an inline chip inside it shifts every character offset the reader's anchor depends on`];
+    }
+
+    /** @param {string} file @param {string} checkName @returns {string[]} */
+    function sanityCheckWounds(file, checkName) {
+        const list = read(file).match(SANITY_LIST_PATTERN);
+        return list && new RegExp(`\\b${checkName}\\b`).test(list[1]) ? []
+            : [`${file}: SANITY_CHECKS does not name ${checkName} — a dropped check leaves the door green while proving nothing`];
+    }
+
+    /** @returns {string[]} */
+    function doorWounds() {
+        const suite = SUITE_CALL_PATTERN.test(read(GRAPH_PAGE)) ? []
+            : [`${GRAPH_PAGE}: the door never calls ${HOME}'s suite — the checks it names are the ones that never run`];
+        return [...sanityCheckWounds(GRAPH_PAGE, GRAPH_CHECK), ...suite, ...sanityCheckWounds(LOG_PAGE, LOG_CHECK)];
+    }
+
+    const scripts = otherScripts();
+    const bubble = read(HOME);
+    const callers = scripts.map(read).join('\n');
+    const wounds = [...engineCopyWounds(scripts), ...wearSiteWounds(), ...exportSurfaceWounds(bubble, callers), ...textNodeWounds(bubble), ...doorWounds()];
+    if (wounds.length) { console.error(wounds.join('\n')); process.exit(1); }
+JS
+
+node - "$public" <<'JS' || { echo "check-js: FAILED - retired ideas back-link guard: ideas-back-link stays retired across Public/, ideas.html's <header> carries no back link, arrow, or Instances label, .hdr-left keeps .ideas-title, and ideas.js's SANITY_CHECKS names checkRailSeats, checkInRowPredicate and checkReaderAnchor (drift above)" >&2; fail=1; }
+(() => {
+    'use strict';
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const FILE_ENCODING = 'utf8';
+    const FAILURE_EXIT_CODE = 1;
+    const EXPECTED_HEADER_COUNT = 1;
+    const EXPECTED_LEFT_SLOT_COUNT = 1;
+    const INITIAL_DIV_DEPTH = 1;
+    const CLOSED_DIV_DEPTH = 0;
+    const DIV_DEPTH_DELTA = Object.freeze({ open: 1, close: -1 });
+    const DIV_CLOSE_PREFIX = '</';
+    const ASSET_EXT = Object.freeze({ html: '.html', css: '.css', js: '.js' });
+    const SCANNABLE_EXTS = new Set(Object.values(ASSET_EXT));
+    const IDEAS_PAGE = 'ideas.html';
+    const IDEAS_SCRIPT = 'ideas.js';
+    const REQUIRED_CHECKS = Object.freeze(['checkRailSeats', 'checkInRowPredicate', 'checkReaderAnchor']);
+    const HTML_COMMENT = /<!--[\s\S]*?-->/g;
+    const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+    const LINE_COMMENT = /\/\/[^\n]*/g;
+    const DIV_TAG_PATTERN = /<div\b[^>]*>|<\/div>/gi;
+    const RETIRED_CLASS = /(?<![\w-])ideas-back-link(?![\w-])/;
+    const HEADER_BLOCK = /<header\b[^>]*>[\s\S]*?<\/header>/gi;
+    const HEADER_BANS = Object.freeze([/\binstances\b/i, /←|&larr;|&#0*8592;|&#x0*2190;/i]);
+    const LEFT_SLOT_OPEN = /<div\b[^>]*\bclass="(?:[^"]*\s)?hdr-left(?:\s[^"]*)?"[^>]*>/gi;
+    const ANCHOR_TAG = /<a\b/i;
+    const TITLE_CLASS = /\bclass="(?:[^"]*\s)?ideas-title(?:\s[^"]*)?"/i;
+    const LEFT_SLOT_RULES = Object.freeze([
+        Object.freeze({ pattern: ANCHOR_TAG, mustMatch: false, wound: `${IDEAS_PAGE} .hdr-left: forbidden <a> link — view-switch owns navigation` }),
+        Object.freeze({ pattern: TITLE_CLASS, mustMatch: true, wound: `${IDEAS_PAGE} .hdr-left: missing .ideas-title — keep the title seat` }),
+    ]);
+    const SANITY_LIST_PATTERN = /const SANITY_CHECKS = \[([\s\S]*?)\];/;
+    const [, , dir] = process.argv;
+    assert(typeof dir === 'string' && dir.length > 0, 'the pin reads a directory - pass Sources/api/Public as its argument');
+    assert(fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory(), `pin directory must exist and be a directory: ${dir}`);
+    assert(HEADER_BANS.length > 0 && LEFT_SLOT_RULES.length > 0 && REQUIRED_CHECKS.length > 0, 'ban, rule, and check inventories must be non-empty');
+    assert(REQUIRED_CHECKS.every(check => typeof check === 'string' && check.length > 0), 'REQUIRED_CHECKS entries must be non-empty strings');
+
+    /** @param {string} file @returns {boolean} */
+    const isScannable = file => SCANNABLE_EXTS.has(path.extname(file));
+
+    /** @param {string} file @param {string} raw @returns {string} */
+    function stripComments(file, raw) {
+        assert(typeof file === 'string' && file.length > 0 && typeof raw === 'string', 'stripComments requires a filename and source text');
+        switch (path.extname(file)) {
+            case ASSET_EXT.html: return raw.replace(HTML_COMMENT, '').replace(BLOCK_COMMENT, '');
+            case ASSET_EXT.css:
+            case ASSET_EXT.js: return raw.replace(BLOCK_COMMENT, '');
+        }
+        assert.fail(`stripComments: unexpected asset extension on ${file}`);
+    }
+
+    /** @param {string} file @returns {string} */
+    function readClean(file) {
+        assert(typeof file === 'string' && file.length > 0, 'readClean requires a non-empty filename');
+        const full = path.join(dir, file);
+        assert(fs.statSync(full, { throwIfNoEntry: false })?.isFile(), `${file} must exist in ${dir}`);
+        return stripComments(file, fs.readFileSync(full, FILE_ENCODING));
+    }
+
+    /** @param {string} afterOpen @returns {string} */
+    function insideDiv(afterOpen) {
+        assert(typeof afterOpen === 'string', 'insideDiv requires html text after opening <div>');
+        let depth = INITIAL_DIV_DEPTH;
+        for (const match of afterOpen.matchAll(DIV_TAG_PATTERN)) {
+            assert(match.index !== undefined, 'insideDiv: match carries no index');
+            depth += match[0].startsWith(DIV_CLOSE_PREFIX) ? DIV_DEPTH_DELTA.close : DIV_DEPTH_DELTA.open;
+            if (depth === CLOSED_DIV_DEPTH) return afterOpen.slice(0, match.index);
+        }
+        assert.fail(`${IDEAS_PAGE}: .hdr-left never closes — an unclosed slot escapes every pin`);
+    }
+
+    /** @param {string} header @returns {string} */
+    function leftSlotOf(header) {
+        assert(typeof header === 'string' && header.length > 0, `${IDEAS_PAGE}: leftSlotOf requires non-empty <header> markup`);
+        const opens = [...header.matchAll(LEFT_SLOT_OPEN)];
+        assert(opens.length === EXPECTED_LEFT_SLOT_COUNT, `${IDEAS_PAGE} <header>: expected ${EXPECTED_LEFT_SLOT_COUNT} .hdr-left slot — read ${opens.length}`);
+        const [open] = opens;
+        assert(open.index !== undefined, `${IDEAS_PAGE} <header>: .hdr-left match carries no index`);
+        return insideDiv(header.slice(open.index + open[0].length));
+    }
+
+    /** @param {fs.Dirent[]} entries @returns {string[]} */
+    function nestedScannable(entries) {
+        assert(Array.isArray(entries), 'nestedScannable requires Dirent array');
+        return entries
+            .filter(entry => entry.isDirectory())
+            .flatMap(entry => fs.readdirSync(path.join(dir, entry.name), { recursive: true, encoding: FILE_ENCODING })
+                .filter(isScannable)
+                .map(file => path.join(entry.name, file)));
+    }
+
+    /** @returns {string[]} */
+    function scannableFiles() {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        const nested = nestedScannable(entries);
+        assert(nested.length === 0, `this scan reads Public/ flat, so a nested file is invisible to it: ${nested.join(', ')}`);
+        const files = entries.filter(entry => !entry.isDirectory() && isScannable(entry.name)).map(entry => entry.name);
+        assert(files.includes(IDEAS_PAGE) && files.includes(IDEAS_SCRIPT),
+            `Public/ scan must include ${IDEAS_PAGE} and ${IDEAS_SCRIPT} — got ${files.length} file(s)`);
+        return files;
+    }
+
+    /** @param {string} file @returns {string[]} */
+    function retiredClassWounds(file) {
+        assert(isScannable(file), `retiredClassWounds: unexpected non-scannable file ${file}`);
+        const hit = readClean(file).match(RETIRED_CLASS)?.[0];
+        return hit === undefined ? [] : [`${file}: retired back-link token "${hit}" — the Ideas header back link stays retired`];
+    }
+
+    /** @param {string} header @returns {string[]} */
+    function headerBanWounds(header) {
+        assert(typeof header === 'string' && header.length > 0, `${IDEAS_PAGE}: headerBanWounds requires non-empty <header> markup`);
+        return HEADER_BANS
+            .map(pattern => header.match(pattern)?.[0])
+            .filter(hit => hit !== undefined)
+            .map(hit => `${IDEAS_PAGE} <header>: forbidden back-link text "${hit}" — keep the Ideas header aligned with peers`);
+    }
+
+    /** @param {string} header @returns {string[]} */
+    function leftSlotWounds(header) {
+        const slot = leftSlotOf(header);
+        assert(slot.trim().length > 0, `${IDEAS_PAGE} .hdr-left: slot cannot be empty — phone stacking and desktop centering require a non-empty left seat`);
+        return LEFT_SLOT_RULES
+            .filter(({ pattern, mustMatch }) => pattern.test(slot) !== mustMatch)
+            .map(({ wound }) => wound);
+    }
+
+    /** @returns {string[]} */
+    function ideasHeaderWounds() {
+        const headers = [...readClean(IDEAS_PAGE).matchAll(HEADER_BLOCK)];
+        assert(headers.length === EXPECTED_HEADER_COUNT, `${IDEAS_PAGE}: expected ${EXPECTED_HEADER_COUNT} <header> — read ${headers.length}`);
+        const [[header]] = headers;
+        assert(header.trim().length > 0, `${IDEAS_PAGE}: <header> is empty`);
+        return [...headerBanWounds(header), ...leftSlotWounds(header)];
+    }
+
+    /** @returns {string[]} */
+    function doorWounds() {
+        const match = readClean(IDEAS_SCRIPT).match(SANITY_LIST_PATTERN);
+        if (match === null) return [`${IDEAS_SCRIPT}: declares no SANITY_CHECKS list — the ideas door has no suite to name ${REQUIRED_CHECKS.join(', ')} in`];
+        const [, rawBody] = match;
+        const body = rawBody.replace(LINE_COMMENT, '').trim();
+        assert(body.length > 0, `${IDEAS_SCRIPT}: SANITY_CHECKS list is empty`);
+        const dropped = REQUIRED_CHECKS.filter(check => !new RegExp(`\\b${check}\\b`).test(body));
+        return dropped.length === 0 ? [] : [`${IDEAS_SCRIPT}: SANITY_CHECKS does not name ${dropped.join(', ')} — a dropped check leaves the door green while proving nothing`];
+    }
+
+    const wounds = [...scannableFiles().flatMap(retiredClassWounds), ...ideasHeaderWounds(), ...doorWounds()];
+    if (wounds.length > 0) { console.error(wounds.join('\n')); process.exit(FAILURE_EXIT_CODE); }
+})();
+JS
+
+node - "$public" "$here/_node_tools/rail-seats.js" <<'JS' || { echo "check-js: FAILED - one engine lever, one home: every .idea-lever in every page carries an id, rests hidden and OPENS a .hdr-right slot (never .hdr-left, never a stray, never a second one in a slot), index.html and ideas.html each wear one, and both doors name the check that measures the seat (drift above)" >&2; fail=1; }
+(() => {
+    'use strict';
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const FAILURE_EXIT_CODE = 1;
+    const QUOTE_CHARS = 40;
+    const REQUIRED_SEAT_COUNT = 1;
+    const HTML_EXT = '.html';
+    const FILE_ENCODING = 'utf8';
+    const SIDE_LEFT = 'left';
+    const SIDE_RIGHT = 'right';
+    const LEVER_OPEN_TAG_PATTERN = /<([a-z][a-z0-9-]*)\b[^>]*\bclass="(?:[^"]*\s)?idea-lever(?:\s[^"]*)?"[^>]*>/gi;
+    const SELF_CLOSING_TAG_PATTERN = /\/\s*>$/;
+    const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+    const HIDDEN_ATTRIBUTE_PATTERN = /\shidden(?:\s|\/?>)/;
+    const REQUIRED_WEARERS = Object.freeze(['index.html', 'ideas.html']);
+    const REQUIRED_DOOR_CHECKS = Object.freeze([
+        Object.freeze({ script: 'app.js', check: 'checkHeaderContract' }),
+        Object.freeze({ script: 'ideas.js', check: 'checkRailSeats' }),
+    ]);
+    const SANITY_LIST_PATTERN = /const SANITY_CHECKS = \[([\s\S]*?)\];/;
+    const LINE_COMMENT_PATTERN = /\/\/[^\n]*/g;
+    /** @typedef {'left' | 'right'} Side */
+    /** @typedef {{ id: string | null, start: number, end: number, seat: { start: number, close: number, side: Side } | undefined }} Worn */
+    /** @typedef {{ id: string, start: number, end: number, seat: { start: number, close: number, side: Side } }} Seated */
+    /** @typedef {{ file: string, levers: Worn[], wounds: string[] }} Page */
+    const [, , dir, parserPath] = process.argv;
+    assert(typeof dir === 'string' && dir.length > 0, 'the pin reads a directory - pass Sources/api/Public as its argument');
+    assert(typeof parserPath === 'string' && parserPath.length > 0, 'the pin reads rail-seats.js - pass its path as the second argument');
+    assert(fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory(), `pin directory must exist and be a directory: ${dir}`);
+    assert(fs.existsSync(parserPath), `rail-seats.js is missing at ${parserPath}`);
+    const { stripHtmlComments, tagPattern, slotsOf, seatOf, leadingInSlot } = require(parserPath);
+    assert([stripHtmlComments, tagPattern, slotsOf, seatOf, leadingInSlot].every(helper => typeof helper === 'function'),
+        'rail-seats.js exports stripHtmlComments · tagPattern · slotsOf · seatOf · leadingInSlot - the pin reads them, and they are not there');
+
+    /** @param {string | null} wound @returns {wound is string} */
+    const isWound = wound => wound !== null;
+
+    /** @param {string} file @returns {string} */
+    function pageOf(file) {
+        assert(file.endsWith(HTML_EXT), `pageOf expects an ${HTML_EXT} file — got ${file}`);
+        return stripHtmlComments(fs.readFileSync(path.join(dir, file), FILE_ENCODING));
+    }
+
+    /** @param {string} html @param {string} name @param {Seated} lever @returns {string | null} */
+    function rightLeadWound(html, name, lever) {
+        const leading = leadingInSlot(html, lever);
+        return leading ? `${name}: the engine lever does not open .hdr-right — read "${leading.slice(0, QUOTE_CHARS)}" ahead of it` : null;
+    }
+
+    /** @param {string} html @param {string} name @param {Seated} lever @returns {string | null} */
+    function placementWound(html, name, lever) {
+        switch (lever.seat.side) {
+            case SIDE_LEFT: return `${name}: the engine lever rides .hdr-left — the machine's pause switch reads from the right-hand controls slot on every wearer`;
+            case SIDE_RIGHT: return rightLeadWound(html, name, lever);
+        }
+        /** @type {never} */ const unknown = lever.seat.side;
+        return assert.fail(`unexpected rail slot side: ${String(unknown)}`);
+    }
+
+    /** @param {string} name @param {Seated} lever @param {Worn[]} worn @returns {string | null} */
+    function twinsWound(name, lever, worn) {
+        assert(Array.isArray(worn) && worn.length > 0, `twinsWound expects non-empty lever list for ${name}`);
+        const twins = worn.filter(other => other.seat === lever.seat).length;
+        return twins === REQUIRED_SEAT_COUNT ? null : `${name}: ${twins} engine levers ride one slot — one machine lever, one home`;
+    }
+
+    /** @param {string} html @param {string} file @param {Worn} lever @param {Worn[]} worn @returns {string[]} */
+    function leverWounds(html, file, lever, worn) {
+        const { id, seat } = lever;
+        if (id === null) return [`${file}: an engine lever carries no id - no wearer can mount its feed`];
+        const name = `${file}#${id}`;
+        if (seat === undefined) return [`${name}: the engine lever sits in no rail slot — a stray element is not a seat`];
+        const seated = { ...lever, id, seat };
+        return [placementWound(html, name, seated), twinsWound(name, seated, worn)].filter(isWound);
+    }
+
+    /** @param {string} file @param {RegExpExecArray} match @returns {string | null} */
+    function arrivalWound(file, [openTag]) {
+        assert(openTag.length > 0, `arrivalWound expects matched open tag in ${file}`);
+        return HIDDEN_ATTRIBUTE_PATTERN.test(openTag) ? null : `${file}: the engine lever root does not rest hidden — no skeleton, no ghost gap before the first engine read`;
+    }
+
+    /** @param {string} file @param {RegExpExecArray} match @returns {string | null} */
+    function uncountableWound(file, [openTag, rawTag]) {
+        assert(typeof rawTag === 'string' && rawTag.length > 0, `uncountableWound expects captured tag name in ${file}`);
+        const tag = rawTag.toLowerCase();
+        return VOID_TAGS.has(tag) || SELF_CLOSING_TAG_PATTERN.test(openTag)
+            ? `${file}: the engine lever root is a <${tag}> the pin cannot close — the seat is the kit's paired root` : null;
+    }
+
+    /** @param {string} html @param {string} file @param {RegExpExecArray[]} matches @returns {Page} */
+    function readSeatedPage(html, file, matches) {
+        const slots = [...slotsOf(html, SIDE_LEFT), ...slotsOf(html, SIDE_RIGHT)];
+        const levers = matches.map(match => seatOf(html, match, slots, tagPattern(match[1])));
+        const arrivals = matches.map(match => arrivalWound(file, match)).filter(isWound);
+        return { file, levers, wounds: [...arrivals, ...levers.flatMap(lever => leverWounds(html, file, lever, levers))] };
+    }
+
+    /** @param {string} file @returns {Page} */
+    function readPage(file) {
+        const html = pageOf(file);
+        const matches = [...html.matchAll(LEVER_OPEN_TAG_PATTERN)];
+        if (matches.length === 0) return { file, levers: [], wounds: [] };
+        const unclosable = matches.map(match => uncountableWound(file, match)).filter(isWound);
+        return unclosable.length > 0 ? { file, levers: [], wounds: unclosable } : readSeatedPage(html, file, matches);
+    }
+
+    /** @param {string} file @param {number} worn @returns {string | null} */
+    function wearerWound(file, worn) {
+        assert(Number.isInteger(worn) && worn >= 0, `wearerWound expects non-negative seat count for ${file}`);
+        return worn === REQUIRED_SEAT_COUNT ? null : `${file}: wears ${worn} engine lever(s) — the machine lever is required markup on this wearer, and a ban alone passes an empty world green`;
+    }
+
+    /** @param {{ script: string, check: string }} door @returns {string | null} */
+    function doorWound({ script, check }) {
+        assert(script.length > 0 && check.length > 0, 'doorWound expects non-empty script and check names');
+        const scriptPath = path.join(dir, script);
+        assert(fs.existsSync(scriptPath), `${script} is missing — the door that proves the lever seat is gone`);
+        const list = fs.readFileSync(scriptPath, FILE_ENCODING).match(SANITY_LIST_PATTERN);
+        if (list === null) return `${script}: declares no SANITY_CHECKS list — the door has no suite to name ${check} in`;
+        const checksBody = list[1].replace(LINE_COMMENT_PATTERN, '').trim();
+        assert(checksBody.length > 0, `${script}: SANITY_CHECKS list is empty`);
+        return new RegExp(`\\b${check}\\b`).test(checksBody) ? null : `${script}: SANITY_CHECKS does not name ${check} — a dropped check leaves the door green while proving nothing`;
+    }
+
+    const pages = fs.readdirSync(dir).filter(file => file.endsWith(HTML_EXT));
+    assert(pages.length > 0, 'Public/ carries no page - a seat pin alone passes an empty world green');
+    const read = pages.map(readPage);
+    const byFile = new Map(read.map(page => [page.file, page]));
+    /** @param {string} file @returns {number} */
+    function wornOn(file) {
+        const page = byFile.get(file);
+        assert(page !== undefined, `${file} is missing — the required engine-lever wearer is gone`);
+        return page.levers.length;
+    }
+    const wounds = [
+        ...read.flatMap(page => page.wounds),
+        ...REQUIRED_WEARERS.map(file => wearerWound(file, wornOn(file))).filter(isWound),
+        ...REQUIRED_DOOR_CHECKS.map(doorWound).filter(isWound),
+    ];
+    if (wounds.length > 0) { console.error(wounds.join('\n')); process.exit(FAILURE_EXIT_CODE); }
+})();
+JS
+
+# shellcheck disable=SC2016
+node -e '
+    const assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
+    const HOME_SCRIPT = "app.js", CHECK = "checkIdeaFiveLineComposer", SANITY_LIST_PATTERN = /const SANITY_CHECKS = \[([\s\S]*?)\];/;
+    const dir = process.argv[1];
+    assert(typeof dir === "string" && dir.length > 0, "the pin reads a directory - pass Sources/api/Public as its argument");
+    assert(fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory(), `pin directory must exist and be a directory: ${dir}`);
+    assert(fs.statSync(path.join(dir, HOME_SCRIPT), { throwIfNoEntry: false })?.isFile(), `${HOME_SCRIPT} is missing — the home door that proves the composer is gone`);
+    const list = fs.readFileSync(path.join(dir, HOME_SCRIPT), "utf8").match(SANITY_LIST_PATTERN);
+    assert(list !== null, `${HOME_SCRIPT} declares no SANITY_CHECKS list - the home door has no suite to name the composer in`);
+    assert(new RegExp(`\\b${CHECK}\\b`).test(list[1]), `SANITY_CHECKS does not name ${CHECK} - a dropped check leaves the door green while proving nothing`);
+' "$public" || { echo "check-js: FAILED - one composer line count, one home: SANITY_CHECKS names checkIdeaFiveLineComposer (drift above)" >&2; fail=1; }
+
+# shellcheck disable=SC2016
+node -e '
+    const assert = require("node:assert/strict"), fs = require("fs"), path = require("path");
+    const SCRIPT = "notifications.js", CHECK = "checkSheetFocusReturn", SANITY_LIST_PATTERN = /const SANITY_CHECKS = \[([\s\S]*?)\];/;
+    const KIT = "header.js", RETURN_LINE = "if (!open) seat.focus();";
+    const dir = process.argv[1];
+    assert(typeof dir === "string" && dir.length > 0, "the pin reads a directory - pass Sources/api/Public as its argument");
+    const list = fs.readFileSync(path.join(dir, SCRIPT), "utf8").match(SANITY_LIST_PATTERN);
+    assert(list !== null, `${SCRIPT} declares no SANITY_CHECKS list - the door has no suite to name the focus return in`);
+    assert(new RegExp(`\\b${CHECK}\\b`).test(list[1]), `SANITY_CHECKS does not name ${CHECK} - a dropped check leaves the door green while proving nothing`);
+    assert(fs.readFileSync(path.join(dir, KIT), "utf8").includes(RETURN_LINE), `${KIT}: every close hands focus to the seat — ${RETURN_LINE} is the one home, never a wearer close handler`);
+' "$public" || { echo "check-js: FAILED - one focus return, one home: header.js closes the sheet onto the seat and notifications.js names checkSheetFocusReturn (drift above)" >&2; fail=1; }
+
+# TODO(gate): §16 (the reader's-stillness call sites) and §21 are two pins of ONE shape — lift a shared callSiteCount(text, statement) helper beside these scripts when a THIRD lands, never into a page.
+node - "$public" <<'JS' || { echo "check-js: FAILED - one width reveal, one home: ideas.js calls bindWidthResizeReveal() once above the sanity split, owns one resize listener, keeps its guard, and names checkResizeReveal in SANITY_CHECKS (drift above)" >&2; fail=1; }
+(() => {
+    'use strict';
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const FILE_ENCODING = 'utf8';
+    const FAILURE_EXIT_CODE = 1;
+    const ONE = 1;
+    const IDEAS_SCRIPT = 'ideas.js';
+    const DOOR_CHECK = 'checkResizeReveal';
+    const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+    const LINE_COMMENT = /\/\/[^\n]*/g;
+    const BIND_STATEMENT = /^[ \t]*bindWidthResizeReveal\(\);[ \t]*$/gm;
+    const SPLIT_ANCHOR = 'if (sanityDoorOpen)';
+    const RESIZE_LISTENER = /addEventListener\(\s*['"]resize['"]/g;
+    const GUARD_SENTENCE = "assertIdeas(!widthRevealBound, 'bindWidthResizeReveal: the window owns one width listener — a second bind glides the lane twice per turn');";
+    const SANITY_LIST_PATTERN = /const SANITY_CHECKS = \[([\s\S]*?)\];/;
+    const DOOR_CHECK_PATTERN = new RegExp(`\\b${DOOR_CHECK}\\b`);
+    const [, , dir] = process.argv;
+    assert(typeof dir === 'string' && dir.length > 0, 'the pin reads a directory - pass Sources/api/Public as its argument');
+    const dirStat = fs.statSync(dir, { throwIfNoEntry: false });
+    assert(dirStat !== undefined && dirStat.isDirectory(), `pin directory must exist and be a directory: ${dir}`);
+    assert(BIND_STATEMENT.global && RESIZE_LISTENER.global, 'the census patterns are global — matchAll throws on a non-global one');
+
+    /** @param {string | null} wound @returns {wound is string} */
+    const isWound = wound => wound !== null;
+
+    /** @returns {string} */
+    function readClean() {
+        const full = path.join(dir, IDEAS_SCRIPT);
+        const fileStat = fs.statSync(full, { throwIfNoEntry: false });
+        assert(fileStat !== undefined && fileStat.isFile(), `${IDEAS_SCRIPT} is missing or not a file — the width reveal has no home to read`);
+        const text = fs.readFileSync(full, FILE_ENCODING);
+        assert(text.length > 0, `${IDEAS_SCRIPT} is empty — the width reveal has no code to read`);
+        return text.replace(BLOCK_COMMENT, '').replace(LINE_COMMENT, '');
+    }
+
+    /** @param {string} clean @returns {string | null} */
+    function callSiteWound(clean) {
+        const sites = [...clean.matchAll(BIND_STATEMENT)].length;
+        return sites === ONE ? null : `${IDEAS_SCRIPT}: bindWidthResizeReveal() is called ${sites} times — one boot site, never a twin`;
+    }
+
+    /** @param {string} clean @returns {string | null} */
+    function bindBelowSplitWound(clean) {
+        const split = clean.indexOf(SPLIT_ANCHOR);
+        const bind = clean.search(BIND_STATEMENT);
+        assert(split >= 0, `${IDEAS_SCRIPT}: carries no ${SPLIT_ANCHOR} split — the door's own anchor is gone, so the pin has no line to hold the bind above`);
+        if (bind < 0) {
+            assert(callSiteWound(clean) !== null, `a missing bind is the count reader's wound — this reader never passes it silently`);
+            return null;
+        }
+        return bind < split ? null : `${IDEAS_SCRIPT}: the width bind sits below the sanity split — the door would prove the door's wiring, not the page's`;
+    }
+
+    /** @param {string} clean @returns {string | null} */
+    function listenerWound(clean) {
+        const listeners = [...clean.matchAll(RESIZE_LISTENER)].length;
+        return listeners === ONE ? null : `${IDEAS_SCRIPT}: the window owns ${listeners} resize listener(s) — a raw twin beside the guarded one ships green`;
+    }
+
+    /** @param {string} clean @returns {string | null} */
+    function guardWound(clean) {
+        return clean.includes(GUARD_SENTENCE) ? null : `${IDEAS_SCRIPT}: the bind guard is gone — a second registration would glide the lane twice per turn`;
+    }
+
+    /** @param {string} clean @returns {string | null} */
+    function doorWound(clean) {
+        const list = clean.match(SANITY_LIST_PATTERN);
+        if (list === null) return `${IDEAS_SCRIPT}: declares no SANITY_CHECKS list — the door has no suite to name ${DOOR_CHECK} in`;
+        return DOOR_CHECK_PATTERN.test(list[1]) ? null : `${IDEAS_SCRIPT}: SANITY_CHECKS does not name ${DOOR_CHECK} — a dropped check leaves the door green while proving nothing`;
+    }
+
+    const clean = readClean();
+    const wounds = [callSiteWound, bindBelowSplitWound, listenerWound, guardWound, doorWound].map(read => read(clean)).filter(isWound);
+    if (wounds.length > 0) { console.error(wounds.join('\n')); process.exit(FAILURE_EXIT_CODE); }
+})();
+JS
+
+node - "$public" <<'JS' || { echo "check-js: FAILED - the bare address is the front door: no index.html address, no URL write in a script the home page loads, and viewswitch.js HOME_HREF on every wearer's Projects seat (drift above)" >&2; fail=1; }
+(() => {
+    'use strict';
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const dir = process.argv[2];
+    const WEARERS = ['index.html', 'ideas.html', 'notifications.html'];
+    const FILE_ADDRESS_PATTERN = /(?:=\s*["'`]?|["'`])index\.html\b/;
+    const URL_WRITE_PATTERN = /\blocation\s*=[^=]|\blocation\s*\.\s*(href|pathname)\s*=[^=]|\blocation\s*\.\s*(replace|assign)\s*\(|\bhistory\s*\.\s*(pushState|replaceState)\s*\(/;
+    const HOME_HREF_PATTERN = /const HOME_HREF = '([^']+)';/;
+    const PROJECTS_SEAT_PATTERN = /<a class="btn" data-view="index" href="([^"]*)"/;
+    assert(typeof dir === 'string' && dir.length > 0, 'the pin reads a directory - pass Sources/api/Public as its argument');
+
+    /** @param {string} text @returns {string} */
+    function uncommented(text) {
+        return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '');
+    }
+
+    /** @param {string} file @returns {string} */
+    function read(file) {
+        return uncommented(fs.readFileSync(path.join(dir, file), 'utf8'));
+    }
+
+    /** @returns {string[]} */
+    function homeScripts() {
+        const sources = [...read('index.html').matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map(match => match[1]);
+        assert(sources.length > 0, 'index.html loads no scripts — the pin lost its list');
+        return sources.filter(src => !/^[a-z]+:/i.test(src));
+    }
+
+    /** @returns {string[]} */
+    function fileAddressWounds() {
+        const files = fs.readdirSync(dir).filter(file => /\.(html|js)$/.test(file));
+        return files.filter(file => FILE_ADDRESS_PATTERN.test(read(file)))
+            .map(file => `${file}: wears index.html as an address — the home page is the directory (href="."), never its file name`);
+    }
+
+    /** @returns {string[]} */
+    function urlWriteWounds() {
+        return homeScripts().filter(file => URL_WRITE_PATTERN.test(read(file)))
+            .map(file => `${file}: writes the address — the home page's address bar is the product's name and stays bare`);
+    }
+
+    /** @returns {string[]} */
+    function roadHomeWounds() {
+        const home = read('viewswitch.js').match(HOME_HREF_PATTERN);
+        assert(home !== null, 'viewswitch.js declares no const HOME_HREF — the road home lost its one owner');
+        const off = WEARERS.filter(file => {
+            const seat = read(file).match(PROJECTS_SEAT_PATTERN);
+            return seat === null || seat[1] !== home[1];
+        });
+        return off.map(file => `${file}: its Projects seat does not wear viewswitch.js HOME_HREF ('${home[1]}') — one road home, one spelling, three wearers`);
+    }
+
+    const wounds = [...fileAddressWounds(), ...urlWriteWounds(), ...roadHomeWounds()];
+    if (wounds.length > 0) { console.error(wounds.join('\n')); process.exit(1); }
+})();
+JS
 
 if (( fail )); then echo "check-js: FAILED" >&2; exit 1; fi
 echo "check-js: all green"

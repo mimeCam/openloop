@@ -14,41 +14,23 @@ public final actor File {
     }
 
     public func write(_ data: Data) -> Bool {
-        // "a" CREATES but never truncates: the old "w" emptied the file BEFORE the lock was taken, so a
-        // contended or failed write left a 0-byte file behind (an idea file that size is skipped by every
-        // loader — the micro-task sediment is gone). Now the old bytes survive until this write owns them.
-        guard let file = fopen(filePath, "a") else {
+        // "a+" creates without truncating so identical writes compare under LOCK_EX and skip disk I/O (preserving mtime).
+        guard let file = fopen(filePath, "a+") else {
             assertionFailure()
             return false
         }
         defer { fclose(file) }
-        // Contended LOCK_EX (two toggles from two tabs) surfaces as a thrown save error — never a debug-only trap.
         guard _lockExclusive(file) else { return false }
-        guard _truncate(file) else { return false }
-
-        return data.withUnsafeBytes { p in
-            fwrite(p.baseAddress, byteSize, data.count, file)
-        } == data.count
+        if _readAll(file) == data { return true }
+        return _replaceContents(file, with: data)
     }
 
     public func read() -> Data? {
-        let file = fopen(filePath, "r")
-        guard let file else {
-            return nil
-        }
+        guard let file = fopen(filePath, "r") else { return nil }
         defer { fclose(file) }
         // A concurrent writer's LOCK_EX window is an expected miss — the read-tolerant loaders retry; no trap: debug must behave like release.
         guard _lockShared(file) else { return nil }
-
-        let totalSize = _seekToEndAndGetSize(file)
-        rewind(file)
-
-        var data = Data(count: totalSize)
-        let read = data.withUnsafeMutableBytes { p in
-            fread(p.baseAddress, byteSize, totalSize, file)
-        }
-
-        return read == totalSize ? data : nil
+        return _readAll(file)
     }
 
     // TODO: atomic replace + compare-and-swap (B4). Two things this class still cannot do:
@@ -66,21 +48,39 @@ public final actor File {
 
 private let byteSize = MemoryLayout<Int8>.size
 
-private func _seekToEndAndGetSize(
-    _ file: UnsafeMutablePointer<FILE>!
-) -> Int {
+private func _readAll(_ file: UnsafeMutablePointer<FILE>) -> Data? {
+    guard let totalSize = _seekToEndAndGetSize(file) else { return nil }
+    if totalSize == 0 { return Data() }
+    rewind(file)
+    var data = Data(count: totalSize)
+    let read = data.withUnsafeMutableBytes { p in
+        fread(p.baseAddress, byteSize, totalSize, file)
+    }
+    return read == totalSize ? data : nil
+}
+
+// ISO C requires a repositioning call (rewind) between fread and fwrite on an "a+" update stream.
+private func _replaceContents(_ file: UnsafeMutablePointer<FILE>, with data: Data) -> Bool {
+    rewind(file)
+    guard _truncate(file) else { return false }
+    if data.isEmpty { return true }
+    let written = data.withUnsafeBytes { p in
+        fwrite(p.baseAddress, byteSize, data.count, file)
+    }
+    return written == data.count && fflush(file) == 0
+}
+
+/// Returns 0 for an empty file (e.g. after a crash mid-write); only a negative `ftell()` is a failure.
+private func _seekToEndAndGetSize(_ file: UnsafeMutablePointer<FILE>) -> Int? {
     guard fseek(file, 0, SEEK_END) == 0 else {
         perror("Error seeking to end of file")
-        return 0
+        return nil
     }
-
     let size = ftell(file)
-    // size 0 is a legitimate empty file (a crash mid-write truncates first) — only -1 is an ftell() failure.
     guard size >= 0 else {
         assertionFailure("ftell() failed")
-        return 0
+        return nil
     }
-
     return size
 }
 

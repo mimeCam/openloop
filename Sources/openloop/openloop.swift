@@ -87,13 +87,20 @@ private func prepare() async throws {
     )
 }
 
-// NOTE: `ideas/` is user content — deliberately NOT gitignored; it travels with the repo.
+// NOTE: the `ideas/` FOLDER travels with the repo (a fresh clone must still
+// have it), but its files are per-machine queue seats and never commit:
+// `ideas/*` blanks the contents, `!ideas/.gitkeep` keeps the one seat file
+// that makes the empty folder visible to git.
 private let dotGitignoreContent = """
 *.log
 logs*
 state*.json5
 *.tmp
 secrets.json5
+
+# ideas/ is a shared queue, not source: keep the folder, never its contents
+ideas/*
+!ideas/.gitkeep
 """
 
 private func prepareFolders() {
@@ -119,7 +126,8 @@ private func prepareFolders() {
 
 /// `<root>/.openloop` skeleton shared by every instance — projects and the
 /// global share alike (same wrapper, same layout): content folders, `bin`
-/// and the state-shielding `.gitignore` (logs, state, secrets never commit).
+/// and the state-shielding `.gitignore` (logs, state, secrets never commit;
+/// `ideas/` keeps only its `.gitkeep` seat — the idea files are per-machine).
 private func prepareInstanceFolders(at root: FilePath) {
     let openloop = root.appending(Paths.dataFolderName)
     let createdRoot = PathIO.createDirectoryIfNotExists(
@@ -135,11 +143,14 @@ private func prepareInstanceFolders(at root: FilePath) {
         )
         assert(createdGitignore)
     } else {
-        // Older instances: patch in `*.tmp` (node-store atomic-write debris)
-        // and `secrets.json5` (per-machine MCP auth keys — must never be
-        // committed) without touching user-added lines.
+        // Older instances: patch in `*.tmp` (node-store atomic-write debris),
+        // `secrets.json5` (per-machine MCP auth keys — must never be
+        // committed) and the ideas shield (keep the folder, ignore its
+        // files) without touching user-added lines.
         ensureGitignoreLine("*.tmp", at: gitignorePath)
         ensureGitignoreLine("secrets.json5", at: gitignorePath)
+        ensureGitignoreLine("ideas/*", at: gitignorePath)
+        ensureGitignoreLine("!ideas/.gitkeep", at: gitignorePath)
     }
 
     for name in ["workflows", "personas", "knowledge", "bin", "nodes", "ideas"] {
@@ -147,6 +158,18 @@ private func prepareInstanceFolders(at root: FilePath) {
             atPath: openloop.appending(name).string
         )
         assert(created)
+    }
+
+    // Git cannot track an empty folder: `.gitkeep` is the seat that keeps the
+    // ideas folder in a fresh clone, and `!ideas/.gitkeep` above is what
+    // keeps that one file committable while `ideas/*` hides everything else.
+    let gitkeep = openloop.appending("ideas").appending(".gitkeep")
+    if !PathIO.isFileExistent(atPath: gitkeep.string) {
+        let createdGitkeep = FileManager.default.createFile(
+            atPath: gitkeep.string,
+            contents: Data()
+        )
+        assert(createdGitkeep)
     }
 }
 
@@ -399,6 +422,13 @@ private func testIdeasFeatureSteps() async throws {
     let dir = root.appending(Paths.dataFolderName).appending("ideas")
     assert(PathIO.isDirectoryExistent(atPath: dir.string), "ideas folder must be provisioned like personas")
     print("OK. ISOLATED_RUN_IDEAS C1: ideas folder provisioned.")
+    let gitignorePath = root.appending(Paths.dataFolderName).appending(".gitignore")
+    let rules = (try? String(contentsOfFile: gitignorePath.string, encoding: .utf8)) ?? ""
+    assert(rules.contains("ideas/*") && rules.contains("!ideas/.gitkeep"),
+           "the ideas folder is gitignored as a folder-with-a-seat: contents off, .gitkeep on")
+    assert(PathIO.isFileExistent(atPath: dir.appending(".gitkeep").string),
+           "the ideas folder must carry a .gitkeep seat so an empty clone still has it")
+    print("OK. ISOLATED_RUN_IDEAS C2: ideas folder carries a .gitkeep seat and a contents-only gitignore.")
     try await testIdeaRoundTrip(through: dir)
     print("OK. ISOLATED_RUN_IDEAS completed.")
 }

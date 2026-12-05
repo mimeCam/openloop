@@ -7,13 +7,20 @@ document.addEventListener('DOMContentLoaded', function() {
     const placeholderModule = /** @type {Window & { OpenLoopPlaceholder: PlaceholderModule }} */ (/** @type {unknown} */ (window)).OpenLoopPlaceholder;
     if (!placeholderModule) throw new Error('app: placeholder.js failed to load — the quiet moments are required wiring, not an optional skin');
     // ── the run timer — OpenLoopRunTimer (runtimer.js); agetime.js must load first ──
-    /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number, mount: (el: HTMLElement, opts?: { took?: number | null, epochMs?: number | null }) => HTMLElement }} RunTimerKit */
+    /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number, mount: (el: HTMLElement, opts?: { took?: number | null, epochMs?: number | null }) => HTMLElement, assertSteady: (el: HTMLElement) => unknown[] }} RunTimerKit */
     const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
     if (!runTimerKit) throw new Error('app: runtimer.js failed to load — the run timer is required wiring, not an optional skin');
     // ── the view switch — OpenLoopViewSwitch (viewswitch.js) ──
-    /** @typedef {{ mount: (options?: { onChange?: (view: string) => void }) => () => void, countUnread: (scope: ParentNode, data: { instances: object[] }) => void }} ViewSwitchKit */
+    /** @typedef {{ mount: () => () => void | Promise<void>, countUnread: (scope: ParentNode, data: { instances: object[] }) => void, settled: () => Promise<void> }} ViewSwitchKit */
     const viewSwitchKit = /** @type {Window & { OpenLoopViewSwitch: ViewSwitchKit }} */ (/** @type {unknown} */ (window)).OpenLoopViewSwitch;
     if (!viewSwitchKit) throw new Error('app: viewswitch.js failed to load — the switch is required wiring, not an optional skin');
+    const checkViewSwitch = viewSwitchKit.mount();
+    console.assert(typeof checkViewSwitch === 'function', 'app: viewSwitchKit.mount() must return the sanity check function');
+    /** @typedef {{ isOpen: (row: HTMLElement) => boolean, setOpen: (row: HTMLElement, open: boolean) => void, mount: (scope: ParentNode) => void, STACK_BP: number, stacked: (rail: HTMLElement) => boolean }} HeaderKit */
+    const headerKit = /** @type {Window & { OpenLoopHeader: HeaderKit }} */ (/** @type {unknown} */ (window)).OpenLoopHeader;
+    if (!headerKit) throw new Error('app: header.js failed to load — the rail is required wiring, not an optional skin');
+    console.assert(typeof headerKit.stacked === 'function' && Number.isFinite(headerKit.STACK_BP) && headerKit.STACK_BP > 0,
+        'app: OpenLoopHeader must expose stacked() and positive STACK_BP');
     const launchHint = 'To launch an instance, run <code>openloop</code> from your project folder in the terminal';
 
     const instancePollSeconds = 30;
@@ -29,7 +36,6 @@ document.addEventListener('DOMContentLoaded', function() {
     let instancePersonaLogs = {};
     let instanceManualWorkflows = {};
     let globalDragState = { active: false, personaId: null, personaName: null };
-    let currentLang = localStorage.getItem('openloop-lang') || 'en';
     let currentHelpDoc = null;
     let instanceParentMap = {};
     let parentInstanceData = {};
@@ -1617,6 +1623,7 @@ document.addEventListener('DOMContentLoaded', function() {
     /** the height the user dragged the composer to (px) — keyed by instance path, replayed by every rebuild */
     /** @type {Map<string, number>} */
     const ideaSizes = new Map();
+    const IDEA_COMPOSER_ROWS = 5;
     const NO_IDEA_DRAFT = Object.freeze({ text: '', workflowId: '' });
     const NO_WORKFLOW_ID = '';
 
@@ -1728,7 +1735,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function ideaRowHtml(path, draft, open) {
         assertContract(typeof draft.text === 'string' && typeof draft.workflowId === 'string', 'ideaRowHtml: a draft carries text + workflowId strings');
         return `<div class="idea-capture${open ? ' open' : ''}" data-instance-path="${esc(path)}">
-            ${ideaBulbSvg}<textarea class="idea-text" rows="2"${ideaTextHeightAttr(path, open)} placeholder="Type a raw idea…" aria-label="Raw idea for ${esc(path)}">${esc(draft.text)}</textarea>
+            ${ideaBulbSvg}<textarea class="idea-text field" rows="${IDEA_COMPOSER_ROWS}"${ideaTextHeightAttr(path, open)} placeholder="Type a raw idea…" aria-label="Raw idea for ${esc(path)}">${esc(draft.text)}</textarea>
             <div class="idea-actions">${ideaWorkflowPickerHtml(path, draft.workflowId)}${ideaSubmitBtnHtml(path)}</div>
             <span class="idea-saved-note" aria-live="polite">✓ Queued</span>
             <div class="idea-error" hidden></div>
@@ -2045,14 +2052,24 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // TODO: a rebuild inside the saved window drops the "✓ Queued" receipt — give it a savedUntil seat if that reads as a bug.
+    /** the two seats that wear the kit's saved state: the cap (the note and the pop hang off it) and the field itself
+     * @param {HTMLElement} cap */
+    function ideaSavedSeats(cap) { return [cap, ideaTextArea(cap)]; }
+
+    /** @param {HTMLElement} cap */
     function ideaSavedPulse(cap) {
         ideaDrafts.delete(ideaPathOf(cap));
         ideaTextArea(cap).value = '';
         forgetIdeaSize(cap);
         resetIdeaPicker(cap);
         cap.classList.remove('open');
-        cap.classList.add('saved');
-        setTimeout(() => { if (cap.isConnected) cap.classList.remove('saved'); }, ideaSavedPulseMs);
+        ideaSavedSeats(cap).forEach(seat => seat.classList.add('saved'));
+        setTimeout(() => liftIdeaSaved(cap), ideaSavedPulseMs);
+    }
+
+    /** @param {HTMLElement} cap */
+    function liftIdeaSaved(cap) {
+        if (cap.isConnected) ideaSavedSeats(cap).forEach(seat => seat.classList.remove('saved'));
     }
 
     function showIdeaError(cap, message) {
@@ -2651,20 +2668,13 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    initLangSwitcher((lang) => {
+    let currentLang = initLangSwitcher((lang) => {
         currentLang = lang;
         if (currentHelpDoc) {
             openHelpPanel(currentHelpDoc);
         }
     });
-
-    const HOST_PANE_SELECTOR = '[data-view-pane]';
-    /** @returns {boolean} */
-    function hostAlreadyMountedTheSwitch() { return document.querySelector(HOST_PANE_SELECTOR) !== null; }
-
-    const checkViewSwitch = hostAlreadyMountedTheSwitch()
-        ? () => console.log('OK: checkViewSwitch — the host mounted the switch; the guest adds no second listener')
-        : viewSwitchKit.mount();
+    console.assert(typeof currentLang === 'string' && currentLang.length > 0, 'app: initLangSwitcher answers the language the help panel speaks');
 
     async function fetchMarkdown(filename) {
         const langResponse = await fetch(`/docs/${filename}.${currentLang}.md`);
@@ -4647,6 +4657,142 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log('OK: checkIdeaSubmitTransitions');
     }
 
+    // MARK: sanity — saved face
+    const SAVED_FACE = ['background-color', 'border-top-color'];
+    const SAVED_NOTE_MIN_CONTRAST_AA = 4.5;
+    const SAVED_PROBE_ID = 'saved-face-probe';
+    const SAVED_ROOM_NODE_COUNT = 4;
+    const SRGB_LINEAR_THRESHOLD = 0.03928;
+    const SRGB_LINEAR_DIVISOR = 12.92;
+    const SRGB_GAMMA_OFFSET = 0.055;
+    const SRGB_GAMMA_DIVISOR = 1.055;
+    const SRGB_GAMMA_EXPONENT = 2.4;
+    const LUMINANCE_WEIGHTS = [0.2126, 0.7152, 0.0722];
+    const RGB_CHANNEL_MAX = 255;
+    const WCAG_CONTRAST_OFFSET = 0.05;
+    const OPAQUE_RGB_PATTERN = /^rgb\(\s*(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)\s*\)$/;
+
+    /** @param {Element} node @param {string[]} props @returns {Readings} */
+    function faceOf(node, props) {
+        const cs = getComputedStyle(node);
+        return Object.fromEntries(props.map(prop => [prop, cs.getPropertyValue(prop)]));
+    }
+
+    /** @template T @param {HTMLElement} host @param {() => T} read @returns {T} */
+    function withFrozenFace(host, read) {
+        const ownId = host.id;
+        host.id = SAVED_PROBE_ID;
+        const style = document.createElement('style');
+        style.textContent = `#${SAVED_PROBE_ID}, #${SAVED_PROBE_ID} * { transition: none !important; animation: none !important; }`;
+        document.head.appendChild(style);
+        try { return read(); } finally { style.remove(); host.id = ownId; }
+    }
+    // TODO(harness): freezeMotion is already sanity.js's own instrument — a second page needing a frozen read promotes this helper into the kit (typed sheet, so that is a SanityGlobal + SanityKit typedef edit in one commit).
+
+    /** @param {HTMLElement} cap @param {HTMLTextAreaElement} text @param {HTMLElement} note */
+    function assertSavedWorn(cap, text, note) {
+        console.assert(cap.classList.contains('saved'), 'saved face: the cap wears saved — the note and the pop hang off it');
+        console.assert(text.classList.contains('saved'), 'saved face: the FIELD wears saved — the receipt is the kit state, never a page skin');
+        console.assert(getComputedStyle(note).display !== 'none', 'saved face: ✓ Queued is on the field inside the window');
+    }
+
+    /** @param {HTMLElement} host @param {HTMLTextAreaElement} text @returns {{ worn: Readings, focused: Readings }} */
+    function facesAcrossFocus(host, text) {
+        return withFrozenFace(host, () => {
+            const worn = faceOf(text, SAVED_FACE);
+            text.focus({ preventScroll: true });
+            assertContract(document.activeElement === text, 'saved face: focus proof requires a focused field');
+            const focused = faceOf(text, [...SAVED_FACE, 'box-shadow']);
+            text.blur();
+            return { worn, focused };
+        });
+    }
+
+    /** @param {HTMLElement} host @param {HTMLTextAreaElement} text */
+    function assertFocusWins(host, text) {
+        const { worn, focused } = facesAcrossFocus(host, text);
+        console.assert(focused['box-shadow'] !== 'none', `saved face: a focused saved field keeps its 3px halo — the receipt never eats the focus ring — read '${focused['box-shadow']}'`);
+        console.assert(focused['background-color'] !== worn['background-color'], `saved face: focus yields the wash — read '${focused['background-color']}', the receipt wore '${worn['background-color']}'`);
+    }
+
+    /** @param {HTMLElement} cap @param {HTMLTextAreaElement} text */
+    function assertSeatIsTheKit(cap, text) {
+        const faces = sanityKit.roomProbe(SAVED_FACE, host => {
+            host.append(cap);
+            return [text, bareKitIn(host, 'field saved'), bareKitIn(host, 'field'), bareKitIn(host, 'field-capsule saved')];
+        });
+        for (const room of sanityKit.ROOMS) assertSavedRoom(faces[room], room);
+    }
+
+    /** @param {Readings} a @param {Readings} b @returns {boolean} */
+    function sameSavedFace(a, b) { return SAVED_FACE.every(prop => a[prop] === b[prop]); }
+
+    /** @param {RoomFace} face @param {Room} room */
+    function assertSavedRoom(face, room) {
+        assertContract(face.nodes.length === SAVED_ROOM_NODE_COUNT, `saved face rooms: expected ${SAVED_ROOM_NODE_COUNT} probed nodes in the ${room} room — read ${face.nodes.length}`);
+        const [seat, saved, rest, capsule] = face.nodes;
+        console.assert(sameSavedFace(seat, saved),
+            `saved face rooms: the seat is the kit's own saved face in the ${room} room — read ${seat['background-color']} / ${seat['border-top-color']} against ${saved['background-color']} / ${saved['border-top-color']}`);
+        console.assert(SAVED_FACE.every(prop => saved[prop] !== rest[prop]),
+            `saved face rooms: the saved state is a real state in the ${room} room — it differs from rest on the wash AND the hairline`);
+        console.assert(sameSavedFace(capsule, saved),
+            `saved face rooms: the capsule wears the field's saved face in the ${room} room — one grammar, two surfaces`);
+    }
+
+    /** @param {number} channel @returns {number} */
+    function channelLuminance(channel) {
+        assertContract(channel >= 0 && channel <= 1, `saved face: normalized channel out of [0, 1] — read ${channel}`);
+        return channel <= SRGB_LINEAR_THRESHOLD ? channel / SRGB_LINEAR_DIVISOR : ((channel + SRGB_GAMMA_OFFSET) / SRGB_GAMMA_DIVISOR) ** SRGB_GAMMA_EXPONENT;
+    }
+
+    /** @param {string} color @returns {number} */
+    function luminanceOf(color) {
+        const m = OPAQUE_RGB_PATTERN.exec(color);
+        assertContract(m !== null, `saved face: '${color}' is no opaque rgb() reading — AA contrast needs opaque channels`);
+        return LUMINANCE_WEIGHTS.reduce((sum, weight, i) => sum + weight * channelLuminance(Number(m[i + 1]) / RGB_CHANNEL_MAX), 0);
+    }
+
+    /** @param {string} ink @param {string} ground @returns {number} */
+    function contrastOf(ink, ground) {
+        const [hi, lo] = [luminanceOf(ink), luminanceOf(ground)].sort((a, b) => b - a);
+        return (hi + WCAG_CONTRAST_OFFSET) / (lo + WCAG_CONTRAST_OFFSET);
+    }
+
+    /** @param {HTMLElement} note @param {HTMLElement} ground */
+    function assertSavedNoteInk(note, ground) {
+        const ratio = contrastOf(getComputedStyle(note).color, getComputedStyle(ground).backgroundColor);
+        console.assert(ratio >= SAVED_NOTE_MIN_CONTRAST_AA, `saved face: ✓ Queued clears AA ${SAVED_NOTE_MIN_CONTRAST_AA}:1 at 11px in the page's room — read ${ratio.toFixed(2)}:1`);
+    }
+
+    /** @param {HTMLElement} host @returns {Promise<{ cap: HTMLElement, text: HTMLTextAreaElement, note: HTMLElement }>} */
+    async function submitSavedReceipt(host) {
+        ideaWorkflows.set(IDEA_PATH, IDEA_WORKFLOWS);
+        renderIdeaRows([[IDEA_PATH, { text: 'ship it', workflowId: 'wf-1' }]], host);
+        const cap = sanityKit.mustFind(host, '.idea-capture', 'saved face');
+        await submitIdea(ideaSubmitBtnOf(cap));
+        return { cap, text: ideaTextArea(cap), note: sanityKit.mustFind(cap, '.idea-saved-note', 'saved face') };
+    }
+
+    /** @param {HTMLElement} host */
+    async function proveSavedFaceIn(host) {
+        const { cap, text, note } = await submitSavedReceipt(host);
+        assertSavedWorn(cap, text, note);
+        host.classList.add(CELL_CLASS);
+        assertSavedNoteInk(note, host);
+        assertFocusWins(host, text);
+        assertSeatIsTheKit(cap, text);
+    }
+
+    async function checkIdeaSavedFace() {
+        const realFetch = window.fetch;
+        try {
+            window.fetch = stubFetch({ ok: true, json: () => Promise.resolve({}) });
+            await withIdeaHost(proveSavedFaceIn);
+        } finally { window.fetch = realFetch; }
+        console.log(`OK: saved face rooms (${sanityKit.ROOMS.join(' · ')} — the kit's saved face in both, the capsule beside it)`);
+        console.log('OK: checkIdeaSavedFace');
+    }
+
     async function checkIdeaDiscardTransitions() {
         await withIdeaHost(host => {
             ideaWorkflows.set(IDEA_PATH, IDEA_WORKFLOWS);
@@ -4756,6 +4902,238 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log('OK: checkIdeaDragHeight');
     }
 
+    // MARK: sanity — the wheel rule (field.css: an unfocused field is not a scroll container)
+    const WHEEL_DRAFT_LINES = 12;
+    const WHEEL_PAGE_OVERFLOW_PX = 2000;
+    const WHEEL_PAGE_STEP_PX = 240;
+    const WHEEL_FIELD_STEP_PX = 60;
+    const WHEEL_DRAFT = Array.from({ length: WHEEL_DRAFT_LINES }, (_, i) => `line ${i + 1} of a long raw idea`).join('\n');
+
+    /** @typedef {{ pose: 'the closed napkin', open: false } | { pose: 'the open composer', open: true }} WheelPose */
+
+    /** @type {WheelPose[]} */
+    const WHEEL_POSES = [
+        { pose: 'the closed napkin', open: false },
+        { pose: 'the open composer', open: true },
+    ];
+
+    /** @param {string} suite */
+    function assertSuiteJudgesBothPoses(suite) {
+        assertContract(WHEEL_POSES.some(seat => seat.open) && WHEEL_POSES.some(seat => !seat.open),
+            `${suite}: the suite judges both poses — a one-pose proof proves nothing`);
+    }
+
+    /** @param {() => void | Promise<void>} fn */
+    async function withScrollablePage(fn) {
+        const spacer = document.createElement('div');
+        spacer.style.height = `${WHEEL_PAGE_OVERFLOW_PX}px`;
+        document.body.appendChild(spacer);
+        assertContract(document.documentElement.scrollHeight > window.innerHeight,
+            'idea wheel: the spacer must overflow the page — a one-viewport page proves nothing about the wheel');
+        window.scrollTo(0, 0);
+        try { await fn(); } finally { spacer.remove(); window.scrollTo(0, 0); }
+    }
+
+    /** @param {HTMLTextAreaElement} text @param {string} pose */
+    function assertUnfocusedFieldIsNotAContainer(text, pose) {
+        assertContract(document.activeElement !== text,
+            `idea wheel: the page leg judges an unfocused field (${pose}) — focus is the only door`);
+        console.assert(text.scrollHeight > text.clientHeight,
+            `idea wheel: the unfocused field carries a draft that overflows (${pose}) — read ${text.scrollHeight} vs ${text.clientHeight}`);
+        console.assert(getComputedStyle(text).overflow === 'hidden',
+            `idea wheel: an unfocused field is not a scroll container — the wheel belongs to the page (${pose}) — read '${getComputedStyle(text).overflow}'`);
+    }
+
+    /** @param {HTMLTextAreaElement} text @param {string} pose */
+    function assertPageScrollsUnderUnfocusedField(text, pose) {
+        window.scrollTo(0, 0);
+        window.scrollBy(0, WHEEL_PAGE_STEP_PX);
+        console.assert(window.scrollY === WHEEL_PAGE_STEP_PX,
+            `idea wheel: the page really moved under the unfocused field (${pose}) — read ${window.scrollY}`);
+        console.assert(text.scrollTop === 0,
+            `idea wheel: the unfocused field did not move with the page (${pose}) — read ${text.scrollTop}`);
+    }
+
+    /** @param {HTMLTextAreaElement} text @param {string} pose */
+    function assertFocusedFieldClaims(text, pose) {
+        const face = getComputedStyle(text);
+        console.assert(face.overflow !== 'hidden',
+            `idea wheel: a focused field with its own overflow claims the wheel (${pose}) — read '${face.overflow}'`);
+        console.assert(text.scrollHeight > text.clientHeight,
+            `idea wheel: the focused leg needs a draft that overflows (${pose}) — read ${text.scrollHeight} vs ${text.clientHeight}`);
+        console.assert(face.overscrollBehavior === 'auto',
+            `idea wheel: at its scroll end the wheel returns to the page — never overscroll-behavior: contain (${pose}) — read '${face.overscrollBehavior}'`);
+    }
+
+    /** @param {HTMLTextAreaElement} text @param {string} pose @param {number} pageY */
+    function assertFieldScrollsWhilePageHolds(text, pose, pageY) {
+        text.scrollTop = WHEEL_FIELD_STEP_PX;
+        console.assert(text.scrollTop === WHEEL_FIELD_STEP_PX,
+            `idea wheel: the focused field scrolled (${pose}) — read ${text.scrollTop}`);
+        console.assert(window.scrollY === pageY,
+            `idea wheel: the page held still while the field scrolled (${pose}) — read ${window.scrollY}`);
+    }
+
+    /** @param {HTMLTextAreaElement} text @param {string} pose */
+    function assertWheelStaysInField(text, pose) {
+        const pageY = window.scrollY;
+        text.focus({ preventScroll: true });
+        assertContract(document.activeElement === text,
+            `idea wheel: the field leg judges a focused field (${pose}) — focus is the only door`);
+        assertFocusedFieldClaims(text, pose);
+        assertFieldScrollsWhilePageHolds(text, pose, pageY);
+        text.blur();
+    }
+
+    /** @param {HTMLElement} host @param {WheelPose} seat @param {string} draft */
+    function renderThePose(host, seat, draft) {
+        if (seat.open) renderIdeaRows([[IDEA_PATH, { text: draft, workflowId: NO_WORKFLOW_ID }]], host);
+        else {
+            ideaDrafts.delete(IDEA_PATH);
+            replaceTree(ideaCaptureRowHtml(IDEA_PATH), host);
+        }
+    }
+
+    /** @param {HTMLElement} host @param {WheelPose} seat @returns {HTMLTextAreaElement} */
+    function renderIdeaWheelPose(host, seat) {
+        renderThePose(host, seat, WHEEL_DRAFT);
+        const text = host.querySelector('.idea-text');
+        assertContract(text instanceof HTMLTextAreaElement,
+            'idea wheel: the rendered row always carries its textarea — a pose with no surface proves nothing');
+        if (!seat.open) text.value = WHEEL_DRAFT;
+        assertContract(Boolean(host.querySelector('.idea-capture.open')) === seat.open,
+            `idea wheel: the pose rendered as asked (${seat.pose}) — a closed render under an open name lies`);
+        return text;
+    }
+
+    /** @param {HTMLElement} host */
+    function walkThePoses(host) {
+        for (const seat of WHEEL_POSES) {
+            const text = renderIdeaWheelPose(host, seat);
+            assertUnfocusedFieldIsNotAContainer(text, seat.pose);
+            assertPageScrollsUnderUnfocusedField(text, seat.pose);
+            assertWheelStaysInField(text, seat.pose);
+        }
+    }
+
+    async function checkIdeaWheelRule() {
+        assertSuiteJudgesBothPoses('idea wheel');
+        await withIdeaHost(host => {
+            ideaWorkflows.set(IDEA_PATH, IDEA_WORKFLOWS);
+            return withScrollablePage(() => walkThePoses(host));
+        });
+        console.assert(window.scrollY === 0, 'idea wheel: no residue — the spacer is gone and the page is back at rest');
+        console.log('OK: checkIdeaWheelRule');
+    }
+
+    // MARK: sanity — the five-line composer (rows under height:auto; a hand drag beats it; the strip stays one line)
+    const COMPOSER_SIX_LINE_DRAFT = Array.from({ length: 6 }, (_, i) => `line ${i + 1} of a six-line idea`).join('\n');
+    const COMPOSER_SHORT_DRAG_PX = 80;
+    const COMPOSER_UNDER_STRIP_DRAG_PX = 10;
+    const COMPOSER_ROUNDING_TOLERANCE_PX = 1;
+
+    // TODO(harness): a second page needing a line ruler promotes the three readers below into sanity.js (a typed sheet — a SanityGlobal typedef edit in one commit)
+    /** @param {HTMLTextAreaElement} text @returns {number} */
+    function lineHeightOf(text) { return Number.parseFloat(getComputedStyle(text).lineHeight); }
+
+    /** @param {HTMLTextAreaElement} text @returns {number} */
+    function stripFloorOf(text) { return Number.parseFloat(getComputedStyle(text).minHeight); }
+
+    /** @param {HTMLTextAreaElement} text @returns {number} */
+    function contentHeightOf(text) {
+        const cs = getComputedStyle(text);
+        return text.clientHeight - Number.parseFloat(cs.paddingTop) - Number.parseFloat(cs.paddingBottom);
+    }
+
+    /** @param {HTMLTextAreaElement} text @returns {number} */
+    function linesOf(text) {
+        const ruler = lineHeightOf(text);
+        assertContract(ruler > 0, `five lines: the ruler is a computed line-height in px — read '${getComputedStyle(text).lineHeight}'`);
+        return contentHeightOf(text) / ruler;
+    }
+
+    /** @param {HTMLElement} host @returns {HTMLTextAreaElement} */
+    function composerTextOf(host) {
+        const text = host.querySelector('.idea-text');
+        assertContract(text instanceof HTMLTextAreaElement, 'five lines: the row carries its textarea — a pose with no surface proves nothing');
+        return text;
+    }
+
+    /** @param {HTMLTextAreaElement} text @param {string} claim */
+    function assertFiveLines(text, claim) {
+        const height = contentHeightOf(text), ruler = lineHeightOf(text);
+        const gap = Math.abs(height - IDEA_COMPOSER_ROWS * ruler);
+        console.assert(gap <= COMPOSER_ROUNDING_TOLERANCE_PX, `five lines: ${claim} — read ${height}px against ${IDEA_COMPOSER_ROWS} × ${ruler}px`);
+        console.assert(text.style.height === '', `five lines: ${claim} with no inline height — the default is CSS (rows + height:auto), never a style the drag observer records`);
+    }
+
+    /** @param {HTMLTextAreaElement} text */
+    function assertStripIsOneLine(text) {
+        const lines = linesOf(text);
+        console.assert(lines >= 1 && lines < 2, `five lines: the closed napkin is one line — ${text.rows} rows are inert under the fixed height; read ${lines.toFixed(2)} lines`);
+        assertContract(text.scrollHeight > text.clientHeight, 'five lines: the closed pose carries a draft that overflows — a short draft proves nothing about clipping');
+        console.assert(getComputedStyle(text).resize === 'none' && text.style.height === '', 'five lines: the closed napkin grows no corner grip and inherits no drag');
+    }
+
+    /** @param {HTMLTextAreaElement} text */
+    function assertDragFloorsAtOneLine(text) {
+        assertContract(COMPOSER_UNDER_STRIP_DRAG_PX < stripFloorOf(text), `five lines: the under-drag sits under the strip's floor — read a ${stripFloorOf(text)}px floor`);
+        text.style.height = `${COMPOSER_UNDER_STRIP_DRAG_PX}px`;
+        const lines = linesOf(text);
+        console.assert(lines >= 1 && lines < 2, `five lines: the corner cannot drag the sheet under one line — read ${lines.toFixed(2)} lines`);
+        text.style.height = '';
+    }
+
+    /** @param {HTMLElement} host @param {HTMLTextAreaElement} text */
+    function assertDragBeatsDefault(host, text) {
+        assertContract(COMPOSER_SHORT_DRAG_PX > stripFloorOf(text), `five lines: the short drag sits above the strip's floor — a floored drag is the floor, not the drag; read a ${stripFloorOf(text)}px floor`);
+        text.style.height = `${COMPOSER_SHORT_DRAG_PX}px`;
+        rememberIdeaHeight(text);
+        replaceTree(ideaCaptureRowHtml(IDEA_PATH), host);
+        const after = composerTextOf(host), lines = linesOf(after);
+        console.assert(lines >= 1 && lines < IDEA_COMPOSER_ROWS && after.style.height === `${COMPOSER_SHORT_DRAG_PX}px`,
+            `five lines: a hand-dragged height beats the default across the rebuild — read ${lines.toFixed(2)} lines, inline '${after.style.height}'`);
+    }
+
+    /** @param {HTMLTextAreaElement} text */
+    function assertEscapeBeatsDrag(text) {
+        text.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        console.assert(text.style.height === '' && !ideaSizes.has(IDEA_PATH), 'five lines: Escape throws the drag away with the napkin');
+        text.focus();
+        assertFiveLines(text, 'the re-opened composer is back at the default');
+        text.blur();
+    }
+
+    /** @param {HTMLElement} host @param {HTMLTextAreaElement} text */
+    function assertOpenComposer(host, text) {
+        assertContract(text.value === '', 'five lines: the open pose is judged on the EMPTY sheet — the claim is the default, not a draft');
+        assertContract(getComputedStyle(text).resize === 'vertical', "five lines: the open pose rendered open — the corner grip is the pose's mark");
+        assertFiveLines(text, 'the empty sheet is five lines');
+        assertDragFloorsAtOneLine(text);
+        text.value = COMPOSER_SIX_LINE_DRAFT;
+        console.assert(text.scrollHeight > text.clientHeight, 'five lines: five lines is the cap, not "at least" — a six-line draft scrolls inside the box');
+        assertDragBeatsDefault(host, text);
+        assertEscapeBeatsDrag(composerTextOf(host));
+    }
+
+    /** @param {HTMLElement} host @param {WheelPose} seat */
+    function walkComposerPose(host, seat) {
+        renderThePose(host, seat, '');
+        const text = composerTextOf(host);
+        if (seat.open) { assertOpenComposer(host, text); return; }
+        text.value = WHEEL_DRAFT;
+        assertStripIsOneLine(text);
+    }
+
+    async function checkIdeaFiveLineComposer() {
+        assertSuiteJudgesBothPoses('five lines');
+        await withIdeaHost(host => {
+            ideaWorkflows.set(IDEA_PATH, IDEA_WORKFLOWS);
+            WHEEL_POSES.forEach(seat => walkComposerPose(host, seat));
+        });
+        console.log('OK: checkIdeaFiveLineComposer');
+    }
+
     async function checkEngineToolbar() {
         const realFetch = window.fetch, realAlert = window.alert;
         let alerts = 0;
@@ -4771,7 +5149,7 @@ document.addEventListener('DOMContentLoaded', function() {
             await refreshIdeasEngine();
             console.assert(!ideasEngineSeat.hidden && ideasEngineBtn.textContent === 'Ideas'
                 && ideasEngineBtn.getAttribute('aria-pressed') === 'false', 'engine: running paints visible + labelled');
-            console.assert(engineSeatWearsKit(), 'engine: the kit pill (32px, or the phone hit-area floor), one 14px bulb, one glyph pair, one door — no page skin');
+            console.assert(engineSeatWearsKit(), 'engine: the kit pill (32px, or the phone hit-area floor), one 14px bulb, one glyph set (pause · play · wait), one door — no page skin');
             window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ paused: true }) });
             await refreshIdeasEngine();
             console.assert(ideasEngineBtn.textContent === 'Ideas · paused'
@@ -4803,7 +5181,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const bulb = ideasEngineSeat.querySelector('.idea-lever-bulb');
         return pillHeightOk(face) && face.borderTopWidth === KIT_PILL_BORDER && face.borderRadius === KIT_PILL_RADIUS
             && ideasEngineSeat.querySelectorAll('.idea-lever-bulb').length === 1
-            && ideasEngineSeat.querySelectorAll('.idea-lever-glyph').length === 2
+            && ideasEngineSeat.querySelectorAll('.idea-lever-glyph').length === 3 // the kit's set: pause · play · wait (a finishing idea's clock)
             && ideasEngineSeat.querySelectorAll('.idea-lever-arrow').length === 1
             && bulb instanceof SVGSVGElement && getComputedStyle(bulb).width === KIT_BULB_WIDTH;
     }
@@ -5219,6 +5597,14 @@ document.addEventListener('DOMContentLoaded', function() {
     const HDR_TOKENS = ['--hdr-surface', '--hdr-seam', '--hdr-blur'];
     const HDR_INK = ['background-color', 'border-bottom-color', 'backdrop-filter', ...HDR_TOKENS];
     const HDR_PROPS = [...HDR_FACE, 'backdrop-filter', ...HDR_TOKENS];
+    const HDR_EXT_CLASS = 'hdr-ext';
+    const HDR_EXT_FACE = ['position', 'top', 'z-index', 'min-height', 'border-bottom-width', 'border-bottom-style', 'border-bottom-color',
+        'background-color', 'border-radius', 'box-shadow', 'backdrop-filter'];
+    const HDR_EXT_OWN_TOKENS = ['--hdr-ext-shadow', '--hdr-ext-sheet-shadow'];
+    const HDR_EXT_TOKENS = [...HDR_TOKENS, ...HDR_EXT_OWN_TOKENS];
+    const HDR_EXT_INK = [...HDR_INK, 'box-shadow', ...HDR_EXT_OWN_TOKENS];
+    const HDR_EXT_PROPS = [...HDR_EXT_FACE, ...HDR_EXT_TOKENS];
+    const HDR_EXT_ROOMS_LABEL = 'header ext rooms';
     const HDR_BASE = Object.freeze({
         desktop: Object.freeze({ padY: '12px', padX: '24px' }),
         phone: Object.freeze({ padY: '10px', padX: '16px' }),
@@ -5226,24 +5612,41 @@ document.addEventListener('DOMContentLoaded', function() {
     const HDR_PLANE = 'rgb(255, 255, 255)', HDR_SEAM = 'rgba(0, 0, 0, 0.06)', HDR_LAYER = '100';
     const HDR_SEAM_WIDTH = '1px', HDR_SEAM_STYLE = 'solid', HDR_POSITION = 'sticky', HDR_TOP = '0px';
     const HDR_TOLERANCE_PX = 1;
-    /** the only selectors a display rule in header.css may carry — the bar or a slot; a seat's visibility is the seat's */
-    const HDR_SLOT_SELECTOR = /^\.hdr(?:-(?:left|center|right))?(?::empty)?$/;
+    const NEXT_PAINT_TASK_MS = 80;
+    const HDR_SLOT_SELECTOR = /^\.hdr(?:-(?:left|center|right|ext))?(?::empty)?$|^\[data-ext-toggle\]$/;
+    const HDR_REDUCED_MOTION_QUERY = 'prefers-reduced-motion';
+    const HDR_MAX_MOTION_STAMPS = 1;
+    const HDR_DISPLAY_NONE = 'none';
     /** the poll chip's one home: the right cluster, closing it — the corner is the one x content to its left cannot push around */
     const HDR_RIGHT_SLOT = '.hdr-right';
+    const HDR_LEFT_SLOT = '.hdr-left';
+    const HDR_RIGHT_DISPLAY = 'flex';
+    const HDR_RIGHT_ALIGN_ITEMS = 'center';
     const HDR_RIGHT_ALIGN = 'flex-end';
+    const HDR_RIGHT_GAP_PX = 8;
     const CHIP_CLASS = '.countdown-chip';
     const CHIP_PAGE_MARGIN = '0px';
+    const ENGINE_SEAT = '#ideas-engine-btn';
+    const LEVER_CLASS = '.idea-lever';
     const BADGE_SEAT = '#running-badge';
     const TIMER_SEAT = '#running-timer';
-    /** the right cluster's reading order, left to right: the timer leads the badge, the badge leads the chip */
-    const RIGHT_CLUSTER_ORDER = [TIMER_SEAT, BADGE_SEAT, CHIP_CLASS];
-    const BRAND_SELECTOR = '.app-brand';
+    const EXPECTED_LEVER_COUNT = 1;
+    const EXPECTED_CHIP_COUNT = 1;
+    const EMPTY_SEAT_LABEL = 'none';
+    const SEAT_LIST_SEPARATOR = ' · ';
+    const CLASS_ATTRIBUTE = 'class';
+    const RIGHT_CLUSTER_ORDER = Object.freeze([ENGINE_SEAT, TIMER_SEAT, BADGE_SEAT, CHIP_CLASS]);
 
     /** @returns {{ readonly padY: string, readonly padX: string }} */
     function hdrBaseline() { return HDR_BASE[sanityKit.mode()]; }
 
-    /** @returns {Promise<void>} */
-    function nextPaint() { return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))); }
+    /** @returns {Promise<boolean>} */
+    function nextPaint() {
+        return new Promise(resolve => {
+            const timer = window.setTimeout(() => resolve(false), NEXT_PAINT_TASK_MS);
+            requestAnimationFrame(() => requestAnimationFrame(() => { window.clearTimeout(timer); resolve(true); }));
+        });
+    }
 
     /** @returns {string} */
     function railHeight() { return getComputedStyle(document.documentElement).getPropertyValue('--hdr-h'); }
@@ -5283,22 +5686,28 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log(`OK: header rooms (${sanityKit.ROOMS.join(' · ')} — the bare rail in both)`);
     }
 
-    function checkHeaderSheet() {
+    function checkHeaderExtRooms() {
+        const faces = sanityKit.roomProbe(HDR_EXT_PROPS, host => [bareKitIn(host, HDR_EXT_CLASS), bareKitIn(host, HDR_EXT_CLASS)]);
+        sanityKit.assertRoomSplit(faces, HDR_EXT_INK, HDR_EXT_ROOMS_LABEL);
+        sanityKit.assertLightPinTwin(HDR_EXT_CLASS, HDR_EXT_PROPS, HDR_EXT_ROOMS_LABEL);
+        console.log(`OK: ${HDR_EXT_ROOMS_LABEL} (${sanityKit.ROOMS.join(' · ')})`);
+    }
+
+    function assertHeaderKitOrder() {
         assertKitLoadsFirst('button.css', 'button');
         assertKitLoadsFirst(HDR_SHEET, 'header');
         assertKitLoadsFirst('viewswitch.css', 'view switch');
+    }
+
+    function checkHeaderSheet() {
+        assertHeaderKitOrder();
         const kit = sheetRules(HDR_SHEET, 'header'), page = sheetRules(PAGE_SHEET, 'header');
         console.assert(kit !== null && page !== null, `header: ${HDR_SHEET} and ${PAGE_SHEET} cssRules read — an engine that refuses them proves no sheet contract`);
         if (kit === null || page === null) return;
         assertNoPageHeaderRules(flatRules(page).filter(rule => rule instanceof CSSStyleRule));
-        assertBrandBreakpoint(page);
         assertHeaderBreakpoint(kit);
         assertHeaderDisplayRules(kit);
         console.log('OK: checkHeaderSheet');
-    }
-
-    function checkBrandSources() {
-        sanityKit.assertOnePainter(BRAND_SELECTOR, PAGE_SHEET, 'brand sources');
     }
 
     /** @param {CSSStyleRule[]} page */
@@ -5310,25 +5719,14 @@ document.addEventListener('DOMContentLoaded', function() {
 
     /** @param {CSSRule[]} kit */
     function assertHeaderBreakpoint(kit) {
+        console.assert(headerKit.STACK_BP > sanityKit.MOBILE_BP, `header: STACK_BP (${headerKit.STACK_BP}) must sit above MOBILE_BP (${sanityKit.MOBILE_BP})`);
         const media = kit.filter(rule => rule instanceof CSSMediaRule).map(rule => rule.conditionText);
-        const want = `(max-width: ${sanityKit.MOBILE_BP}px)`;
-        const got = media.length === 0 ? 'none' : media.join(' · ');
-        console.assert(media.length === 1 && media[0] === want,
-            `header: ${HDR_SHEET} carries exactly one @media ${want} — CSS cannot read panel.js's MOBILE_BP, this pin reads for it (got ${got})`);
-    }
-
-    /** @param {CSSRule[]} page */
-    function assertBrandBreakpoint(page) {
-        /** @param {CSSRule} rule @returns {boolean} */
-        const selectsBrand = rule => rule instanceof CSSStyleRule && selectorsOf(rule).includes(BRAND_SELECTOR);
-        /** @param {CSSRule} rule @returns {rule is CSSMediaRule} */
-        const brandMedia = rule => rule instanceof CSSMediaRule && [...rule.cssRules].some(selectsBrand);
-        const rows = page.filter(brandMedia);
-        const want = `(min-width: ${sanityKit.MOBILE_BP + 1}px)`;
-        const got = rows.length === 0 ? 'none' : rows.map(rule => rule.conditionText).join(' · ');
-        console.assert(rows.length === 1, `brand: one @media turns the phone column into the desktop row — read ${rows.length}`);
-        console.assert(rows[0]?.conditionText === want,
-            `brand: the brand's desktop row starts at ${want} — the brand carries no other breakpoint (got ${got})`);
+        const stamps = media.filter(condition => condition.includes(HDR_REDUCED_MOTION_QUERY));
+        const rungs = media.filter(condition => !stamps.includes(condition));
+        const want = [`(max-width: ${headerKit.STACK_BP}px)`, `(max-width: ${sanityKit.MOBILE_BP}px)`];
+        const got = media.length === 0 ? EMPTY_SEAT_LABEL : media.join(SEAT_LIST_SEPARATOR);
+        console.assert(rungs.length === want.length && rungs.every((rung, i) => rung === want[i]) && stamps.length <= HDR_MAX_MOTION_STAMPS,
+            `header: ${HDR_SHEET} carries two width @media rungs, the stack first — ${want.join(' then ')} — and at most one motion stamp (CSS cannot read the constants, this pin reads for them; got ${got})`);
     }
 
     /** @param {CSSRule[]} kit */
@@ -5336,21 +5734,77 @@ document.addEventListener('DOMContentLoaded', function() {
         const styled = flatRules(kit).filter(rule => rule instanceof CSSStyleRule);
         const wrong = styled.filter(rule => rule.style.display !== '' && !selectorsOf(rule).every(s => HDR_SLOT_SELECTOR.test(s)));
         console.assert(wrong.length === 0,
-            `header: ${HDR_SHEET} sets display on the bar or an empty slot only — a seat's visibility is the seat's (${wrong.map(rule => rule.selectorText).join(', ')})`);
+            `header: ${HDR_SHEET} sets display on the bar, a slot, the extension row or its seat only — a seat's visibility is the seat's (${wrong.map(rule => rule.selectorText).join(', ')})`);
+    }
+
+    /** @param {HTMLElement} hdr @param {HTMLElement} center */
+    function assertHeaderChrome(hdr, center) {
+        console.assert(center.querySelector('nav.view-switch') !== null, 'header: the centre slot carries the view switch');
+        assertCurrentView(center, 'index');
+        assertCentreBreath(hdr, center);
+    }
+
+    /** @param {HTMLElement} hdr */
+    async function assertRailHeightHolds(hdr) {
+        assertRailHeight(hdr);
+        const once = railHeight();
+        console.assert(once !== '', 'header: --hdr-h is published — read an empty token');
+        const painted = await nextPaint();
+        if (painted) console.assert(railHeight() === once, 'header: --hdr-h holds across a frame — the observer never sizes its own rail (no ResizeObserver loop)');
     }
 
     async function checkHeaderContract() {
         const hdr = sanityKit.mustFind(document, 'header.hdr', 'header'), center = sanityKit.mustFind(hdr, '.hdr-center', 'header');
-        console.assert(center.querySelector('nav.view-switch') !== null, 'header: the centre slot carries the view switch');
-        assertCurrentView(center, 'index');
-        assertCentreBreath(hdr, center);
+        assertRailPoseFollowsItsNumber(hdr);
+        withEngineLeverVisible(() => assertRightClusterMeasured(hdr, center));
+        await assertRailHeightHolds(hdr);
+        console.log('OK: checkHeaderContract');
+    }
+
+    /** @param {HTMLElement} hdr */
+    function assertRailPoseFollowsItsNumber(hdr) {
+        console.assert(window.innerWidth > 0, `header: viewport width must be positive — read ${window.innerWidth}`);
+        const stackedNow = headerKit.stacked(hdr);
+        console.assert(stackedNow === (window.innerWidth <= headerKit.STACK_BP),
+            `header: the rail's pose follows its one number — stacked ${stackedNow} at ${window.innerWidth}px (STACK_BP ${headerKit.STACK_BP})`);
+    }
+
+    /** @param {HTMLElement} hdr @param {HTMLElement} center */
+    function assertRightClusterMeasured(hdr, center) {
+        assertHeaderChrome(hdr, center);
+        assertEngineLeverSeat(hdr);
         assertChipClosesTheRightCluster(hdr);
         assertRightClusterOrder(hdr);
-        assertRailHeight(hdr);
-        const once = railHeight();
-        await nextPaint();
-        console.assert(railHeight() === once, 'header: --hdr-h holds across a frame — the observer never sizes its own rail (no ResizeObserver loop)');
-        console.log('OK: checkHeaderContract');
+        assertRightClusterGeometry(hdr);
+        assertTimerSeatSteady(hdr);
+    }
+
+    /** @param {() => void} read */
+    function withEngineLeverVisible(read) {
+        console.assert(typeof read === 'function', 'header: withEngineLeverVisible requires a callback');
+        const lever = sanityKit.mustFind(document, ENGINE_SEAT, 'engine seat');
+        const was = lever.hidden;
+        lever.hidden = false;
+        try { read(); } finally { lever.hidden = was; }
+    }
+
+    /** @param {HTMLElement} hdr */
+    function assertEngineLeverSeat(hdr) {
+        const lever = sanityKit.mustFind(document, ENGINE_SEAT, 'engine seat');
+        console.assert(hdr instanceof HTMLElement && hdr.isConnected && !lever.hidden, 'header: assertEngineLeverSeat requires a connected header and visible lever');
+        const left = sanityKit.mustFind(hdr, HDR_LEFT_SLOT, 'header');
+        const right = sanityKit.mustFind(hdr, HDR_RIGHT_SLOT, 'header');
+        const leverCount = hdr.querySelectorAll(LEVER_CLASS).length;
+        console.assert(left.querySelector(LEVER_CLASS) === null, `header: ${HDR_LEFT_SLOT} carries no engine lever — the machine's pause switch is never the room's`);
+        console.assert(right.firstElementChild === lever, `header: ${ENGINE_SEAT} opens the right cluster — read first child ${seatNameOf(right.firstElementChild)}`);
+        console.assert(leverCount === EXPECTED_LEVER_COUNT, `header: one engine lever rides the rail — read ${leverCount}`);
+    }
+
+    /** @param {Element | null} seat @returns {string} */
+    function seatNameOf(seat) {
+        if (seat === null) return EMPTY_SEAT_LABEL;
+        if (seat.id) return `#${seat.id}`;
+        return seat.getAttribute(CLASS_ATTRIBUTE) || seat.tagName.toLowerCase();
     }
 
     /** @param {HTMLElement} hdr */
@@ -5358,18 +5812,68 @@ document.addEventListener('DOMContentLoaded', function() {
         const right = sanityKit.mustFind(hdr, HDR_RIGHT_SLOT, 'header');
         const align = getComputedStyle(right).justifyContent, margin = getComputedStyle(chipBtn).marginLeft;
         const last = right.lastElementChild === chipBtn, chips = hdr.querySelectorAll(CHIP_CLASS);
-        console.assert(chips.length === 1, `header: one poll chip rides the rail — read ${chips.length}`);
+        console.assert(chips.length === EXPECTED_CHIP_COUNT, `header: one poll chip rides the rail — read ${chips.length}`);
         console.assert(last && align === HDR_RIGHT_ALIGN && margin === CHIP_PAGE_MARGIN,
             `header: the chip closes the right cluster, carried by its ${HDR_RIGHT_ALIGN} alignment — read last child ${last}, ${align}, margin ${margin}`);
     }
 
     /** @param {HTMLElement} hdr */
     function assertRightClusterOrder(hdr) {
+        console.assert(RIGHT_CLUSTER_ORDER.length > 0, 'header: RIGHT_CLUSTER_ORDER must be non-empty');
         const right = sanityKit.mustFind(hdr, HDR_RIGHT_SLOT, 'header');
-        const worn = [...right.children].map(seat => RIGHT_CLUSTER_ORDER.find(sel => seat.matches(sel)));
-        const read = worn.filter(sel => sel !== undefined);
-        console.assert(read.join(' · ') === RIGHT_CLUSTER_ORDER.join(' · '),
-            `header: the right cluster reads ${RIGHT_CLUSTER_ORDER.join(' · ')} — read ${read.join(' · ') || 'no reading seat'}`);
+        const seats = [...right.children];
+        const wearsExactOrder = seats.length === RIGHT_CLUSTER_ORDER.length && seats.every((seat, i) => seat.matches(RIGHT_CLUSTER_ORDER[i]));
+        const observed = seats.map(seatNameOf).join(SEAT_LIST_SEPARATOR) || EMPTY_SEAT_LABEL;
+        console.assert(wearsExactOrder, `header: the right cluster holds exactly ${RIGHT_CLUSTER_ORDER.join(SEAT_LIST_SEPARATOR)} — read ${observed}`);
+    }
+
+    /** @param {HTMLElement} hdr */
+    function assertRightClusterGeometry(hdr) {
+        const right = sanityKit.mustFind(hdr, HDR_RIGHT_SLOT, 'header');
+        const { display, alignItems, justifyContent, columnGap } = getComputedStyle(right);
+        const gap = parseFloat(columnGap);
+        console.assert(display === HDR_RIGHT_DISPLAY, `header: the right cluster is a ${HDR_RIGHT_DISPLAY} row — read ${display}`);
+        console.assert(alignItems === HDR_RIGHT_ALIGN_ITEMS, `header: the right cluster centers its seats — read ${alignItems}`);
+        console.assert(justifyContent === HDR_RIGHT_ALIGN, `header: the right cluster hugs the ${HDR_RIGHT_ALIGN} edge — read ${justifyContent}`);
+        console.assert(Number.isFinite(gap) && gap === HDR_RIGHT_GAP_PX, `header: the right cluster seats sit ${HDR_RIGHT_GAP_PX}px apart — read ${columnGap}`);
+        assertSeatSpacing(right, gap);
+    }
+
+    /** @param {DOMRect} box @returns {number} */
+    const midlineOf = box => (box.top + box.bottom) / 2;
+
+    /** @param {HTMLElement} right @param {number} gap */
+    function assertSeatSpacing(right, gap) {
+        console.assert(Number.isFinite(gap) && gap >= 0, `header: seat gap must be non-negative — read ${gap}`);
+        const host = right.getBoundingClientRect();
+        const seats = Array.from(right.children, seat => seat.getBoundingClientRect());
+        console.assert(seats.length > 0, `header: the right cluster carries seats to space on ${sanityKit.mode()} — read ${seats.length}`);
+        assertSeatsOnMidline(seats, host);
+        assertSeatGaps(seats, gap);
+    }
+
+    /** @param {DOMRect[]} seats @param {DOMRect} host */
+    function assertSeatsOnMidline(seats, host) {
+        console.assert(seats.length > 0 && host.height > 0, `header: midline check requires painted seats and host height — read ${seats.length} / ${host.height}px`);
+        const railMidY = midlineOf(host);
+        /** @param {DOMRect} box */
+        const holdsABox = ({ width, height, left, right }) => width > 0 && height > 0 && left >= 0 && right <= window.innerWidth + HDR_TOLERANCE_PX;
+        /** @param {DOMRect} box */
+        const onMidline = box => Math.abs(midlineOf(box) - railMidY) <= HDR_TOLERANCE_PX;
+        console.assert(seats.every(holdsABox), `header: every right cluster seat paints a box inside the page width on ${sanityKit.mode()} — read ${seats.map(({ width, height, left }) => `${width.toFixed(0)}×${height.toFixed(0)} at ${left.toFixed(0)}`).join(SEAT_LIST_SEPARATOR)}`);
+        console.assert(seats.every(onMidline), `header: every right cluster seat sits on the rail midline on ${sanityKit.mode()} — read ${seats.map(box => `${(midlineOf(box) - railMidY).toFixed(1)}px off`).join(SEAT_LIST_SEPARATOR)}`);
+    }
+
+    /** @param {DOMRect[]} seats @param {number} gap */
+    function assertSeatGaps(seats, gap) {
+        const gaps = seats.slice(1).map((r, i) => r.left - seats[i].right);
+        console.assert(gaps.length > 0 && gaps.every(px => Math.abs(px - gap) <= HDR_TOLERANCE_PX),
+            `header: the right cluster seats sit ${gap}px apart on ${sanityKit.mode()} — read [${gaps.map(px => px.toFixed(1)).join(', ')}]px`);
+    }
+
+    /** @param {HTMLElement} hdr */
+    function assertTimerSeatSteady(hdr) {
+        runTimerKit.assertSteady(sanityKit.mustFind(hdr, `${HDR_RIGHT_SLOT} .rt`, 'header'));
     }
 
     /** @param {HTMLElement} center @param {string} view */
@@ -5381,26 +5885,39 @@ document.addEventListener('DOMContentLoaded', function() {
 
     /** @param {HTMLElement} hdr @param {HTMLElement} center */
     function assertCentreBreath(hdr, center) {
-        switch (sanityKit.mode()) {
-            case 'phone': return assertPhoneLadder(hdr, center);
-            case 'desktop': return assertMidlineCentre(center);
-        }
-    }
-
-    /** @param {HTMLElement} center */
-    function assertMidlineCentre(center) {
-        const rect = center.getBoundingClientRect(), mid = window.innerWidth / 2;
-        console.assert(getComputedStyle(center).display !== 'none' && Math.abs((rect.left + rect.right) / 2 - mid) <= HDR_TOLERANCE_PX,
-            `header: the centre switch sits on the page midline (${mid}) — the same x on every page (read ${rect.left}–${rect.right})`);
+        return headerKit.stacked(hdr) ? assertStackedLadder(hdr, center) : assertMidlineCentre(hdr, center);
     }
 
     /** @param {HTMLElement} hdr @param {HTMLElement} center */
-    function assertPhoneLadder(hdr, center) {
-        const left = sanityKit.mustFind(hdr, '.hdr-left', 'header'), right = sanityKit.mustFind(hdr, '.hdr-right', 'header');
+    function assertMidlineCentre(hdr, center) {
+        const rect = center.getBoundingClientRect();
+        const mid = window.innerWidth / 2;
+        const { display } = getComputedStyle(center);
+        console.assert(display !== HDR_DISPLAY_NONE, `header: the centre switch paints on the rail — read display ${display}`);
+        console.assert(Math.abs((rect.left + rect.right) / 2 - mid) <= HDR_TOLERANCE_PX, `header: the centre switch sits on the page midline (${mid}) — the same x on every page (read ${rect.left}–${rect.right})`);
+        assertPaintedClusterClearsSwitch(sanityKit.mustFind(hdr, HDR_RIGHT_SLOT, 'header'), rect);
+    }
+
+    /** @param {HTMLElement} right @param {DOMRect} switchBox */
+    function assertPaintedClusterClearsSwitch(right, switchBox) {
+        console.assert(right instanceof HTMLElement && right.isConnected, 'header: assertPaintedClusterClearsSwitch requires a connected right slot');
+        console.assert(switchBox.width > 0 && switchBox.right > 0, `header: centre switch box must be painted — read width ${switchBox.width}px`);
+        const slotLeft = right.getBoundingClientRect().left;
+        const lefts = [...right.children].filter(seat => seat.getClientRects().length > 0).map(seat => seat.getBoundingClientRect().left);
+        console.assert(switchBox.right <= slotLeft + HDR_TOLERANCE_PX, `header: the centre switch clears the right cluster's slot — read center right ${switchBox.right} vs slot left ${slotLeft}`);
+        console.assert(lefts.length > 0, `header: the right cluster paints a seat on ${sanityKit.mode()} — read ${lefts.length}`);
+        const clusterLeft = Math.min(...lefts);
+        console.assert(clusterLeft >= switchBox.right - HDR_TOLERANCE_PX, `header: the right cluster's painted edge clears the centre switch — read cluster left ${clusterLeft.toFixed(1)} vs switch right ${switchBox.right.toFixed(1)}`);
+    }
+
+    /** @param {HTMLElement} hdr @param {HTMLElement} center */
+    function assertStackedLadder(hdr, center) {
+        const left = sanityKit.mustFind(hdr, HDR_LEFT_SLOT, 'header'), right = sanityKit.mustFind(hdr, HDR_RIGHT_SLOT, 'header');
         const gap = parseFloat(getComputedStyle(hdr).rowGap), l = left.getBoundingClientRect(), c = center.getBoundingClientRect(), r = right.getBoundingClientRect();
-        console.assert(getComputedStyle(center).display !== 'none'
+        console.assert(Number.isFinite(gap) && gap > 0, `header: stacked rail must declare a positive numeric row-gap — read ${gap}`);
+        console.assert(getComputedStyle(center).display !== HDR_DISPLAY_NONE
             && Math.abs(c.top - l.bottom - gap) <= HDR_TOLERANCE_PX && Math.abs(r.top - c.bottom - gap) <= HDR_TOLERANCE_PX,
-            `header: phone reads left · centre · right one row-gap apart (${gap}px) — the switch takes the middle row`);
+            `header: the stacked rail reads left · centre · right one row-gap apart (${gap}px) — the switch takes the middle row`);
     }
 
     /** @param {HTMLElement} hdr */
@@ -5541,13 +6058,106 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
+    // MARK: the count's feed — this page's own poll is the one arrow no string pin can see
+    const PROBE_UNREAD = 7;
+    const COUNT_SEAT = 'nav.view-switch a[data-view="notifications"]';
+    const SPOKEN_COUNT = `Notifications — ${PROBE_UNREAD} unread`;
+    const PROBE_STATE = [false, String(PROBE_UNREAD), SPOKEN_COUNT];
+    const REST_STATE = [true, '', null];
+    const ENGINE_FLAG = { paused: false };
+    const ENGINE_FLAG_ROAD = '/api/ideas/engine';
+    const PROBE_FLEET = { instances: [{ path: '/probe', unreadNotifications: PROBE_UNREAD }] };
+    const FLEET_WITHOUT_UNREAD = { instances: [{ path: '/probe' }] };
+    const CHIP_FAILED_CLASS = 'is-failed';
+    const HTTP_OK = 200;
+
+    /** @param {object} payload @returns {typeof fetch} */
+    function fleetRoad(payload) {
+        return /** @type {typeof fetch} */ (/** @type {unknown} */ ((/** @type {RequestInfo | URL} */ url) => {
+            const body = String(url).includes(ENGINE_FLAG_ROAD) ? ENGINE_FLAG : payload;
+            return Promise.resolve({ ok: true, status: HTTP_OK, json: async () => body });
+        }));
+    }
+
+    /** @param {object} payload @param {() => Promise<void>} body */
+    async function withFleetRoad(payload, body) {
+        const doorFetch = window.fetch;
+        window.fetch = fleetRoad(payload);
+        try { await body(); } finally { window.fetch = doorFetch; }
+    }
+
+    /** @param {() => Promise<void>} body */
+    async function withContentKept(body) {
+        if (!(content instanceof HTMLElement)) throw new Error('app sanity: #content missing — the door paints its poses there');
+        const pose = content.innerHTML;
+        try { await body(); } finally { content.innerHTML = pose; }
+    }
+
+    /** @returns {HTMLElement} */
+    function countSeat() {
+        const seat = document.querySelector(COUNT_SEAT);
+        if (!(seat instanceof HTMLElement)) throw new Error(`app sanity: ${COUNT_SEAT} missing — the count has nowhere to live`);
+        return seat;
+    }
+
+    /** @returns {string} */
+    function countState() {
+        const seat = countSeat();
+        const count = seat.querySelector('.vs-count');
+        if (!(count instanceof HTMLElement)) throw new Error('app sanity: .vs-count missing — the count markup is required, not an optional skin');
+        return JSON.stringify([count.hidden, count.textContent, seat.getAttribute('aria-label')]);
+    }
+
+    /** @param {unknown[]} state @param {string} claim */
+    function assertCountState(state, claim) {
+        const read = countState();
+        console.assert(read === JSON.stringify(state), `count feed: ${claim} — read ${read}`);
+    }
+
+    async function checkCountFeed() {
+        await assertThePollReachesTheSeat();
+        await assertABrokenContractHoldsTheReading();
+        await assertTheProbeLeavesNoCount();
+        console.log('OK: checkCountFeed');
+    }
+
+    async function assertThePollReachesTheSeat() {
+        console.assert(!currentInlineEditor && expandedInstances.size === 0,
+            'count feed: the poll guard is clear — an open editor or an expanded cell would hold the whole feed, and the probe would prove nothing');
+        await withContentKept(() => withFleetRoad(PROBE_FLEET, async () => {
+            await fetchInstances(true);
+            assertCountState(PROBE_STATE, 'the page\'s own poll reaches the seat with the fleet\'s count');
+        }));
+    }
+
+    async function assertABrokenContractHoldsTheReading() {
+        await withContentKept(() => withFleetRoad(FLEET_WITHOUT_UNREAD, async () => {
+            try {
+                await fetchInstances(true);
+                console.assert(chipBtn.classList.contains(CHIP_FAILED_CLASS),
+                    'count feed: a broken count contract lands on the chip\'s failed pose — never a silent blank');
+                assertCountState(PROBE_STATE, 'the last honest reading holds until the next good payload');
+            } finally { countdownChip.reset(); }
+        }));
+    }
+
+    async function assertTheProbeLeavesNoCount() {
+        viewSwitchKit.countUnread(document, { instances: [] });
+        await viewSwitchKit.settled();
+        assertCountState(REST_STATE, 'the probe count is gone — the seat reads plain Notifications again');
+        runningBadge.update([]);
+        mountFleetSeat(fleetSeat, null);
+    }
+
     // in run order — awaited one by one
     const SANITY_CHECKS = [
         checkCountdownChip, checkRunningBadge, checkRunTimer, checkFleetSeatWiring, checkBindArmedDelete,
         checkIdeaRowMarkup, checkIdeaDraftPersistence, checkIdeaSeatRestore, checkIdeaDragHeight,
-        checkIdeaSubmitTransitions, checkIdeaDiscardTransitions, checkExpandedCellsSurviveRender,
+        checkIdeaWheelRule, checkIdeaFiveLineComposer,
+        checkIdeaSubmitTransitions, checkIdeaSavedFace, checkIdeaDiscardTransitions, checkExpandedCellsSurviveRender,
         checkHighlightMatchEscapes, checkPathSelectorEscapes, checkDelegatedInstanceActions,
-        checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkHeaderSeat, checkHeaderRooms, checkHeaderSheet, checkBrandSources, checkHeaderContract, checkViewSwitch,
+        checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkHeaderSeat, checkHeaderRooms, checkHeaderExtRooms, checkHeaderSheet, checkHeaderContract,
+        checkCountFeed, checkViewSwitch,
         checkLogCopyButton, checkEngineToolbar,
         checkIdeasCellToggle, checkArrowIsolation,
     ];

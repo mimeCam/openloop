@@ -1,8 +1,9 @@
 /* field.css — the one text field: every seat's typing surface (placeholder.css kit precedent). */
 /* Markup: <input class="field"> / <textarea class="field">; the dock capsule is <div class="field-capsule"><textarea>… — the container IS the field (panel.css's law), the inner textarea stays transparent and borderless. */
 /* Link this sheet BEFORE the page's own <style> — equal specificity, the page wins; a page-local field skin is a review reject, not an override. */
-/* Tokens: --field-surface -border -border-hover -ink -placeholder-ink -accent -radius — DARK-room defaults inline (the inverse of placeholder.css); the light room (files.html) re-inks surface/border/accent page-side, seats set only --field-accent. */
-/* Seat-owned axes (never the kit's): width/rows/resize/min-heights, horizontal padding with inside chrome (glyph/✕/send pockets), typography (mono for machine words, Inter for human words). States: rest → hover(one border step) → focus(full-strength accent border + 3px 25% color-mix halo — never hue alone) → disabled(.5, set aside); fields are recessed, never drop-shadowed; no backdrop-filter on the typing surface. */
+/* Tokens: --field-surface -border -border-hover -ink -placeholder-ink -accent -saved-ink -radius — DARK-room defaults inline (the inverse of placeholder.css); the light room re-inks surface/border/accent/saved-ink page-side, seats set only --field-accent. */
+/* Seat-owned axes (never the kit's): width/rows/resize/min-heights, horizontal padding with inside chrome (glyph/✕/send pockets), typography (mono for machine words, Inter for human words). States: rest → hover(one border step) → focus(full-strength accent border + 3px 25% color-mix halo — never hue alone) → disabled(.5, set aside) → saved(saved-ink 40% border + 8% wash — the last rung, and never over a focus ring); fields are recessed, never drop-shadowed; no backdrop-filter on the typing surface. */
+/* The wheel: an unfocused field is not a scroll container — the wheel over it belongs to the page. Only a focused field with its own overflow claims it, and it chains back at its scroll end: never overscroll-behavior: contain. */
 :root {
     --field-surface:         rgba(255, 255, 255, 0.04);       /* the recessed wash */
     --field-border:          rgba(255, 255, 255, 0.10);       /* the hairline */
@@ -10,6 +11,7 @@
     --field-ink:             var(--text-primary, #f0f0f5);
     --field-placeholder-ink: var(--text-muted, #8e8ea0);      /* muted, never faint (AA ≥4.5:1) */
     --field-accent:          var(--accent-green, #34c759);    /* the seat's one vote */
+    --field-saved-ink:       var(--accent-green, #34c759);
     --field-radius:          8px;                              /* the control lane (buttons rhyme) */
 }
 .field {
@@ -24,7 +26,7 @@
     outline: none;
     appearance: none;
     -webkit-appearance: none;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 .field:hover { border-color: var(--field-border-hover); }
 .field::placeholder,
@@ -34,13 +36,16 @@
     border-color: var(--field-accent);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--field-accent) 25%, transparent);
 }
+/* the typing surface is the door — never the capsule nor :focus-visible; :not(:focus) outranks a seat's overflow-y, :where() would lose */
+.field:not(:focus),
+.field-capsule > textarea:not(:focus) { overflow: hidden; }
 .field:disabled { opacity: 0.5; cursor: default; }
 /* the capsule modifier: the container carries the skin, the inner surface is transparent — geometry stays seat-side */
 .field-capsule {
     background: var(--field-surface);
     border: 1px solid var(--field-border);
     border-radius: var(--field-radius);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 .field-capsule > textarea {
     background: transparent;
@@ -50,6 +55,11 @@
     font-family: inherit; /* same typing voice as .field — never the UA's mono default; size stays seat-owned (panel.css loads before this sheet) */
     line-height: 1.5;     /* the one typing rhythm, same as .field */
 }
+.field.saved:not(:focus),
+.field-capsule.saved:not(:focus-within) {
+    border-color: color-mix(in srgb, var(--field-saved-ink) 40%, transparent);
+    background: color-mix(in srgb, var(--field-saved-ink) 8%, transparent);
+}
 /* the mobile diet, once: 16px (iOS Safari skips its focus auto-zoom) + the 44px touch floor */
 @media (max-width: 768px) {
     .field,
@@ -57,8 +67,9 @@
     .field,
     .field-capsule { min-height: 44px; }
 }
-/* reduced motion — the house stamp: states snap, color alone carries them */
 @media (prefers-reduced-motion: reduce) {
     .field,
     .field-capsule { transition: none; }
+    .field.saved:not(:focus),
+    .field-capsule.saved:not(:focus-within) { transition: border-color 1.2s ease, background-color 1.2s ease; }
 }

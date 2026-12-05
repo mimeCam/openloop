@@ -1,0 +1,33 @@
+{
+  "created_at" : 817856230.1780224,
+  "last_executed_at" : 818143765.5655965,
+  "mini_subtasks" : [
+    {
+      "id" : "386FF201-BCF6-48BA-AFAD-4DAD2B4118E7",
+      "output" : "Done — Idea files now save with sorted JSON keys and skip disk writes when contents are unchanged.\n↳ Add unit tests to the standard test suite for sorted idea JSON layout and unchanged-write skipping — without them, regressions can slip past default test runs because current checks only run behind manual debug flags.",
+      "result" : "ok",
+      "task" : "Ensure idea files are always saved in a consistent, predictable layout and skip writing to disk whenever an idea's contents have not actually changed. This prevents unchanged idea files from being needlessly rewritten and triggering folder-sync conflicts across computers."
+    },
+    {
+      "id" : "93CB3D19-95F5-412A-8E8B-14E5CE3D1E2F",
+      "output" : "Done — Canonical layout (C54), idempotent save (C55), and File.write edge-case (C57) checks now run in default swift test (254/254 passing).\n↳ Promote repeat no-op lever checks into the default test suite — otherwise no-op lever actions can regress to rewriting canonical or legacy idea files undetected.\nRemaining:\n- Run swift test -c release for IdeaCodableTests and FileWriteTests (sandbox timed out).\n- C56 stays behind ISOLATED_RUN_IDEAS in IdeaHandler.swift.\n- Changes are uncommitted.",
+      "result" : "ok",
+      "task" : "Include automatic verification in the default checks to ensure idea files always maintain a consistent layout and are never rewritten when nothing has changed. Currently these checks only run when triggered manually, leaving the folder-sync safeguard vulnerable to accidental regressions as future changes are made."
+    },
+    {
+      "id" : "6676D434-56F1-4C27-8956-1B6B62BD6CF0",
+      "output" : "Done — no-op pause/resume safeguard is in the default suite, mutation-proven to catch legacy-file rewrites.\n↳ Add a CI test job — the safeguard is only a local swift test habit, so silent rewrite regressions can land undetected.\nRemaining:\n- Isolated `#if ISOLATED_RUN_IDEAS` run still owed: C56 retirement never compile-checked.\n- `IdeaExecutor.setEnginePaused`/`setProjectIdeasPaused` write unconditionally (separate ticket).\n- `IdeaCodableTests.swift`'s `?? 0` hides failures `XCTUnwrap` would name.",
+      "result" : "ok",
+      "task" : "Promote the repeat no-op pause/resume safeguard into the default test suite: an unchanged action on an idea file — whether written in the current layout or an older one — must leave its contents and modification time untouched, and this must be verified on every routine test run instead of only behind a manual sanity flag. This closes the folder-sync protection gap where a no-op action could silently regress into rewriting idea files and go undetected."
+    },
+    {
+      "id" : "219943A3-A62F-4403-919E-B69C5ADB213F",
+      "output" : "Done — pause-lever no-op safeguard landed: repeat pause/resume leaves flag files untouched; 14-row test matrix, 260 tests / 0 failures, C11+C12 OK.\n↳ Decide strict frontend warning flags in Package.swift — 19 pre-existing sites trip them, keeping -warnings-as-errors from going repo-wide.\nRemaining:\n- Unstaged deletions of .openloop/AGENTS.md + inplace-sanity-testing-howto.md: restore or commit on purpose.\n- Read-compare-save not atomic; flagless repeat resume creates an empty .openloop/ folder.",
+      "result" : "ok",
+      "task" : "Extend the no-change safeguard to the pause levers: setting an engine or project pause state that is already in effect must leave its flag file untouched instead of re-saving it, so a computer that changes nothing produces no sync churn. Cover it with the same routine no-op checks that already guard the idea files."
+    }
+  ],
+  "state" : "idle",
+  "text" : "since I sync actively folder contents - i see that ./openloop/idea/*.json5 files are getting sync issues - are the computers actively re-saving files even when they dont change the contents? They only shall re-save when computer works on that idea, and no changes from computer who does nothing to an idea (unless Im missing some logic in relation to some field in json).",
+  "workflow_id" : "api-work"
+}

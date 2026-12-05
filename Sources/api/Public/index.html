@@ -18,6 +18,8 @@
         <link rel="stylesheet" href="cell.css" />
         <link rel="stylesheet" href="header.css" />
         <link rel="stylesheet" href="viewswitch.css" />
+        <!-- field.css BEFORE styles.css: the light room's --field-* re-ink (styles.css :root) must beat the kit's dark defaults -->
+        <link rel="stylesheet" href="field.css" />
         <link rel="stylesheet" href="styles.css" />
         <link rel="stylesheet" href="countdown.css" />
         <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -53,27 +55,16 @@
                         <span class="btn-glyph">🇫🇷</span>
                     </button>
                 </div>
-                <span id="ideas-engine-btn" class="idea-lever" hidden></span>
             </div>
             <div class="hdr-center">
                 <nav class="view-switch" aria-label="Views">
                     <a class="btn" data-view="ideas" href="ideas.html">Ideas</a>
-                    <a class="btn" data-view="index" href="index.html" aria-current="page">Projects</a>
+                    <a class="btn" data-view="index" href="." aria-current="page">Projects</a>
                     <a class="btn" data-view="notifications" href="notifications.html">Notifications<span class="vs-count" hidden aria-hidden="true"></span></a>
                 </nav>
             </div>
             <div class="hdr-right">
-                <div class="app-brand">
-                    <span class="app-title">openloop</span>
-                    <a
-                        href="https://svenai.com"
-                        class="app-subtitle"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        >so dreamers can dream</a
-                    >
-                    <span class="app-version">version 1.0</span>
-                </div>
+                <span id="ideas-engine-btn" class="idea-lever" hidden></span>
                 <span id="running-timer" class="rt is-idle" title="no active run"><span class="rt-dot" aria-hidden="true"></span><span class="rt-digits">–</span></span>
                 <span
                     id="running-badge"

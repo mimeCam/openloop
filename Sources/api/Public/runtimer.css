@@ -8,10 +8,12 @@
     --rt-idle-ink: #75758c;                    /* faint, but still reads (≈4:1 dark) */
     --rt-font:     var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
     --rt-dot:      5px;
+    --rt-gap:      5px;
+    --rt-floor-ch: 7;
     --rt-breathe:  2.5s; /* the engine's one heartbeat — the badge's breathe and the live-node pulse ride the same cadence */
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--rt-gap);
     font-family: var(--rt-font);
     font-size: 11px;   /* the instrument-cluster digit scale — kills the 10px stragglers */
     line-height: 1.4;
@@ -20,6 +22,11 @@
     cursor: default;   /* text, not a control — no pointer, no hit-area contract */
     white-space: nowrap;
     transition: color 0.15s ease; /* the settle step: green → muted, a color change — never digit theatrics */
+}
+.hdr-right .rt {
+    min-width: calc(var(--rt-floor-ch) * 1ch + var(--rt-dot) + var(--rt-gap));
+    justify-content: flex-end;
+    flex-shrink: 0;
 }
 /* the live dot — the component's only shape; present only in the live pose (display:none keeps one markup shape for all three poses) */
 .rt-dot {
@@ -43,4 +50,20 @@
 @media (prefers-reduced-motion: reduce) {
     .rt { transition: none; }
     .rt.is-live .rt-dot { animation: none; }
+}
+/* ≤360px on every rail wearer: visually hidden, never display:none — the reading survives in the accessibility tree */
+/* rail-scoped: the log-row seats keep their stamps at any width */
+@media (max-width: 360px) {
+    .hdr-right .rt {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        min-width: 0;
+        margin: -1px;
+        padding: 0;
+        border: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
 }

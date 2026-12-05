@@ -99,6 +99,14 @@ public extension IdeaState {
         }
         return state
     }
+
+    func holdsStep(hasOwner: Bool) -> Bool {
+        switch self {
+        case .running: return true
+        case .paused: return hasOwner
+        case .idle, .done: return false
+        }
+    }
 }
 
 /// One micro-task's verdict — the turn's own outcome, never the idea's; an unknown disk VALUE throws, exactly like IdeaState.
@@ -147,7 +155,7 @@ public struct MiniSubtask: Codable, Equatable, Sendable {
 }
 
 /// `createdAt`/`lastExecutedAt`/`doneAt` are reference-date Doubles (unix ms only at the API edge); the `var`s are the load-modify-save writers' seats.
-public struct Idea: Codable {
+public struct Idea: Codable, Equatable, Sendable {
     public let text: String
     public let workflowId: String
     public let createdAt: Double
@@ -157,7 +165,8 @@ public struct Idea: Codable {
     public var doneAt: Double?
     /// The micro-tasks already worked on, oldest first — each entry its id, its text, its turn's own verdict, and the run's minimized note; the file itself is the full history.
     public var miniSubtasks: [MiniSubtask]
-    /// The machine holding the turn (`MachineIdentity.id`); nil = nobody — an idea that is not `running` carries no owner.
+    /// The machine holding the turn (`MachineIdentity.id`); nil = nobody. A `running` idea always names one; a `paused` idea names one only while
+    /// that machine is still finishing the step the pause could not stop (`isFinishing`); `idle` and `done` never do (`ownerIsLegal`).
     public var claimedBy: String?
 
     public init(text: String, workflowId: String, createdAt: Double,
@@ -189,8 +198,56 @@ public struct Idea: Codable {
         doneAt = try c.decodeStampIfPresent(forKey: .doneAt)
         miniSubtasks = try c.decodeIfPresent([MiniSubtask].self, forKey: .miniSubtasks) ?? []
         claimedBy = try c.decodeIfPresent(String.self, forKey: .claimedBy).flatMap { $0.isEmpty ? nil : $0 }
-        assert(state != .running || claimedBy != nil,
-               "a running idea names the machine holding its turn — `claimed_by` is missing, null, or empty")
+        assert(ownerIsLegal, "Idea.ownerIsLegal is false — `state` and `claimed_by` disagree (see the predicate; the rule is not restated here)")
+    }
+}
+
+// MARK: - Ownership facts (one home each — the decode assert, the wire, the lever and the release all ask these, nobody inlines them)
+
+public extension Idea {
+
+    /// Whether a machine is named on this idea. `IdeaExecutor.isMine(nil)` reads true, so a guard that means "an owner exists" asks THIS — never `isMine`.
+    var carriesOwner: Bool { claimedBy != nil }
+
+    var isFinishing: Bool { state == .paused && carriesOwner }
+
+    var holdsStep: Bool {
+        if let owner = claimedBy { assert(owner.notEmpty, "claimedBy must be nil, never empty") }
+        return state.holdsStep(hasOwner: carriesOwner)
+    }
+
+    /// Exhaustive on purpose: a new IdeaState cannot inherit the owner rule silently. Running REQUIRES a holder, paused leaves it optional, idle/done forbid one.
+    var ownerIsLegal: Bool {
+        switch state {
+        case .running: return carriesOwner
+        case .paused: return true
+        case .idle, .done: return !carriesOwner
+        }
+    }
+}
+
+// MARK: - The lever's pure half (one home for the value compare that protects a legacy idea file)
+
+public extension Idea {
+
+    func applying(_ state: IdeaState) -> Idea {
+        var next = self
+        next.state = state
+        next.doneAt = nil
+        next.claimedBy = leverOwner(for: state, on: self)
+        assert(next.ownerIsLegal, "the lever writes a legal owner shape")
+        return next
+    }
+}
+
+/// Exhaustive on purpose — never collapse into a ternary: a new IdeaState must decide its lever owner here.
+private func leverOwner(for state: IdeaState, on idea: Idea) -> String? {
+    switch state {
+    case .paused: return idea.claimedBy
+    case .idle: return nil
+    case .running, .done:
+        assertionFailure("the lever writes only paused or idle — running and done are the executor's alone")
+        return nil
     }
 }
 
@@ -255,13 +312,19 @@ public struct MachineIdentity: Codable, Sendable, Equatable {
 // MARK: -
 
 /// The ideas-pause flag's SHAPE — two seats, one name (`state-ideas.json5`): the machine engine flag (`~/.local/state/openloop/`) and the per-project hold (`<project>/.openloop/`, deliberately NOT gitignored — travels with the project).
-public struct IdeaEngineState: Codable, Sendable {
+public struct IdeaEngineState: Codable, Sendable, Equatable {
+    /// The fail-open value: a flag that is missing or unreadable holds nothing back.
+    public static let notPaused = IdeaEngineState(paused: false)
 
     public let paused: Bool
 
     public init(paused: Bool) {
         self.paused = paused
     }
+}
+
+public extension Optional where Wrapped == IdeaEngineState {
+    var effective: IdeaEngineState { self ?? IdeaEngineState.notPaused }
 }
 
 // MARK: -

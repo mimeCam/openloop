@@ -1,0 +1,22 @@
+{
+  "created_at" : 818029793.319596,
+  "done_at" : 818156992.6809356,
+  "last_executed_at" : 818148744.5464654,
+  "mini_subtasks" : [
+    {
+      "id" : "787A6AB2-0F1E-48E9-B879-24EC1BF59332",
+      "output" : "Open — home-route code cleanup landed and all build gates pass, but no Safari run against a live service was done.\n↳ Verifier/release owner: run the Safari pass at the bare `localhost:54321` address — the 404 fix stays unproven in a real browser, so the front door could still fail for actual users.\nRemaining: Safari check of the bare address (private window, bar must stay put); favicon 404 on every visit; no HTTP test target for `api`.",
+      "result" : "ok",
+      "task" : "Make the server treat the bare address (no page path) as a request for the home page, so opening `http://localhost:54321` shows the same content as `/index.html`. Verify in Safari against a freshly built and running service that the bare address loads instead of returning 404."
+    },
+    {
+      "id" : "788B2468-1B71-4EC4-8B69-EAE7CCCDB9F1",
+      "output" : "Open — the Safari private-window run is still missing; the bare address was confirmed in headless Chromium instead.\n↳ Run the Safari private-window check on macOS — the bare-address record otherwise rests on a non-Safari browser.\nRemaining: stage the new untracked scripts/agent/_check_address.sh by name and re-run _check_staged.sh; nothing staged or committed; scratch build removed, rebuild before next run; shellcheck unavailable here.",
+      "result" : "ok",
+      "task" : "Run a freshly built service and open the bare address in Safari in a private window: confirm the home page loads and the address bar stays at the bare address, then record the result. If it still fails, fix the bare-address handling so the page opens without changing the address."
+    }
+  ],
+  "state" : "done",
+  "text" : "opening `http://localhost:54321/index.html` in safari works, but `http://localhost:54321` - shows no page exists (404). This shall not happen and open normal index.html by default.",
+  "workflow_id" : "api-work"
+}

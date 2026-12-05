@@ -1,0 +1,22 @@
+{
+  "created_at" : 817904324.9150339,
+  "done_at" : 818094369.7267623,
+  "last_executed_at" : 818084531.1145059,
+  "mini_subtasks" : [
+    {
+      "id" : "29E65CE1-C4AA-4001-AC24-54797FE7E87B",
+      "output" : "Done — the lane now starts at the current idea (or empty seat) with only queued ideas to its right; 6 cleanups in ideas.js, all gates green.\n↳ Land Sources/api/Public/ideas.js in a real checkout and run _check_staged.sh — nothing is staged or committed, so the feature never ships.\nRemaining: llms.txt (~173–178) still prescribes the retired client paint (the ran-earlier-newest-first clause); ideas.js still absent from _check_js.sh's typed list (149 pre-existing diagnostics).",
+      "result" : "ok",
+      "task" : "Remove the previously-executed idea card from the left side of the horizontal rotation track. The lane now starts at the currently executing idea (or the empty between-ideas seat) and shows only the ideas queued to run next, to its right."
+    },
+    {
+      "id" : "1F6DAD1E-73B0-43A6-8255-83D303033BEC",
+      "output" : "Done — held ideas moved off the execution lane onto a held shelf below paused so only runnable ideas follow the seat.\n↳ Update the docs and frontend guide for the held shelf — otherwise user help and agent instructions keep contradicting /ideas.html by saying held ideas stay dimmed in the lane.\nRemaining:\n- Update Sources/api/Public/llms.txt, Sources/api/Public/docs/ideas.en.md, ideas.fr.md, and web-frontend.md.\n- Run scripts/agent/_check_staged.sh when landing in a git checkout.",
+      "result" : "ok",
+      "task" : "The horizontal idea lane still places held (project-paused) ideas among the ones that would run next — yet the executor skips held projects entirely, so they can never be \"next.\" Take them out of the execution lane into their own shelf below the track (like paused and done), so the lane reads: current idea or empty seat, then only the ideas that will actually execute, in order."
+    }
+  ],
+  "state" : "done",
+  "text" : "ordering of ideas on ideas.html is wrong. I see current and than the next  after it from a project that's paused for ideas, and that next idea is paused itself too - so how can it be presumed to exec next? Also after these 2 are other ideas  from project-A that will actually correctly supposed to launch after current finishes. Lets basically simplify & fix ordering of ideas that are displayed horizontally - leftmost is current executing (or empty slot to indicating no ideas is executing right now). On the right then in order ideas that would execute next. Before: previously executed idea was displayed to the left side of current - we can remove this functionality for now.",
+  "workflow_id" : "api-work"
+}

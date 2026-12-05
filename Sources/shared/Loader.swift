@@ -135,6 +135,16 @@ public extension FileLoader {
         }
     }
 
+    /// The VALUE compare before encoding — a legacy file re-encodes to different bytes, so gate 2 would rewrite it.
+    static func applyLever(_ state: IdeaState, to idea: inout Idea, at fp: FilePath) async throws {
+        assert(idea.ownerIsLegal, "the lever compares a legal idea — the no-op verdict is only as good as the value it reads")
+        let next = idea.applying(state)
+        let unchanged = next == idea
+        idea = next
+        if unchanged { return }
+        try await saveIdea(next, at: fp)
+    }
+
     static func saveIdea(_ idea: Idea, at fp: FilePath) async throws {
         let data = try enc.encode(idea)
 
@@ -242,6 +252,19 @@ public extension FileLoader {
         return await read()
     }
 
+    static func loadIdeaEngineStateWithRetry(_ fp: FilePath) async -> IdeaEngineState? {
+        await withReadRetry { await loadIdeaEngineStateIfReadable(fp) }
+    }
+
+    /// The no-change safeguard for the pause levers: a state already in effect leaves the flag's bytes and mtime untouched.
+    static func applyEngineState(_ state: IdeaEngineState, at fp: FilePath) async throws {
+        let current = await loadIdeaEngineStateWithRetry(fp)
+        if current.effective == state { return }
+        assert(PathIO.isDirectoryExistent(atPath: fp.removingLastComponent().string),
+               "a real flip lands the flag — the caller provisions the folder: \(fp)")
+        try await saveIdeaEngineState(state, at: fp)
+    }
+
     static func saveIdeaEngineState(_ state: IdeaEngineState, at fp: FilePath) async throws {
         let data = try enc.encode(state)
 
@@ -278,7 +301,7 @@ let dec: JSONDecoder = {
 let enc: JSONEncoder = {
     let enc = JSONEncoder()
     enc.keyEncodingStrategy = .convertToSnakeCase
-    enc.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+    enc.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
     return enc
 }()
 

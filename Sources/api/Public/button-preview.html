@@ -59,7 +59,7 @@
             <div class="row" data-row="states"></div>
             <div class="row-label">round — a shape, not a corner: data-diameter carries the diameter</div>
             <div class="row" data-row="round"></div>
-            <div class="row-label">rollout D states — pressed · current · saved · dashed · float · dashed+float · flush</div>
+            <div class="row-label">rollout D states — pressed · current · saved · dashed · float · dashed+float · flush · link · link current</div>
             <div class="row" data-row="variants"></div>
             <div class="row-label">seats — the graph page's seats, each beside its kit reference (calm omits data-tone)</div>
             <div class="row" data-row="seats"></div>
@@ -72,7 +72,7 @@
             <div class="row" data-row="states"></div>
             <div class="row-label">round — a shape, not a corner: data-diameter carries the diameter</div>
             <div class="row" data-row="round"></div>
-            <div class="row-label">rollout D states — pressed · current · saved · dashed · float · dashed+float · flush</div>
+            <div class="row-label">rollout D states — pressed · current · saved · dashed · float · dashed+float · flush · link · link current</div>
             <div class="row" data-row="variants"></div>
             <div class="row-label">seats — the graph page's seats, each beside its kit reference (calm omits data-tone)</div>
             <div class="row" data-row="seats"></div>
@@ -81,14 +81,26 @@
         <script>
             (function () {
                 'use strict';
-                /** @typedef {{ cls?: string, tone?: string, size?: string, label?: string, aria?: string, disabled?: boolean, ariaDim?: boolean, probe?: string, diameter?: number, round?: boolean, variant?: string, pressed?: boolean, current?: boolean }} BtnSpec */
+                /** @typedef {{ cls?: string, tone?: string, size?: string, label?: string, aria?: string, ariaDim?: boolean, probe?: string, diameter?: number, round?: boolean, variant?: string, pressed?: boolean, current?: boolean }} ProbeSpec */
+                /** @typedef {ProbeSpec & { disabled?: boolean }} BtnSpec */
+                /** @typedef {ProbeSpec & { href: string }} LinkBtnSpec */
+                /** @typedef {LinkBtnSpec & { probe: string, ref: string, name: string, refName: string }} LinkProbe */
                 /** @typedef {{ id: string, cls?: string, tone?: string, size?: string, label: string, round?: boolean, variant?: string, diameter?: number, pressed?: boolean }} SeatSpec */
+                /** @typedef {Extract<keyof { [K in keyof CSSStyleDeclaration as CSSStyleDeclaration[K] extends string ? K : never]: unknown }, string>} FaceProp */
                 const TONES = ['calm', 'accent', 'warn', 'danger'];
                 const SIZES = ['xs', 'sm', 'md', 'lg'];
                 const KIT_SEAT_COUNT = 35;      /* graph.js's KIT_SEATS is the twin — add a seat to both, never one */
                 const CONTRAST_FLOOR = 4.5;
                 const FUSE_MS = 3000;
                 const DIM_OPACITY = '0.45';
+                const NO_DECORATION = 'none';
+                const ANY_LINK = ':any-link';
+                const LINK_PROBE_HREF = '#';
+                /** @type {ReadonlyArray<LinkProbe>} */
+                const LINK_PROBES = Object.freeze([
+                    { href: LINK_PROBE_HREF, label: 'Link', probe: 'link', ref: 'md', name: 'link button', refName: 'button' },
+                    { href: LINK_PROBE_HREF, size: 'sm', label: 'Current link', current: true, probe: 'link-current', ref: 'current', name: 'current link', refName: 'current button' },
+                ]);
                 /* every graph page seat — the twin of graph.js's KIT_SEATS, same order, same count; a seat class must add no face */
                 const SEATS = /** @type {SeatSpec[]} */ ([
                     { id: 'new-run-pill', cls: 'new-run-btn', size: 'sm', label: 'New run' },
@@ -171,42 +183,58 @@
                     return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
                 }
 
-                /** @param {BtnSpec} spec */
+                /** @param {ProbeSpec} spec */
                 function assertKnown(spec) {
                     if (spec.tone && !TONES.includes(spec.tone)) throw new Error(`button wall: unknown tone "${spec.tone}" — the kit has ${TONES.join('|')}`);
                     if (spec.size && !SIZES.includes(spec.size)) throw new Error(`button wall: unknown size "${spec.size}" — the kit has ${SIZES.join('|')}`);
                 }
 
-                /** @param {HTMLButtonElement} b @param {BtnSpec} spec */
+                /** @param {HTMLElement} b @param {ProbeSpec} spec */
                 function nameButton(b, spec) {
                     if (spec.label) b.textContent = spec.label;
                     else if (spec.aria) b.setAttribute('aria-label', spec.aria);
                     else throw new Error('button wall: a probe without a label needs an aria name — an unnamed button is markup drift');
                 }
 
-                /** @param {HTMLButtonElement} b @param {BtnSpec} spec */
+                /** @param {HTMLElement} b @param {ProbeSpec} spec */
                 function stateButton(b, spec) {
                     if (spec.tone) b.dataset.tone = spec.tone;
                     if (spec.size) b.dataset.size = spec.size;
                     if (spec.variant) b.dataset.variant = spec.variant;
-                    if (spec.diameter) b.dataset.diameter = String(spec.diameter);
-                    if (spec.disabled) b.disabled = true;
+                    if (spec.diameter !== undefined) b.dataset.diameter = String(spec.diameter);
                     if (spec.ariaDim) b.setAttribute('aria-disabled', 'true');
                     if (spec.pressed) b.setAttribute('aria-pressed', 'true');
                     if (spec.current) b.setAttribute('aria-current', 'page');
                     if (spec.probe) b.dataset.probe = spec.probe;
                 }
 
+                /** @template {HTMLElement} T @param {T} el @param {ProbeSpec} spec @returns {T} */
+                function styleProbe(el, spec) {
+                    console.assert(el instanceof HTMLElement, 'button wall: styleProbe requires an HTMLElement');
+                    el.className = 'btn';
+                    if (spec.cls) el.classList.add(...spec.cls.split(' '));
+                    if (spec.round) el.classList.add('round'); /* the kit's shape, not a seat class */
+                    assertKnown(spec);
+                    nameButton(el, spec);
+                    stateButton(el, spec);
+                    return el;
+                }
+
                 /** @param {BtnSpec} spec @returns {HTMLButtonElement} */
                 function btn(spec) {
-                    const b = document.createElement('button');
-                    b.className = 'btn';
-                    if (spec.cls) b.classList.add(...spec.cls.split(' '));
-                    if (spec.round) b.classList.add('round'); /* the kit's shape, not a seat class */
-                    assertKnown(spec);
-                    nameButton(b, spec);
-                    stateButton(b, spec);
+                    const b = styleProbe(document.createElement('button'), spec);
+                    if (spec.disabled) b.disabled = true;
                     return b;
+                }
+
+                /** @param {LinkBtnSpec} spec @returns {HTMLAnchorElement} */
+                function linkBtn(spec) {
+                    const href = spec.href.trim();
+                    if (!href) throw new Error(`button wall: a link probe requires non-empty href — an <a> without href skips ${ANY_LINK}`);
+                    const a = styleProbe(document.createElement('a'), spec);
+                    a.href = href;
+                    console.assert(a.matches(ANY_LINK), `button wall: linkBtn must match ${ANY_LINK}`);
+                    return a;
                 }
 
                 /** @param {string} roomId */
@@ -235,7 +263,14 @@
                     row('round').appendChild(btn({ tone: 'accent', cls: 'round', diameter: 36, aria: 'Go', probe: 'round' }));
                     row('round').appendChild(btn({ tone: 'calm', size: 'sm', cls: 'round', diameter: 26, aria: 'More', probe: 'round-sm' }));
                     buildVariants(row('variants'));
+                    buildLinks(row('variants'));
                     buildSeats(row('seats'));
+                }
+
+                /** @param {HTMLElement} row */
+                function buildLinks(row) {
+                    console.assert(row instanceof HTMLElement, 'button wall: buildLinks requires a row element');
+                    row.append(...LINK_PROBES.map(linkBtn));
                 }
 
                 /* the rollout D state vocabulary: every state a seat can wear, each on its own so a failure names it */
@@ -298,6 +333,7 @@
                     check(`${roomName}: warn ink vs room surface ≥ ${CONTRAST_FLOOR}`, ratio(parseColor(cs(q('warn-md')).color), surface) >= CONTRAST_FLOOR);
                     check(`${roomName}: armed deep vs white ≥ ${CONTRAST_FLOOR}`, ratio(parseColor(cs(q('armed')).backgroundColor), [255, 255, 255]) >= CONTRAST_FLOOR);
                     sanityStates(root, roomName);
+                    sanityLinks(root, roomName);
                     sanitySeats(root, roomName);
                 }
 
@@ -324,23 +360,50 @@
                     check(`${roomName}: data-diameter is the diameter`, at('dashed').height === '48px' && at('round-sm').height === '26px');
                 }
 
-                const FACE_PROP_COUNT = 16;     /* graph.js's FACE_PROPS is the twin — one list, two pages */
-                const FACE_PROPS = ['height', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+                const FACE_PROP_COUNT = 17;     /* graph.js's FACE_PROPS is the twin — one list, two pages */
+                /** @type {ReadonlyArray<FaceProp>} */
+                const FACE_PROPS = Object.freeze(['height', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
                     'borderTopWidth', 'borderTopStyle', 'borderTopColor', 'borderRadius', 'backgroundColor',
-                    'color', 'fontSize', 'fontWeight', 'lineHeight', 'columnGap', 'boxShadow'];
+                    'color', 'fontSize', 'fontWeight', 'lineHeight', 'columnGap', 'boxShadow', 'textDecorationLine']);
+
+                /** @param {Element} el @returns {string} */
+                function faceOf(el) {
+                    console.assert(el.isConnected, 'button wall: faceOf reads computed styles from a connected element');
+                    console.assert(FACE_PROPS.length === FACE_PROP_COUNT, `button wall: FACE_PROPS length must equal ${FACE_PROP_COUNT}`);
+                    const s = getComputedStyle(el);
+                    return FACE_PROPS.map(prop => s[prop]).join('|');
+                }
+
+                /** @param {HTMLElement} el @returns {boolean} */
+                function isActiveLink(el) {
+                    console.assert(el.isConnected, 'button wall: isActiveLink expects a connected probe element');
+                    return el instanceof HTMLAnchorElement && el.matches(ANY_LINK);
+                }
+
+                /** @param {HTMLElement} root @param {string} probe @returns {HTMLElement} */
+                function probeIn(root, probe) {
+                    console.assert(probe.length > 0, 'button wall: probe name must be non-empty');
+                    return need(root.querySelector(`[data-probe="${probe}"]`));
+                }
+
+                /** @param {HTMLElement} root @param {string} roomName */
+                function sanityLinks(root, roomName) {
+                    console.assert(roomName.length > 0, 'button wall: roomName must be non-empty');
+                    const links = LINK_PROBES.map(entry => ({ entry, el: probeIn(root, entry.probe) }));
+                    check(`${roomName}: link probes carry href (${ANY_LINK} active)`, links.length > 0 && links.every(({ el }) => isActiveLink(el)));
+                    for (const { entry, el } of links) {
+                        check(`${roomName}: ${entry.name} wears no underline`, getComputedStyle(el).textDecorationLine === NO_DECORATION);
+                        check(`${roomName}: ${entry.name} matches ${entry.refName} face`, faceOf(el) === faceOf(probeIn(root, entry.ref)));
+                    }
+                }
 
                 /** @param {HTMLElement} root @param {string} roomName */
                 function sanitySeats(root, roomName) {
                     check(`${roomName}: the face list is the ${FACE_PROP_COUNT} props graph.js compares`, FACE_PROPS.length === FACE_PROP_COUNT);
-                    /** @param {Element} el @returns {string} */
-                    const face = el => {
-                        const s = getComputedStyle(el);
-                        return FACE_PROPS.map(prop => String(s[/** @type {any} */ (prop)])).join('|');
-                    };
                     for (const seat of SEATS) {
                         const mine = need(root.querySelector(`[data-probe="seat-${seat.id}"]`));
                         const ref = need(root.querySelector(`[data-probe="ref-${seat.id}"]`));
-                        check(`${roomName}: seat ${seat.id} is the kit's own face`, face(mine) === face(ref));
+                        check(`${roomName}: seat ${seat.id} is the kit's own face`, faceOf(mine) === faceOf(ref));
                     }
                 }
 

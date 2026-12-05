@@ -13,6 +13,7 @@
         <link rel="stylesheet" href="button.css">
         <link rel="stylesheet" href="styles.css">
         <link rel="stylesheet" href="countdown.css">
+        <link rel="stylesheet" href="runningbadge.css">
         <link rel="stylesheet" href="beacon.css">
         <link rel="stylesheet" href="idealever.css">
         <link rel="stylesheet" href="placeholder.css">
@@ -24,31 +25,71 @@
     <body>
         <header class="hdr">
             <div class="hdr-left">
-                <a class="ideas-back-link" href="/">← Instances</a>
                 <span class="ideas-title">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg>
                     Ideas
                 </span>
-                <span class="ideas-queue-tag" id="queueTag" aria-live="polite"></span>
             </div>
             <div class="hdr-center">
                 <nav class="view-switch" aria-label="Views">
                     <a class="btn" data-view="ideas" href="ideas.html" aria-current="page">Ideas</a>
-                    <a class="btn" data-view="index" href="index.html">Projects</a>
+                    <a class="btn" data-view="index" href=".">Projects</a>
                     <a class="btn" data-view="notifications" href="notifications.html">Notifications<span class="vs-count" hidden aria-hidden="true"></span></a>
                 </nav>
             </div>
             <div class="hdr-right">
                 <span id="engineBtn" class="idea-lever" hidden></span>
-                <!-- the poll clock — digits aria-hidden: a per-second value must never sit in a live region (#queueTag next door is one) -->
+                <span
+                    id="running-badge"
+                    class="running-badge"
+                    role="status"
+                    aria-label="Running tasks"
+                    title="Running tasks"
+                >
+                    <svg
+                        viewBox="0 0 24 24"
+                        width="16"
+                        height="16"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+                    </svg>
+                    <span id="running-count" class="running-count" aria-live="polite">0</span>
+                </span>
+                <button id="status-toggle" class="btn" type="button" data-size="sm" data-ext-toggle
+                    aria-label="Queue status" title="Queue status" aria-expanded="false" aria-controls="ideas-ext">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
+                        stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round" aria-hidden="true">
+                        <line x1="8" y1="6" x2="21" y2="6" />
+                        <line x1="8" y1="12" x2="21" y2="12" />
+                        <line x1="8" y1="18" x2="21" y2="18" />
+                        <line x1="3" y1="6" x2="3.01" y2="6" />
+                        <line x1="3" y1="12" x2="3.01" y2="12" />
+                        <line x1="3" y1="18" x2="3.01" y2="18" />
+                    </svg>
+                </button>
+                <!-- the poll clock — digits aria-hidden: a per-second value must never sit in a live region -->
                 <button type="button" class="countdown-chip" id="refreshCountdown" aria-label="Refresh now" title="Refresh now · auto-refreshes every 30s">
                     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
                     <span class="countdown-chip-digits" aria-hidden="true">--</span>
                 </button>
             </div>
         </header>
-        <!-- the loading pose mounts here at boot (placeholder.js) -->
-        <main class="ideas-column" id="ideasList"></main>
+        <div class="ideas-stage">
+            <div class="hdr-ext" id="ideas-ext" role="region" aria-label="Queue status">
+                <div class="ideas-status-bar">
+                    <span class="ideas-queue-tag" id="queueTag" aria-live="polite"></span>
+                </div>
+            </div>
+            <!-- the loading pose mounts here at boot (placeholder.js) -->
+            <main class="ideas-column" id="ideasList"></main>
+        </div>
         <!-- the ?sanity=1 suite's mirror — scripts/agent/_check_live.sh reads it from a --dump-dom -->
         <pre id="sanity" hidden></pre>
         <script src="countdown.js"></script>

@@ -12,6 +12,8 @@
 // The compare is a threshold, never an exact count, so sub-pixel drift over 10+ wrapped lines cannot mis-gate; it always measures the FREE pose (unfold-measure-refold) because a clamped -webkit-box can report scrollHeight === clientHeight in some engines.
 //
 // Cross-browser contract (Safari · Firefox · Chrome): keep the -webkit-box / -webkit-line-clamp / overflow:hidden trio — the only clamp dialect all three speak (Firefox aliases the prefix); mask dual-prefixed; no `lh` units anywhere (Safari 16.4+ only).
+//
+// Cross-render memory (three, all in this file — one home, no page twins): (1) fold expansion — snapshotExpansion/restoreExpansion; (2) copy — the tap and its insecure-origin fallback; (3) the reader's place — snapshotReading/restoreReading, a row anchor plus the text Range and the focus that a wholesale repaint would otherwise destroy.
 
 (function () {
     'use strict';
@@ -24,6 +26,21 @@
     const HALF_LINE_EPSILON    = 0.5;  // threshold slack for sub-pixel drift
 
     const ISOLATED_RUN = false; // flip to true to run sanity checks in DevTools
+
+    const PUBLIC_BUBBLE = Object.freeze(['bindCopy', 'bindExpand', 'bubbleHtml', 'copyText', 'gateBubbles',
+        'layoutWorks', 'restoreExpansion', 'restoreReading', 'runBubbleSanityChecks', 'snapshotExpansion', 'snapshotReading']);
+
+    const SCROLL_BODY_SEL = '.detail-panel-body';
+    const BUBBLE_SEL = '.wl-bubble';
+    const BUBBLE_TEXT_SEL = '.wl-bubble-text';
+    const RUN_LOG_SEL = '.run-log';
+    const EXPAND_BTN_CLASS = 'wl-expand-btn';
+    const EXPAND_BTN_SEL = `.${EXPAND_BTN_CLASS}`;
+    const ANCHOR_STEP_PX = 8;
+    const ANCHOR_REACH_PX = 240;
+    const ANCHOR_HORIZONTAL_CENTER_RATIO = 0.5;
+    const UNIQUE_FOCUS_MATCH_COUNT = 1;
+    const PRESERVE_SCROLL_FOCUS_OPTIONS = Object.freeze({ preventScroll: true });
 
     function esc(s) {
         return String(s ?? '')
@@ -203,18 +220,255 @@
         return t.textContent.slice(0, 200);
     }
 
+    // MARK: Reading stillness
+    /** @typedef {{ runId: string, key: string, delta: number, rowDelta: number }} ReadingAnchor */
+    /** @typedef {{ runId: string, key: string, offset: number }} ReadingEnd */
+    /** @typedef {{ start: ReadingEnd | null, end: ReadingEnd | null }} ReadingRange */
+    /** @typedef {{ runId: string | null, selector: string, key: string | null }} ReadingFocus */
+    /** @typedef {{ body: Element, anchor: ReadingAnchor | null, range: ReadingRange | null, focus: ReadingFocus | null }} ReadingSnap */
+
+    /** @param {Element} el @returns {Element} */
+    function scrollBodyOf(el) {
+        console.assert(el instanceof Element, 'scrollBodyOf: el must be an Element');
+        const body = el.closest(SCROLL_BODY_SEL);
+        if (!body) throw new Error('bubble: snapshotReading requires a .detail-panel-body ancestor');
+        return body;
+    }
+
+    /** @param {Node | null} node @returns {Element | null} */
+    function bubbleOfNode(node) {
+        console.assert(node === null || node instanceof Node, 'bubbleOfNode: node must be a Node or null');
+        const host = node instanceof Text ? node.parentElement : node;
+        return host instanceof Element ? host.closest(BUBBLE_TEXT_SEL) : null;
+    }
+
+    /** @param {Element | null} el @returns {string | null} */
+    function rowKeyOf(el) {
+        console.assert(el === null || el instanceof Element, 'rowKeyOf: el must be an Element or null');
+        const row = el?.closest(RUN_LOG_SEL);
+        return row instanceof HTMLElement ? (row.dataset.runId || null) : null;
+    }
+
+    /** @param {ParentNode} scope @param {string} runId @returns {Element | null} */
+    function rowById(scope, runId) {
+        console.assert(scope !== null && typeof scope.querySelector === 'function', 'rowById: scope must be a ParentNode');
+        console.assert(typeof runId === 'string' && runId.length > 0, 'rowById: runId must be a non-empty string');
+        return scope.querySelector(`${RUN_LOG_SEL}[data-run-id="${CSS.escape(runId)}"]`);
+    }
+
+    /** @param {Element} body @param {Selection | null} sel @returns {Element | null} */
+    function anchorBubbleOf(body, sel) {
+        console.assert(body instanceof Element, 'anchorBubbleOf: body must be an Element');
+        const held = bubbleOfNode(sel?.anchorNode ?? null);
+        return held && body.contains(held) ? held : topBubbleOf(body);
+    }
+
+    /** @param {Element} body @returns {Element | null} */
+    function topBubbleOf(body) {
+        console.assert(body instanceof Element, 'topBubbleOf: body must be an Element');
+        const { left, top, width, height } = body.getBoundingClientRect();
+        const x = left + width * ANCHOR_HORIZONTAL_CENTER_RATIO, reach = Math.min(height, ANCHOR_REACH_PX);
+        for (let dy = ANCHOR_STEP_PX; dy < reach; dy += ANCHOR_STEP_PX) {
+            const bubble = bubbleOfNode(document.elementFromPoint(x, top + dy));
+            if (bubble && body.contains(bubble)) return bubble;
+        }
+        return null;
+    }
+
+    /** @param {Element} el @returns {ReadingSnap} */
+    function snapshotReading(el) {
+        console.assert(el instanceof Element, 'snapshotReading: el must be an Element');
+        const body = scrollBodyOf(el);
+        const bubble = anchorBubbleOf(body, document.getSelection());
+        return {
+            body, anchor: bubble ? anchorOf(body, bubble) : null,
+            range: rangeAddressOf(el), focus: focusAddressOf(el)
+        };
+    }
+
+    /** @param {Element} body @param {Element} bubble @returns {ReadingAnchor | null} */
+    function anchorOf(body, bubble) {
+        console.assert(body instanceof Element && bubble instanceof Element && body.contains(bubble),
+            'anchorOf: bubble must be an Element inside body');
+        const row = bubble.closest(RUN_LOG_SEL);
+        if (!(row instanceof HTMLElement) || !row.dataset.runId) return null;
+        const { top } = body.getBoundingClientRect();
+        return { runId: row.dataset.runId, key: expansionKey(bubble),
+            delta: bubble.getBoundingClientRect().top - top, rowDelta: row.getBoundingClientRect().top - top };
+    }
+
+    /** @param {Element} el @param {ReadingSnap} snap */
+    function restoreReading(el, snap) {
+        console.assert(el instanceof Element, 'restoreReading: el must be an Element');
+        console.assert(snap !== null && typeof snap === 'object' && snap.body instanceof Element,
+            'restoreReading: snap must come from snapshotReading');
+        if (snap.anchor) correctScroll(snap.body, snap.anchor, bubbleOfAnchor(el, snap.anchor));
+        restoreRange(el, snap.range);
+        restoreFocus(el, snap.focus);
+    }
+
+    /** @param {Element} body @param {ReadingAnchor} anchor @param {Element | null} bubble */
+    function correctScroll(body, anchor, bubble) {
+        console.assert(body instanceof Element, 'correctScroll: body must be an Element');
+        console.assert(Number.isFinite(anchor.delta) && Number.isFinite(anchor.rowDelta), 'correctScroll: anchor deltas must be finite');
+        const row = rowById(body, anchor.runId);
+        if (!row) return;
+        const target = bubble ?? row;
+        const baseline = bubble ? anchor.delta : anchor.rowDelta;
+        body.scrollTop += Math.round((target.getBoundingClientRect().top - body.getBoundingClientRect().top) - baseline);
+    }
+
+    /** @param {ParentNode} row @param {string} key @returns {Element | null} */
+    function bubbleOf(row, key) {
+        console.assert(row !== null && typeof row.querySelectorAll === 'function', 'bubbleOf: row must be a ParentNode');
+        console.assert(typeof key === 'string', 'bubbleOf: key must be a string');
+        return [...row.querySelectorAll(BUBBLE_TEXT_SEL)].find(t => expansionKey(t) === key) ?? null;
+    }
+
+    /** @param {ParentNode} el @param {ReadingAnchor} anchor @returns {Element | null} */
+    function bubbleOfAnchor(el, anchor) {
+        console.assert(el !== null && anchor !== null && typeof anchor.runId === 'string', 'bubbleOfAnchor: el and anchor required');
+        const row = rowById(el, anchor.runId);
+        return row ? bubbleOf(row, anchor.key) : null;
+    }
+
+    /** @param {Element} el @returns {ReadingRange | null} */
+    function rangeAddressOf(el) {
+        console.assert(el instanceof Element, 'rangeAddressOf: el must be an Element');
+        const sel = document.getSelection();
+        if (!sel || sel.isCollapsed || !el.contains(sel.anchorNode)) return null;
+        return { start: readingEnd(sel.anchorNode, sel.anchorOffset), end: readingEnd(sel.focusNode, sel.focusOffset) };
+    }
+
+    /** @param {Node | null} node @param {number} offset @returns {ReadingEnd | null} */
+    function readingEnd(node, offset) {
+        console.assert(Number.isInteger(offset) && offset >= 0, 'readingEnd: offset must be a non-negative integer');
+        const bubble = bubbleOfNode(node);
+        const text = bubble?.firstChild;
+        const runId = rowKeyOf(bubble);
+        if (!bubble || !runId || !(text instanceof Text)) return null;
+        console.assert(node !== text || offset <= text.length, 'readingEnd: offset exceeds text length');
+        const edge = offset > 0 ? text.length : 0;
+        return { runId, key: expansionKey(bubble), offset: node === text ? offset : edge };
+    }
+
+    /** @param {ParentNode} el @param {ReadingEnd | null} end @returns {Range | null} */
+    function rangeFromAnchor(el, end) {
+        if (!end) return null;
+        console.assert(Number.isInteger(end.offset) && end.offset >= 0, 'rangeFromAnchor: offset must be a non-negative integer');
+        const row = rowById(el, end.runId);
+        const text = row ? bubbleOf(row, end.key)?.firstChild : null;
+        if (!(text instanceof Text) || text.length < end.offset) return null;
+        return collapsedRange(text, end.offset);
+    }
+
+    /** @param {Text} text @param {number} offset @returns {Range} */
+    function collapsedRange(text, offset) {
+        console.assert(text instanceof Text, 'collapsedRange: text must be a Text node');
+        console.assert(Number.isInteger(offset) && offset >= 0 && offset <= text.length, 'collapsedRange: offset out of bounds');
+        const range = document.createRange();
+        range.setStart(text, offset);
+        range.setEnd(text, offset);
+        return range;
+    }
+
+    /** @returns {Selection} */
+    function requireSelection() {
+        const sel = document.getSelection();
+        if (!sel) throw new Error('bubble: document.getSelection() unavailable');
+        return sel;
+    }
+
+    /** @param {Range} range @returns {string} */
+    function applySelection(range) {
+        console.assert(range instanceof Range, 'applySelection: range must be a Range');
+        const sel = requireSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return sel.toString();
+    }
+
+    /** @param {ParentNode} el @param {ReadingRange | null} saved */
+    function restoreRange(el, saved) {
+        console.assert(el !== null && typeof el.querySelector === 'function', 'restoreRange: el must be a ParentNode');
+        if (!saved) return;
+        const a = rangeFromAnchor(el, saved.start);
+        const b = rangeFromAnchor(el, saved.end);
+        const range = a && b ? spanOf(a, b) : (a ?? b);
+        if (range) applySelection(range);
+    }
+
+    /** @param {Range} a @param {Range} b @returns {boolean} */
+    function isOrderedBefore(a, b) {
+        console.assert(a instanceof Range && b instanceof Range, 'isOrderedBefore: both endpoints must be Ranges');
+        if (a.startContainer === b.startContainer) return a.startOffset <= b.startOffset;
+        return Boolean(a.startContainer.compareDocumentPosition(b.startContainer) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }
+
+    /** @param {Range} a @param {Range} b @returns {Range} */
+    function spanOf(a, b) {
+        console.assert(a instanceof Range && b instanceof Range, 'spanOf: both endpoints must be Ranges');
+        const [first, second] = isOrderedBefore(a, b) ? [a, b] : [b, a];
+        const range = document.createRange();
+        range.setStart(first.startContainer, first.startOffset);
+        range.setEnd(second.startContainer, second.startOffset);
+        return range;
+    }
+
+    /** @param {Element} el @returns {ReadingFocus | null} */
+    function focusAddressOf(el) {
+        console.assert(el instanceof Element, 'focusAddressOf: el must be an Element');
+        const active = document.activeElement;
+        if (!active || !el.contains(active) || active.classList.length === 0) return null;
+        const selector = [...active.classList].map(c => `.${CSS.escape(c)}`).join('');
+        return { runId: rowKeyOf(active), selector, key: bubbleKeyOf(active) };
+    }
+
+    /** @param {Element} el @returns {string | null} */
+    function bubbleKeyOf(el) {
+        console.assert(el instanceof Element, 'bubbleKeyOf: el must be an Element');
+        const text = el.closest(BUBBLE_SEL)?.querySelector(BUBBLE_TEXT_SEL);
+        return text ? expansionKey(text) : null;
+    }
+
+    /** @param {ParentNode} el @param {ReadingFocus} saved @returns {HTMLElement | null} */
+    function focusTargetOf(el, saved) {
+        console.assert(saved !== null && saved.selector.length > 0, 'focusTargetOf: saved focus must carry a non-empty selector');
+        const row = saved.runId ? rowById(el, saved.runId) : el;
+        if (!row) return null;
+        const hits = [...row.querySelectorAll(saved.selector)].filter(b => bubbleKeyOf(b) === saved.key);
+        const [only] = hits;
+        return hits.length === UNIQUE_FOCUS_MATCH_COUNT && only instanceof HTMLElement ? only : null;
+    }
+
+    /** @param {ParentNode} el @param {ReadingFocus | null} saved */
+    function restoreFocus(el, saved) {
+        if (!saved) return;
+        focusTargetOf(el, saved)?.focus(PRESERVE_SCROLL_FOCUS_OPTIONS);
+    }
+
     // ── Sanity checks (flip ISOLATED_RUN=true to run in DevTools) ────────────
+    const LAYOUT_BUBBLE_CHECKS = Object.freeze([checkLineGate, checkDoorOpens, checkCopyTap, checkSnapshotMemory, checkReadingMemory, checkSelectionInk]);
+
     function runBubbleSanityChecks() {
         checkBubbleHtmlShape();
+        checkExportSurface();
         if (!layoutWorks()) {
             console.log('Bubble checks: markup verified; gate/door/memory checks skipped — no layout engine (jsdom).');
             return;
         }
-        checkLineGate();
-        checkDoorOpens();
-        checkCopyTap();
-        checkSnapshotMemory();
+        for (const check of LAYOUT_BUBBLE_CHECKS) check();
         console.log('All bubble sanity checks passed.');
+    }
+
+    function checkExportSurface() {
+        const api = /** @type {Window & { OpenLoopBubble?: Record<string, unknown> }} */ (/** @type {unknown} */ (window)).OpenLoopBubble;
+        if (!api) throw new Error('exports: window.OpenLoopBubble is missing');
+        const names = Object.keys(api).sort();
+        const sameNames = names.length === PUBLIC_BUBBLE.length && names.every((name, i) => name === PUBLIC_BUBBLE[i]);
+        console.assert(Object.isFrozen(api) && sameNames,
+            'exports: frozen, and exactly the names both pages draw — a new one is spelled here, a dead one goes private');
+        console.log(`OK: export surface (frozen · ${names.length} names · private by default)`);
     }
 
     // scrollHeight is 0 for everything without a layout engine (jsdom) — the gate/door/memory checks are meaningless there; skip, don't fake (same convention as graph.js's fadeDisplay probe).
@@ -228,10 +482,10 @@
         return works;
     }
 
-    // Focus must work inside the probe, so no visibility:hidden — fixed at the viewport corner instead (checks are a DevTools-only flash).
+    // Focus must work inside the probe, so no visibility:hidden — fixed at the viewport corner instead (checks are a DevTools-only flash), and above whatever the page has open: a check never depends on the door's leftovers.
     function probeHost() {
         const host = document.createElement('div');
-        host.style.cssText = 'width:360px;position:fixed;top:0;left:0';
+        host.style.cssText = 'width:360px;position:fixed;top:0;left:0;z-index:9999';
         document.body.appendChild(host);
         return host;
     }
@@ -361,24 +615,232 @@
         console.log('OK: expansion memory across re-renders');
     }
 
-    window.OpenLoopBubble = {
-        FREE_LINES: FREE_LINES,
-        CLAMP_LINES: CLAMP_LINES,
-        bubbleHtml: bubbleHtml,
-        lineHeightOf: lineHeightOf,
-        linesOf: linesOf,
-        freeLinesOf: freeLinesOf,
-        isOverLimit: isOverLimit,
-        gateBubbles: gateBubbles,
-        bindExpand: bindExpand,
-        bindCopy: bindCopy,
-        copyText: copyText,
-        snapshotExpansion: snapshotExpansion,
-        restoreExpansion: restoreExpansion,
-        expansionKey: expansionKey,
-        layoutWorks: layoutWorks,
-        runBubbleSanityChecks: runBubbleSanityChecks
-    };
+    // MARK: Reading stillness checks
+    const READING_THREAD_ID = 'thread-messages';
+    const READING_THREAD_SEL = `#${READING_THREAD_ID}`;
+    const READING_HOST_HEIGHT_PX = 96;
+    const READING_ANCHOR_TOLERANCE_PX = 1;
+    const READING_PROBE_ROW_LEAD = 'r0';
+    const READING_PROBE_ROW_FIRST = 'r1';
+    const READING_PROBE_ROW_TARGET = 'r2';
+    const READING_PROBE_LEAD_LINES = 9;
+    const READING_PROBE_FIRST_LINES = 4;
+    const READING_PROBE_FOLDED_LINES = 20;
+    const READING_PROBE_TARGET_TEXT = 'the reader is here';
+    const READING_PROBE_EDITED_TEXT = 'the text was edited';
+    const READING_PROBE_SELECT_START = 0;
+    const READING_PROBE_SELECT_END = 9;
+    const READING_PROBE_SCROLL_SELECTED_PX = 40;
+    const READING_PROBE_SCROLL_TOPMOST_PX = 30;
+    const SELECTION_WASH_COLOR = 'rgba(52, 199, 89, 0.28)';
+    const SELECTION_PROBE_TEXT = 'ink';
+    const SELECTION_PSEUDO = '::selection';
+    const READING_PROBES = Object.freeze([
+        assertReadingHolds, assertReadingAnchorsTopmost, assertEditedDrops, assertSplicedDrops, assertReadingFocus
+    ]);
+
+    /** @param {ParentNode} root @param {string} sel @returns {HTMLElement} */
+    function probeEl(root, sel) {
+        console.assert(typeof sel === 'string' && sel.length > 0, 'probeEl: sel must be non-empty');
+        const hit = root.querySelector(sel);
+        if (!(hit instanceof HTMLElement)) throw new Error(`bubble probe missing ${sel}`);
+        return hit;
+    }
+
+    /** @param {string} id @param {string} text @returns {string} */
+    function readingRow(id, text) {
+        console.assert(id.length > 0, 'readingRow: id must be non-empty');
+        return `<div class="run-log" data-run-id="${id}">${bubbleHtml('output', text)}</div>`;
+    }
+
+    /** @param {string} [targetText] @returns {string} */
+    function readingRows(targetText = READING_PROBE_TARGET_TEXT) {
+        return [
+            readingRow(READING_PROBE_ROW_FIRST, linesText(READING_PROBE_FIRST_LINES)),
+            readingRow(READING_PROBE_ROW_TARGET, targetText),
+        ].join('');
+    }
+
+    /** @returns {string} */
+    function readingRowsGrown() {
+        return [
+            readingRow(READING_PROBE_ROW_LEAD, linesText(READING_PROBE_LEAD_LINES)),
+            readingRows(),
+        ].join('');
+    }
+
+    /** @returns {string} */
+    function readingHost() {
+        return `
+            <div class="detail-panel-body" style="height:${READING_HOST_HEIGHT_PX}px;overflow:auto">
+                <div id="${READING_THREAD_ID}">${readingRows()}</div>
+            </div>`;
+    }
+
+    /** @param {Element} el @param {string} html @param {ReadingSnap} snap */
+    function repaint(el, html, snap) {
+        console.assert(el instanceof Element && typeof html === 'string', 'repaint: el and html required');
+        el.innerHTML = html;
+        gateBubbles(el);
+        restoreReading(el, snap);
+    }
+
+    /** @param {ParentNode} el @param {string} runId @param {number} from @param {number} to @returns {string} */
+    function selectWithin(el, runId, from, to) {
+        const text = readingTextNode(el, runId);
+        console.assert(from >= 0 && to >= from && to <= text.length, 'selectWithin: range bounds invalid');
+        const range = document.createRange();
+        range.setStart(text, from);
+        range.setEnd(text, to);
+        return applySelection(range);
+    }
+
+    /** @param {ParentNode} el @param {string} runId @returns {Text} */
+    function readingTextNode(el, runId) {
+        const text = rowById(el, runId)?.querySelector(BUBBLE_TEXT_SEL)?.firstChild;
+        if (!(text instanceof Text)) throw new Error(`bubble probe: row ${runId} carries no childless text node`);
+        return text;
+    }
+
+    /** @param {ReadingSnap} snap @param {ParentNode} el @returns {number | null} */
+    function anchorDelta(snap, el) {
+        const bubble = snap.anchor ? bubbleOfAnchor(el, snap.anchor) : null;
+        return bubble ? bubble.getBoundingClientRect().top - snap.body.getBoundingClientRect().top : null;
+    }
+
+    function checkReadingMemory() {
+        const host = probeHost();
+        host.innerHTML = readingHost();
+        for (const probe of READING_PROBES) probe(host);
+        releaseReadingProbe(host);
+        console.log("OK: the reader's place across a rewrite (Range · row anchor · focus)");
+    }
+
+    /** @param {Element} host */
+    function releaseReadingProbe(host) {
+        requireSelection().removeAllRanges();
+        host.remove();
+    }
+
+    /** @param {Element} host */
+    function assertReadingHolds(host) {
+        const el = probeEl(host, READING_THREAD_SEL);
+        const words = selectWithin(el, READING_PROBE_ROW_TARGET, READING_PROBE_SELECT_START, READING_PROBE_SELECT_END);
+        probeEl(host, SCROLL_BODY_SEL).scrollTop = READING_PROBE_SCROLL_SELECTED_PX;
+        const snap = snapshotReading(el);
+        const was = anchorDelta(snap, el);
+        repaint(el, readingRowsGrown(), snap);
+        assertSelectionIs(words);
+        assertAnchorHeld(snap, el, was, 'the same words stay under the eye');
+    }
+
+    /** @param {string} words */
+    function assertSelectionIs(words) {
+        console.assert(words.length > 0, 'assertSelectionIs: expected words must be non-empty');
+        console.assert(requireSelection().toString() === words,
+            'reading: the highlight survives the rewrite, word for word');
+    }
+
+    /** @param {ReadingSnap} snap @param {ParentNode} el @param {number | null} was @param {string} what */
+    function assertAnchorHeld(snap, el, was, what) {
+        const now = anchorDelta(snap, el);
+        console.assert(now !== null && was !== null && Math.abs(now - was) < READING_ANCHOR_TOLERANCE_PX,
+            `reading: the anchor keeps its distance from the body's top edge — ${what}`);
+    }
+
+    /** @param {Element} host */
+    function assertReadingAnchorsTopmost(host) {
+        const el = topmostReadingProbe(host);
+        const snap = snapshotReading(el);
+        console.assert(snap.anchor?.runId === READING_PROBE_ROW_FIRST,
+            'reading: with nothing selected, the topmost bubble under the eye is the anchor');
+        const was = anchorDelta(snap, el);
+        repaint(el, readingRowsGrown(), snap);
+        assertAnchorHeld(snap, el, was, 'an unselected reading keeps its place');
+    }
+
+    /** @param {Element} host @returns {HTMLElement} */
+    function topmostReadingProbe(host) {
+        const el = probeEl(host, READING_THREAD_SEL);
+        el.innerHTML = readingRows();
+        requireSelection().removeAllRanges();
+        probeEl(host, SCROLL_BODY_SEL).scrollTop = READING_PROBE_SCROLL_TOPMOST_PX;
+        return el;
+    }
+
+    /** @param {Element} host */
+    function assertEditedDrops(host) {
+        const el = probeEl(host, READING_THREAD_SEL);
+        el.innerHTML = readingRows();
+        selectWithin(el, READING_PROBE_ROW_TARGET, READING_PROBE_SELECT_START, READING_PROBE_SELECT_END);
+        const snap = snapshotReading(el);
+        el.innerHTML = readingRows(READING_PROBE_EDITED_TEXT);
+        restoreReading(el, snap);
+        console.assert(requireSelection().toString() === '', 'reading: an edited bubble drops the highlight — never a misplaced one');
+    }
+
+    /** @param {Element} host */
+    function assertSplicedDrops(host) {
+        const el = probeEl(host, READING_THREAD_SEL);
+        el.innerHTML = readingRows();
+        selectWithin(el, READING_PROBE_ROW_TARGET, READING_PROBE_SELECT_START, READING_PROBE_SELECT_END);
+        const snap = snapshotReading(el);
+        el.innerHTML = readingRow(READING_PROBE_ROW_FIRST, linesText(READING_PROBE_FIRST_LINES));
+        restoreReading(el, snap);
+        console.assert(requireSelection().toString() === '',
+            'reading: a deleted row drops the highlight — nothing to restore to');
+    }
+
+    /** @param {Element} host */
+    function assertReadingFocus(host) {
+        const el = foldedReadingProbe(host);
+        const door = probeEl(el, EXPAND_BTN_SEL);
+        door.focus();
+        const snap = snapshotReading(el);
+        repaint(el, readingRow(READING_PROBE_ROW_FIRST, linesText(READING_PROBE_FOLDED_LINES)), snap);
+        const active = document.activeElement;
+        console.assert(active !== door && Boolean(active?.classList.contains(EXPAND_BTN_CLASS)),
+            'reading: focus returns to the same seat in the same bubble — the same injury, another sense');
+    }
+
+    /** @param {Element} host @returns {HTMLElement} */
+    function foldedReadingProbe(host) {
+        const el = probeEl(host, READING_THREAD_SEL);
+        el.innerHTML = readingRow(READING_PROBE_ROW_FIRST, linesText(READING_PROBE_FOLDED_LINES));
+        gateBubbles(el);
+        return el;
+    }
+
+    function checkSelectionInk() {
+        const host = probeHost();
+        host.innerHTML = bubbleHtml('output', SELECTION_PROBE_TEXT);
+        const ink = getComputedStyle(host, SELECTION_PSEUDO);
+        const wordInk = getComputedStyle(probeEl(host, BUBBLE_TEXT_SEL)).color;
+        assertSelectionInk(ink, wordInk);
+        host.remove();
+        console.log('OK: selection ink (brand green behind unchanged words)');
+    }
+
+    /** @param {CSSStyleDeclaration} ink @param {string} wordInk */
+    function assertSelectionInk(ink, wordInk) {
+        console.assert(ink.backgroundColor === SELECTION_WASH_COLOR,
+            'selection: the wash is the brand green at 0.28 — one rule, in panel.css');
+        console.assert(ink.color === wordInk, 'selection: the words keep their own ink — a pale wash with dark ink changes the words');
+    }
+
+    window.OpenLoopBubble = Object.freeze({
+        bubbleHtml,
+        gateBubbles,
+        bindExpand,
+        bindCopy,
+        copyText,
+        snapshotExpansion,
+        restoreExpansion,
+        layoutWorks,
+        runBubbleSanityChecks,
+        snapshotReading,
+        restoreReading
+    });
 
     if (ISOLATED_RUN) runBubbleSanityChecks();
 })();

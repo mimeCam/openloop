@@ -15,7 +15,7 @@
     <link rel="stylesheet" href="button.css">
     <link rel="stylesheet" href="header.css">
     <link rel="stylesheet" href="viewswitch.css">
-    <!-- the view's one face — the tokens are scoped to .ntf-room (worn by <body> here, by the all-in-one page's pane there) -->
+    <!-- the view's one face — the tokens are scoped to .ntf-room (worn by <body>) -->
     <link rel="stylesheet" href="notifications.css">
 </head>
 <body class="ntf-room">
@@ -29,7 +29,7 @@
         <div class="hdr-center">
             <nav class="view-switch" aria-label="Views">
                 <a class="btn" data-view="ideas" href="ideas.html">Ideas</a>
-                <a class="btn" data-view="index" href="index.html">Projects</a>
+                <a class="btn" data-view="index" href=".">Projects</a>
                 <a class="btn" data-view="notifications" href="notifications.html" aria-current="page">Notifications<span class="vs-count" hidden aria-hidden="true"></span></a>
             </nav>
         </div>
@@ -66,8 +66,8 @@
                     <path d="m22 10-7.5 7.5L13 16" />
                 </svg>
             </button>
-            <button id="search-toggle" class="btn search-toggle" type="button" data-size="sm"
-                aria-label="Search notifications" aria-expanded="false" aria-controls="filter-bar">
+            <button id="search-toggle" class="btn" type="button" data-size="sm" data-ext-toggle
+                aria-label="Search notifications" aria-expanded="false" aria-controls="ntf-ext">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
                     stroke="currentColor" stroke-width="2" stroke-linecap="round"
                     stroke-linejoin="round" aria-hidden="true">
@@ -81,30 +81,32 @@
             </button>
         </div>
     </header>
-    <!-- one stage, one inset: the deck and the list keep no horizontal measure of their own (the all-in-one page's pane wears this same wrapper) -->
-    <div class="ntf-stage">
-        <!-- TODO: facet chips (Unread / Failed / kind) row between input and status -->
-        <div id="filter-bar" class="filter-bar">
-            <div class="filter-wrap">
-                <svg class="filter-glyph" viewBox="0 0 24 24" width="14" height="14"
-                    fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="11" cy="11" r="8" />
-                    <path d="m21 21-4.3-4.3" />
-                </svg>
-                <input
-                    id="filter-input"
-                    class="field"
-                    type="search"
-                    placeholder="Filter by workflow, path or ask…"
-                    aria-label="Filter notifications"
-                    autocomplete="off"
-                    spellcheck="false"
-                >
-                <span class="filter-kbd" aria-hidden="true">/</span>
-                <button id="filter-x" class="filter-x" type="button" aria-label="Clear filter">✕</button>
+    <!-- one stage, one inset: the deck and the list keep no horizontal measure of their own -->
+    <div class="ntf-stage room-dark">
+        <div class="hdr-ext" id="ntf-ext" role="region" aria-label="Search notifications">
+            <!-- TODO: facet chips (Unread / Failed / kind) row between input and status -->
+            <div id="filter-bar" class="filter-bar">
+                <div class="filter-wrap">
+                    <svg class="filter-glyph" viewBox="0 0 24 24" width="14" height="14"
+                        fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="8" />
+                        <path d="m21 21-4.3-4.3" />
+                    </svg>
+                    <input
+                        id="filter-input"
+                        class="field"
+                        type="search"
+                        placeholder="Filter by workflow, path or ask…"
+                        aria-label="Filter notifications"
+                        autocomplete="off"
+                        spellcheck="false"
+                    >
+                    <span class="filter-kbd" aria-hidden="true">/</span>
+                    <button id="filter-x" class="filter-x" type="button" aria-label="Clear filter">✕</button>
+                </div>
+                <div id="filter-status" class="filter-status" hidden></div>
             </div>
-            <div id="filter-status" class="filter-status" hidden></div>
         </div>
         <!-- SR announcements live outside #list — it is innerHTML-wiped every render -->
         <span id="filter-live" class="sr-only" role="status" aria-live="polite"></span>

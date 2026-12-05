@@ -1,0 +1,27 @@
+{
+  "created_at" : 817897963.3014485,
+  "last_executed_at" : 818137944.9427058,
+  "mini_subtasks" : [
+    {
+      "id" : "E19003DF-7500-4869-B598-99C3A745102F",
+      "output" : "Done — Sources/api/Public/ideas.js preserves horizontal track scroll across background refreshes, centering the active seat only on initial open and width resizes.\n↳ Commit the ideas page scroll fix, run repo gates, and verify on mobile — otherwise it stays unshipped and untested on phones.\nRemaining:\n- Commit ideas.js; run scripts/agent/_check_staged.sh, _check_js.sh, _check_css.sh, _check_live.sh.\n- Run 375-500 px mobile QA.\n- Fix withPaintedQueue/checkCountdownWiring detached-track bug.",
+      "result" : "ok",
+      "task" : "Prevent automatic background updates on the ideas page from scrolling the horizontal ideas view back to the current item, preserving the reader's scroll position across refreshes. Limit automatic scrolling to the current item to when the page first opens rather than during background data checks, so mobile users can browse and read ideas without interruption."
+    },
+    {
+      "id" : "583D000B-D75E-4B62-BE39-00617B24F4CE",
+      "output" : "Done — ideas page built-in checks, cleanup, and mobile scroll-anchor checks passed.\n↳ Extend small-phone check fixes and mobile emulation to the other pages — narrow phones still fail on home and notifications doors and live gates miss them.\nRemaining:\n- Run git diff, _check_staged.sh, and full _check_live.sh from a git checkout.\n- Fix <=360px checks in app.js and runtimer.js; add mobile pass to _check_live.sh.\n- Check mid-track anchor on real iOS Safari; get owner sign-off on anchor rules.",
+      "result" : "ok",
+      "task" : "Fix the remaining issue in the ideas page's built-in checks and confirm that all quality checks pass. Verify on mobile-sized screens that readers can scroll and read the horizontal ideas list without background refreshes jumping their place, then finalize the update."
+    },
+    {
+      "id" : "7BDC909F-F500-419E-9B42-6E36765E6CDC",
+      "output" : "Done — the ideas page scroll fix is committed and ships, with every repository gate green on a clean checkout.\n↳ Decide the deleted .openloop guides (AGENTS.md, inplace-sanity-testing-howto.md) — the project's own rules could ride a commit or vanish.\nRemaining: ISOLATED_RUN unpinned at ideas.js:1297; _verify_system.sh exits 1 (libpython3-dev, libz3-dev missing); trackLane implicit-any reads and the untested no-heir branch; settleLane focus blur and far-end shrink-at-max carried.",
+      "result" : "ok",
+      "task" : "Run the full repository quality checks against a clean checkout and commit the ideas page scroll fix so it ships, fixing anything the checks surface. Keep the change limited to preserving the reader's place on the ideas page across background refreshes."
+    }
+  ],
+  "state" : "idle",
+  "text" : "Horizontal cell view s (ideas) auto scroll to current - on mobile with limited screen this prevents reading ideas ion ideas.html. I think this happens due to auto-update timer. The update shall be for daya source check,not resetting user's state (like scrolled offset or text being edited in the text field)",
+  "workflow_id" : "api-work"
+}

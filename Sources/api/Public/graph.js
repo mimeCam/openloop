@@ -11,7 +11,31 @@
     let nameOriginal = '';
     let promptEditing = false;
     let summaryEditing = false;
-    let panelStatus = '';
+    /** @typedef {'required' | 'optional'} FieldPresence */
+    /** @typedef {'preserve' | 'reset'} PanelScrollPolicy */
+    const FIELD_PRESENCE = Object.freeze({
+        REQUIRED: /** @type {FieldPresence} */ ('required'),
+        OPTIONAL: /** @type {FieldPresence} */ ('optional'),
+    });
+    const PANEL_SCROLL_POLICY = Object.freeze({
+        PRESERVE: /** @type {PanelScrollPolicy} */ ('preserve'),
+        RESET: /** @type {PanelScrollPolicy} */ ('reset'),
+    });
+    const PANEL_EL_ID = 'detail-panel';
+    const PANEL_INNER_ID = 'detail-panel-inner';
+    const THREAD_MESSAGES_ID = 'thread-messages';
+    const GRAPH_CANVAS_ID = 'graph-canvas';
+    const MCP_INPUT_ID = 'mcp-input';
+    const MCP_AUTH_INPUT_ID = 'mcp-auth-input';
+    const NAME_INPUT_ID = 'name-input';
+    const PANEL_BODY_SEL = '.detail-panel-body';
+    const PANEL_TITLE_SEL = '.detail-panel-title';
+    const PERSONA_PICK_SEL = '.persona-pick';
+    const NODES_BODY_SEL = '#nodes-body';
+    const PANEL_OPEN_CLASS = 'open';
+    const CANVAS_PANEL_OPEN_CLASS = 'panel-open';
+    const PERSONA_SELECTED_CLASS = 'selected';
+    /** @type {{ id: string, html: string } | null} */ let panelMemo = null;
     let logsJson = '';
     let runsCache = [];
     let focusedRunId = null;
@@ -50,7 +74,7 @@
     /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number }} RunTimerKit */
     const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
     if (!runTimerKit) throw new Error('graph: runtimer.js failed to load — the run timer is required wiring, not an optional skin');
-    /** @typedef {{ run: Function, checkViewport: Function, mode: Function, faceProps: Function, mustFind: Function, FACE_KEBABS: string[], FACE_PROPS: string[] }} SanityKit */
+    /** @typedef {{ run: Function, checkViewport: Function, mode: () => 'phone' | 'desktop', faceProps: Function, mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, FACE_KEBABS: string[], FACE_PROPS: string[] }} SanityKit */
     const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
     if (!sanityKit) throw new Error('graph: sanity.js failed to load — the mirror is required wiring, not an optional skin');
     const chipTitle = `Auto-refresh every ${POLL_SECONDS}s`;
@@ -232,20 +256,92 @@
         countdownChip.reset();
     }
 
+    /** @param {string} id @returns {HTMLElement} */
+    function requireEl(id) {
+        console.assert(typeof id === 'string' && id.length > 0, 'requireEl: id must be a non-empty string');
+        const el = $(id);
+        if (!(el instanceof HTMLElement)) {
+            console.assert(false, `graph: #${id} missing`);
+            throw new Error(`graph: #${id} missing`);
+        }
+        return el;
+    }
+
+    /** @param {HTMLElement} inner @param {string} selector @returns {HTMLElement} */
+    function requireInside(inner, selector) {
+        console.assert(inner instanceof HTMLElement, 'requireInside: inner must be an HTMLElement');
+        console.assert(typeof selector === 'string' && selector.length > 0, 'requireInside: selector must be non-empty');
+        const el = inner.querySelector(selector);
+        if (!(el instanceof HTMLElement)) {
+            console.assert(false, `graph: ${selector} missing inside panel`);
+            throw new Error(`graph: ${selector} missing inside panel`);
+        }
+        return el;
+    }
+
+    function clearPanelMemo() {
+        panelMemo = null;
+    }
+
+    /** @param {any} n @returns {string} */
+    function syncPanelMemo(n) {
+        if (!n || typeof n.id !== 'string' || n.id.length === 0) {
+            console.assert(false, 'graph: syncPanelMemo requires a node with a string id');
+            throw new Error('graph: syncPanelMemo requires a node with a string id');
+        }
+        const html = panelHtml(n);
+        console.assert(typeof html === 'string' && html.length > 0, 'syncPanelMemo: panelHtml returned empty markup');
+        panelMemo = { id: n.id, html };
+        return html;
+    }
+
+    /** @param {any} n @returns {boolean} */
+    function isSamePanelNode(n) {
+        console.assert(Boolean(n) && typeof n.id === 'string' && n.id.length > 0, 'isSamePanelNode: node id required');
+        return panelMemo !== null && panelMemo.id === n.id;
+    }
+
+    /** @param {any} n @returns {boolean} */
+    function isPanelUnchanged(n) {
+        console.assert(Boolean(n) && typeof n.id === 'string' && n.id.length > 0, 'isPanelUnchanged: node id required');
+        return panelMemo !== null && panelMemo.id === n.id && panelHtml(n) === panelMemo.html;
+    }
+
+    /** @param {string} id @param {FieldPresence} presence @returns {HTMLInputElement | HTMLTextAreaElement | null} */
+    function resolveFieldEl(id, presence) {
+        console.assert(presence === FIELD_PRESENCE.REQUIRED || presence === FIELD_PRESENCE.OPTIONAL, `resolveFieldEl: invalid presence ${presence}`);
+        const el = $(id);
+        if (el === null && presence === FIELD_PRESENCE.OPTIONAL) return null;
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return el;
+        console.assert(false, `graph: #${id} missing or not a text field`);
+        throw new Error(`graph: #${id} missing or not a text field`);
+    }
+
+    /** @param {string} id @param {string} original @param {FieldPresence} presence @returns {boolean} */
+    function fieldChanged(id, original, presence) {
+        console.assert(typeof id === 'string' && id.length > 0, 'fieldChanged: id must be non-empty');
+        console.assert(typeof original === 'string', 'fieldChanged: original must be a string');
+        const el = resolveFieldEl(id, presence);
+        return el !== null && el.value.trim() !== original;
+    }
+
+    /** @returns {boolean} */
+    function hasUnsavedPanelDraft() {
+        console.assert(panelMemo !== null, 'hasUnsavedPanelDraft: requires an open panel');
+        return fieldChanged(MCP_INPUT_ID, mcpOriginal, FIELD_PRESENCE.REQUIRED)
+            || fieldChanged(MCP_AUTH_INPUT_ID, mcpAuthOriginal, FIELD_PRESENCE.OPTIONAL)
+            || fieldChanged(NAME_INPUT_ID, nameOriginal, FIELD_PRESENCE.REQUIRED);
+    }
+
     function refreshPanel() {
         if (!selectedId) return;
+        console.assert(Array.isArray(nodes), 'refreshPanel: nodes must be an array');
         const n = nodes.find(x => x.id === selectedId);
-        if (!n) return closePanel();
-        if (focusedRunId) return loadLogs(selectedId);
+        if (!n) { closePanel(); return; }
+        if (focusedRunId) { void loadLogs(selectedId); return; }
         if (promptEditing || summaryEditing) return;
-        if (n.status === panelStatus) return loadLogs(selectedId);
-        const input = $('mcp-input');
-        if (input && input.value.trim() !== mcpOriginal) return;
-        const authInput = $('mcp-auth-input');
-        if (authInput && authInput.value.trim() !== mcpAuthOriginal) return;
-        const nameInput = $('name-input');
-        if (nameInput && nameInput.value.trim() !== nameOriginal) return;
-        openPanel(n);
+        if (isPanelUnchanged(n)) { void loadLogs(selectedId); return; }
+        if (panelMemo === null || !hasUnsavedPanelDraft()) openPanel(n);
     }
 
     // A wider panel can free a folded text; a narrower one folds a free
@@ -993,22 +1089,45 @@
         await fetchJson(url, opts);
     }
 
-    function openPanel(n) {
-        if (!n) return;
+    function resetPanelState() {
         disarmDelete(); // a re-render silently disarms a pending confirm — always the safe direction
         focusedRunId = null;
         logsJson = ''; // innerHTML rebuild wipes #runs-list — the cache guard in loadLogs must not skip the re-render
         runSummaryEditing = false;
         promptEditing = false;
         summaryEditing = false;
-        panelStatus = n.status;
-        const inner = $('detail-panel-inner');
+    }
+
+    /** @param {HTMLElement} inner @param {PanelScrollPolicy} scrollPolicy @returns {number} */
+    function readPanelScroll(inner, scrollPolicy) {
+        console.assert(inner instanceof HTMLElement, 'readPanelScroll: inner must be an HTMLElement');
+        switch (scrollPolicy) {
+            case PANEL_SCROLL_POLICY.PRESERVE: return requireInside(inner, PANEL_BODY_SEL).scrollTop;
+            case PANEL_SCROLL_POLICY.RESET: return 0;
+        }
+        console.assert(false, `readPanelScroll: unexpected scrollPolicy ${scrollPolicy}`);
+        throw new Error(`graph: unexpected scrollPolicy ${scrollPolicy}`);
+    }
+
+    /** @param {HTMLElement} inner @param {string} html @param {PanelScrollPolicy} scrollPolicy */
+    function paintPanelDom(inner, html, scrollPolicy) {
+        console.assert(typeof html === 'string' && html.length > 0, 'paintPanelDom: html must be non-empty');
+        const prev = readPanelScroll(inner, scrollPolicy);
         const snap = OpenLoopBubble.snapshotExpansion(inner);
-        inner.innerHTML = panelHtml(n);
+        inner.innerHTML = html;
         OpenLoopBubble.restoreExpansion(inner, snap);
         OpenLoopBubble.gateBubbles(inner);
-        $('detail-panel').classList.add('open');
-        $('graph-canvas').classList.add('panel-open');
+        if (prev > 0) requireInside(inner, PANEL_BODY_SEL).scrollTop = prev;
+    }
+
+    /** @param {any} n */
+    function openPanel(n) {
+        if (!n) return;
+        const scrollPolicy = isSamePanelNode(n) ? PANEL_SCROLL_POLICY.PRESERVE : PANEL_SCROLL_POLICY.RESET;
+        resetPanelState();
+        paintPanelDom(requireEl(PANEL_INNER_ID), syncPanelMemo(n), scrollPolicy);
+        requireEl(PANEL_EL_ID).classList.add(PANEL_OPEN_CLASS);
+        requireEl(GRAPH_CANVAS_ID).classList.add(CANVAS_PANEL_OPEN_CLASS);
         bindPanelControls(n);
     }
 
@@ -1092,11 +1211,21 @@
         await savePersonas(nodeId, n.personas);
     }
 
+    /** @param {Element} el @param {Set<string>} assigned */
+    function togglePersonaPick(el, assigned) {
+        if (!(el instanceof HTMLElement) || !el.dataset.personaId) {
+            console.assert(false, 'graph: .persona-pick missing data-persona-id');
+            throw new Error('graph: .persona-pick missing data-persona-id');
+        }
+        el.classList.toggle(PERSONA_SELECTED_CLASS, assigned.has(el.dataset.personaId));
+    }
+
+    /** @param {any} n */
     function syncPersonaUI(n) {
-        const assigned = new Set(n.personas || []);
-        $('detail-panel-inner').querySelectorAll('.persona-pick').forEach(el => {
-            el.classList.toggle('selected', assigned.has(el.dataset.personaId));
-        });
+        console.assert(Array.isArray(n.personas), 'syncPersonaUI: n.personas must be an array');
+        const assigned = new Set(n.personas);
+        requireEl(PANEL_INNER_ID).querySelectorAll(PERSONA_PICK_SEL).forEach(el => togglePersonaPick(el, assigned));
+        syncPanelMemo(n);
         render();
     }
 
@@ -1108,9 +1237,11 @@
         await saveAssigned(n.id, next);
     }
 
+    /** @param {any} n */
     function syncAssignUI(n) {
-        const body = $('detail-panel-inner').querySelector('#nodes-body');
-        if (body) body.innerHTML = nodesBodyHtml(n);
+        console.assert(Boolean(n) && typeof n.id === 'string' && n.id.length > 0, 'syncAssignUI: node id required');
+        requireInside(requireEl(PANEL_INNER_ID), NODES_BODY_SEL).innerHTML = nodesBodyHtml(n);
+        syncPanelMemo(n);
     }
 
     async function saveAssigned(nodeId, ids) {
@@ -1292,7 +1423,7 @@
         OpenLoopSqueeze.reset();
         promptEditing = false;
         summaryEditing = false;
-        panelStatus = '';
+        clearPanelMemo();
     }
 
     function panelHtml(n) {
@@ -1684,6 +1815,7 @@
         return logs.some(l => l.id === run.root_run_id && !l.parent_run_id) ? run.root_run_id : null;
     }
 
+    // TODO: #runs-list is an index with no reading memory — a selection here is lost every poll; closing it means a deliberate §16 pin change, never a private engine copy.
     function renderLogs(logs) {
         const el = $('runs-list');
         if (!el) return;
@@ -1708,13 +1840,22 @@
     // post-item focus row owns that edge (its own flex-end); bin before
     // arrow in both places (the arrow stays the right-most control: it
     // opens, everything left of it removes).
+    //
+    // The bubbles preview the thread's TIP — the newest turn — because the
+    // caption above them (rootMeta) already speaks the tip: a row whose text
+    // stays frozen at turn 1 while its header says the conversation moved on
+    // is the bug. data-run-id stays the ROOT: focusRun is root-only, and the
+    // cascade delete counts the follow-ups. The fallback is a guard, not a
+    // second grammar — a root always rides its own thread.
     function runLogHtml(l, logs) {
-        const cls = l.status === 'failed' ? 'output error' : 'output';
+        const thread = threadOf(l.id, logs);
+        const tip = thread[thread.length - 1] || l;
+        const cls = tip.status === 'failed' ? 'output error' : 'output';
         const del = runThreadDelBtn(l, logs);
         return `<div class="run-log" data-run-id="${esc(l.id)}">` +
             `<div class="run-log-meta"><span>${rootMeta(l, logs)}</span>${del}${runFocusBtn()}</div>` +
-            OpenLoopBubble.bubbleHtml('input', l.prompt) +
-            OpenLoopBubble.bubbleHtml(cls, l.output || (l.status === 'progress' ? 'in progress…' : '(empty)')) +
+            OpenLoopBubble.bubbleHtml('input', tip.prompt) +
+            OpenLoopBubble.bubbleHtml(cls, tip.output || (tip.status === 'progress' ? 'in progress…' : '(empty)')) +
             `<div class="run-log-focus-row">${del}${runFocusBtn()}</div>` +
             `</div>`;
     }
@@ -1882,6 +2023,7 @@
         const pose = runFooterPose(thread);
         console.assert(inner != null, 'enterThread: #detail-panel-inner is in the page — the run view paints into it');
         footerKey = pose.key;
+        clearPanelMemo();
         inner.innerHTML = threadViewHtml(root, thread, pose.html);
         OpenLoopBubble.gateBubbles(inner);
         inner.querySelector('.detail-panel-body').classList.add('run-enter');
@@ -1890,15 +2032,28 @@
     }
 
     function refreshThreadMessages(thread) {
-        const el = $('thread-messages');
+        console.assert(Array.isArray(thread), 'refreshThreadMessages: thread must be an Array');
+        const el = $(THREAD_MESSAGES_ID);
         if (!el) return;
         OpenLoopSqueeze.syncOrder(thread); // rows may vanish under the 5s poll — the selection never holds ghosts
-        const snap = OpenLoopBubble.snapshotExpansion(el);
+        const snapshots = { expansion: OpenLoopBubble.snapshotExpansion(el), reading: OpenLoopBubble.snapshotReading(el) };
         el.innerHTML = threadRowsHtml(thread);
+        refreshThreadChrome(thread);
+        settleThreadRows(el, snapshots);
+    }
+
+    function refreshThreadChrome(thread) {
+        console.assert(Array.isArray(thread), 'refreshThreadChrome: thread must be an Array');
         refreshThreadHeaderMeta(thread);
         OpenLoopSqueeze.syncBtn(thread);
-        OpenLoopBubble.restoreExpansion(el, snap);
+    }
+
+    function settleThreadRows(el, { expansion, reading }) {
+        console.assert(el instanceof Element, 'settleThreadRows: el must be an Element');
+        console.assert(expansion instanceof Map && reading !== null, 'settleThreadRows: snapshots are required');
+        OpenLoopBubble.restoreExpansion(el, expansion);
         OpenLoopBubble.gateBubbles(el);
+        OpenLoopBubble.restoreReading(el, reading);
         bindThreadMessages(el);
     }
 
@@ -2911,14 +3066,14 @@
     const SANITY_CHECKS = [
         checkFmtDur, checkChainPath, checkClampPanelWidth,
         checkRenderBubbleTruncation, checkAddRootPinned, checkRunLogHtml,
-        checkRunLogEmpty, checkListDelete, checkRunsSectionButtons,
+        checkRunLogEmpty, checkRunLogTip, checkListDelete, checkRunsSectionButtons,
         checkRunDisabledAttr, checkRunViewHtml, checkThreadFoldDepths,
         checkThreadDelete, checkThreadSplit, checkSqueezeToggleSeat,
         checkSqueezeOneLinePose, checkSqueezeModeFooter, checkSqueezeSqueezingLabel,
         checkSqueezeStaleMarker, checkSqueezeBlocking, checkSqueezeWaitingLock,
         checkAuditBand, checkThreadHeaderMeta, checkRootRunOf,
         checkRootRunsActivity, checkActivityOf, checkRootMetaTip, checkSyncUrlHelper,
-        checkSyncUrlWiring, checkConsumePendingRunFocus, checkThreadOpensAtTip,
+        checkSyncUrlWiring, checkConsumePendingRunFocus, checkThreadOpensAtTip, checkThreadReadingStill,
         checkFooterStructure, checkFooterImmovable, checkFooterFadeSuppressed,
         checkComposerCapped, checkCmdEnterDockEscape, checkComposerCmdEnterModes,
         checkScheduleRunFocus, checkFooterAbsentInNodeView, checkNodeTitleEveryCard,
@@ -2930,6 +3085,7 @@
         checkNodesSection, checkAssignmentBadge, checkAgentSectionEveryNode,
         checkPanelGroups, checkClampGrammar, checkSuggestWiring,
         checkKitSeatMarkup, checkKitSeatFaces, checkNoPageFaces, checkKitStates, checkSplitBusy,
+        checkPanelMemoSync, checkPanelInPlaceMemo, checkToolbarHeader,
     ];
 
     async function sanityCheckList() {
@@ -2937,8 +3093,10 @@
         await checkCountdownChip();
         for (const check of SANITY_CHECKS) check();
         await checkDangerZoneStates();
+        await checkPollStillness();
         seats.runSanityChecks();
         OpenLoopPanel.runPanelSanityChecks();
+        OpenLoopBubble.runBubbleSanityChecks();
     }
 
     async function checkCountdownChip() {
@@ -3066,6 +3224,30 @@
         console.assert(html.includes('(empty)') && !html.includes('in progress'), 'runLog: failed + empty → (empty)');
         console.assert(!html.includes('convo-count'), 'runLog: no badge on single-run convo');
         console.log('OK: runLogHtml empty output');
+    }
+
+    // The runs-list row previews the thread's NEWEST exchange, not its first:
+    // the caption (rootMeta) already speaks the tip, so the text under it must
+    // agree. The row keeps the ROOT id — focusRun is root-only and the cascade
+    // delete counts the follow-ups.
+    function checkRunLogTip() {
+        const now = Date.now();
+        const root = { id: 'r1', root_run_id: 'r1', status: 'success', took: 2, created_at: now - 300000, completed_at: now - 299000, prompt: 'first ask', output: 'first reply' };
+        const tip = { id: 'r2', root_run_id: 'r1', parent_run_id: 'r1', status: 'success', created_at: now - 1000, completed_at: now, prompt: 'latest ask', output: 'latest reply' };
+        const html = runLogHtml(root, [root, tip]);
+        console.assert(html.includes('data-run-id="r1"'), 'runLogTip: the row keeps the ROOT id — focusRun is root-only');
+        console.assert(html.includes('latest ask') && html.includes('latest reply'), 'runLogTip: both bubbles preview the newest turn');
+        console.assert(!html.includes('first ask') && !html.includes('first reply'), 'runLogTip: the first exchange is no longer the preview');
+        const failed = runLogHtml(root, [root, { ...tip, status: 'failed', output: 'boom' }]);
+        console.assert(failed.includes('output error') && failed.includes('boom'),
+            'runLogTip: the error skin follows the TIP status — a failed follow-up never wears green');
+        const live = runLogHtml(root, [root, { ...tip, status: 'progress', output: null }]);
+        console.assert(live.includes('latest ask') && live.includes('in progress…'),
+            'runLogTip: a live tip previews its own ask and the in-progress line');
+        const solo = runLogHtml(root, [root]);
+        console.assert(solo.includes('first ask') && solo.includes('first reply') && !solo.includes('convo-count'),
+            'runLogTip: a single-run thread falls back to the root — the guard, not a second grammar');
+        console.log('OK: runLogHtml previews the thread tip');
     }
 
     // full-RUN delete pins: a kit bin in the header AND footer, caption first, arrow last; the busy gate holds both
@@ -3542,6 +3724,181 @@
             'openTip: the back button keeps focus through the landing');
         closePanel();
         console.log('OK: opening a thread lands at its tip');
+    }
+
+    // MARK: Thread reading stillness check
+    const READING_NODE_ID = 'n1';
+    const READING_ROOT_RUN_ID = 'r1';
+    const READING_MID_RUN_ID = 'r2';
+    const READING_TAIL_RUN_ID = 'r3';
+    const READING_TAIL_BUBBLE_SEL = `.run-log[data-run-id="${READING_TAIL_RUN_ID}"] .wl-bubble-text`;
+    const READING_ROW_STATUS = 'success';
+    const READING_ROW_OUTPUT = 'o';
+    const READING_ROW_SUMMARY = 's';
+    const READING_ROW_TOOK_SEC = 1;
+    const READING_PROMPT_SHORT = 'turn one\nline two\nline three';
+    const READING_TALL_LINE_COUNT = 10;
+    const READING_PROMPT_TALL = readingPrompt(READING_TALL_LINE_COUNT);
+    const READING_SCROLL_PX = 120;
+    const READING_SELECT_START = 0;
+    const READING_SELECT_END = 10;
+    const READING_ANCHOR_TOLERANCE_PX = 1;
+    const READING_NET_TOLERANCE_PX = 1;
+    const READING_CYCLE_COUNT = 5;
+    const READING_LAND_EVERY_N_CYCLES = 2;
+    const READING_FOLD_PERIOD = 4;
+    const READING_LANDED_CREATED_AT = 2.5;
+    const READING_LANDED_CREATED_AT_STEP = 0.1;
+    const NO_PANEL_TRANSFORM = 'none';
+
+    /** @param {number} lines @returns {string} */
+    function readingPrompt(lines) {
+        if (!Number.isInteger(lines) || lines <= 0) throw new Error(`readingPrompt: a prompt carries a positive whole number of lines (got ${lines})`);
+        return Array.from({ length: lines }, (_, i) => `turn line ${i + 1}`).join('\n');
+    }
+
+    function readingRow(id, parent, prompt, at) {
+        console.assert(Number.isFinite(at), 'readingRow: created_at must be a finite number');
+        return {
+            id, root_run_id: READING_ROOT_RUN_ID, parent_run_id: parent,
+            status: READING_ROW_STATUS, took: READING_ROW_TOOK_SEC,
+            created_at: at, completed_at: at + READING_ROW_TOOK_SEC,
+            prompt, output: READING_ROW_OUTPUT, summary: READING_ROW_SUMMARY,
+        };
+    }
+
+    function readingThread() {
+        return [
+            readingRow(READING_ROOT_RUN_ID, null, READING_PROMPT_SHORT, 1),
+            readingRow(READING_MID_RUN_ID, READING_ROOT_RUN_ID, READING_PROMPT_TALL, 2),
+            readingRow(READING_TAIL_RUN_ID, READING_MID_RUN_ID, READING_PROMPT_TALL, 3),
+        ];
+    }
+
+    /** @param {() => number} run @returns {number} */
+    function withUnslidPanel(run) {
+        const panel = requireEl(PANEL_EL_ID);
+        const slide = panel.style.transform;
+        panel.style.transform = NO_PANEL_TRANSFORM;
+        try { return run(); }
+        finally { releaseReadingCheck(panel, slide); }
+    }
+
+    function checkThreadReadingStill() {
+        const net = withUnslidPanel(assertThreadReadingStill);
+        console.log(`OK: a selection and its scroll anchor hold across ${READING_CYCLE_COUNT} thread repaints (words · anchor · net ${net.toFixed(2)}px)`);
+    }
+
+    function releaseReadingCheck(panel, slide) {
+        requireSelection().removeAllRanges();
+        panel.style.transform = slide;
+        closePanel();
+    }
+
+    /** @returns {number} */
+    function assertThreadReadingStill() {
+        const thread = enterReadingThread();
+        const el = requireEl(THREAD_MESSAGES_ID);
+        const words = selectReading(el);
+        scrollBody().scrollTop = READING_SCROLL_PX;
+        return assertReadingCycles(el, thread, words, readingOffset(el));
+    }
+
+    /** @param {HTMLElement} el @param {any[]} thread @param {string} words @param {number} was @returns {number} */
+    function assertReadingCycles(el, thread, words, was) {
+        console.assert(Array.isArray(thread) && thread.length > 0, 'still: the fixture thread must be a non-empty array');
+        for (let cycle = 0; cycle < READING_CYCLE_COUNT; cycle += 1) {
+            mutateReadingThread(thread, cycle);
+            refreshThreadMessages(threadOf(READING_ROOT_RUN_ID, runsCache));
+            assertReadingHeld(el, words, was);
+        }
+        return assertReadingNetHeld(el, was);
+    }
+
+    /** @param {any[]} thread @param {number} cycle */
+    function mutateReadingThread(thread, cycle) {
+        console.assert(Number.isInteger(cycle) && cycle >= 0, 'mutateReadingThread: cycle must be a non-negative integer');
+        if (cycle % READING_LAND_EVERY_N_CYCLES === 0) landReadingRow(thread, cycle);
+        else refoldReadingMidRow(thread, cycle);
+    }
+
+    /** @param {any[]} thread @param {number} cycle */
+    function landReadingRow(thread, cycle) {
+        thread.push(readingRow(`c${cycle}`, READING_MID_RUN_ID, READING_PROMPT_TALL, READING_LANDED_CREATED_AT + cycle * READING_LANDED_CREATED_AT_STEP));
+    }
+
+    /** @param {any[]} thread @param {number} cycle */
+    function refoldReadingMidRow(thread, cycle) {
+        const lines = READING_TALL_LINE_COUNT + (cycle % READING_FOLD_PERIOD === 1 ? 1 : 0);
+        requireRow(thread, READING_MID_RUN_ID).prompt = readingPrompt(lines);
+    }
+
+    /** @param {any[]} thread @param {string} id @returns {any} */
+    function requireRow(thread, id) {
+        const row = thread.find(item => item.id === id);
+        if (!row) throw new Error(`still: the fixture thread carries no row "${id}"`);
+        return row;
+    }
+
+    /** @param {HTMLElement} el @param {number} was @returns {number} */
+    function assertReadingNetHeld(el, was) {
+        const net = readingOffset(el) - was;
+        console.assert(Math.abs(net) < READING_NET_TOLERANCE_PX,
+            `still: the net over ${READING_CYCLE_COUNT} repaints is ${net.toFixed(2)}px — a pixel a cycle is a creep, never a stillness`);
+        return net;
+    }
+
+    function assertReadingHeld(el, words, was) {
+        console.assert(typeof words === 'string' && words.length > 0, 'still: selection fixture must be non-empty');
+        console.assert(Number.isFinite(was), 'still: baseline anchor offset must be finite');
+        console.assert(requireSelection().toString() === words,
+            'still: the highlight survives the thread repaint, word for word');
+        console.assert(Math.abs(readingOffset(el) - was) < READING_ANCHOR_TOLERANCE_PX,
+            "still: the same words sit at the same distance from the scroll body's top edge");
+    }
+
+    function enterReadingThread() {
+        const thread = readingThread();
+        console.assert(thread.length > 0, 'enterReadingThread: fixture thread must be non-empty');
+        runsCache = thread;
+        focusedRunId = READING_ROOT_RUN_ID;
+        selectedId = READING_NODE_ID;
+        enterThread(thread[0]);
+        return thread;
+    }
+
+    function selectReading(el) {
+        const text = requireInside(el, READING_TAIL_BUBBLE_SEL).firstChild;
+        if (!(text instanceof Text)) throw new Error('still: tail bubble carries no text node');
+        console.assert(text.length >= READING_SELECT_END, 'still: tail bubble text shorter than selection span');
+        const range = document.createRange();
+        range.setStart(text, READING_SELECT_START);
+        range.setEnd(text, READING_SELECT_END);
+        return replaceSelection(range);
+    }
+
+    function replaceSelection(range) {
+        const sel = requireSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return sel.toString();
+    }
+
+    /** @returns {Selection} */
+    function requireSelection() {
+        const sel = document.getSelection();
+        if (!sel) throw new Error('still: document.getSelection() unavailable');
+        return sel;
+    }
+
+    function readingOffset(el) {
+        console.assert(el instanceof Element, 'readingOffset: el must be an Element');
+        const bubble = requireInside(el, READING_TAIL_BUBBLE_SEL);
+        return bubble.getBoundingClientRect().top - scrollBody().getBoundingClientRect().top;
+    }
+
+    function scrollBody() {
+        return requireInside(requireEl(PANEL_INNER_ID), PANEL_BODY_SEL);
     }
 
     // scheduleRunFocus names its own ordering invariant: selectNode FIRST
@@ -4540,7 +4897,7 @@
         return panelBody(seedPanelNode()) + threadEntryHtml(row, thread) + threadViewHtml(row, thread, runFollowupSection(thread));
     }
 
-    const FACE_PROP_COUNT = 16;   // button-preview.html's face() builds the same list — one count, two pages
+    const FACE_PROP_COUNT = 17;   // button-preview.html's faceOf() builds the same list — one count, two pages
     const FACE_PROPS = sanityKit.FACE_PROPS;
 
     function checkKitSeatFaces() {
@@ -4573,11 +4930,14 @@
     }
 
     // every kit probe renders into the page's own panel: the page's CSS context, so the sheet under test styles it
+    /** @param {string} check @returns {HTMLElement} */
     function panelInner(check) {
-        const inner = $('detail-panel-inner');
+        console.assert(typeof check === 'string' && check.length > 0, 'panelInner: check label required');
+        const inner = $(PANEL_INNER_ID);
         if (!(inner instanceof HTMLElement)) {
-            throw new Error(`${check}: #detail-panel-inner missing — graph.html drifted from the suite`);
+            throw new Error(`${check}: #${PANEL_INNER_ID} missing — graph.html drifted from the suite`);
         }
+        clearPanelMemo();
         inner.innerHTML = '';
         return inner;
     }
@@ -4840,6 +5200,389 @@
         console.assert(all.length === 2 && all.every(b => b.disabled) && all.filter(b => b.classList.contains('busy')).length === 1,
             'danger: commit disables both seats, .busy rides the clicked one alone');
         console.assert(!document.querySelector('.deleting, .splitting'), 'danger: the retired state classes are gone from the DOM');
+    }
+
+    const STILL_MARKER_ALIVE = 'alive';
+    const TEST_NODE_PRIMARY_ID = 'n1';
+    const TEST_NODE_SECONDARY_ID = 'n2';
+    const TEST_ASSIGNED_NODE_ID = 'd1';
+    const TEST_PERSONA_ID = 'p1';
+    const TEST_ROOT_RUN_ID = 'r1';
+    const TEST_SCROLL_OFFSET_PX = 40;
+    const EXPECTED_ASSIGNED_COUNT = 2;
+    const UNCHANGED_POLL_CYCLES = 2;
+    const MACROTASK_DELAY_MS = 0;
+    const HTTP_STATUS_OK = 200;
+    const API_LOGS_PATH_SEGMENT = '/logs';
+    const API_GRAPH_PATH_SEGMENT = '/graph';
+    const UNASSIGN_BTN_SEL = '[data-unassign-id]';
+    const TEST_SECONDARY_NODE_NAME = 'Other node';
+    const TEST_DRAFT_NAME = 'Edited draft';
+    const TEST_POLL_DRAFT_NAME = 'Unsaved edit';
+    const TEST_EXTERNAL_NAME = 'Renamed externally';
+    const TEST_SERVER_SUMMARY = 'Server summary change';
+
+    /** @returns {Promise<void>} */
+    function flushMacrotask() {
+        return new Promise(resolve => setTimeout(resolve, MACROTASK_DELAY_MS));
+    }
+
+    /** @param {HTMLElement} inner @returns {HTMLElement} */
+    function panelRoot(inner) {
+        console.assert(inner instanceof HTMLElement, 'panelRoot: inner must be an HTMLElement');
+        const first = inner.firstElementChild;
+        if (!(first instanceof HTMLElement)) {
+            console.assert(false, 'stillness: panel has no root element');
+            throw new Error('stillness: panel has no root element');
+        }
+        return first;
+    }
+
+    /** @param {HTMLElement} inner */
+    function markStill(inner) {
+        panelRoot(inner).dataset.still = STILL_MARKER_ALIVE;
+    }
+
+    /** @param {HTMLElement} inner @returns {boolean} */
+    function isStill(inner) {
+        return panelRoot(inner).dataset.still === STILL_MARKER_ALIVE;
+    }
+
+    /** @param {string} ctx @returns {HTMLTextAreaElement} */
+    function requireNameInput(ctx) {
+        console.assert(typeof ctx === 'string' && ctx.length > 0, 'requireNameInput: ctx required');
+        const el = $(NAME_INPUT_ID);
+        if (!(el instanceof HTMLTextAreaElement)) {
+            console.assert(false, `${ctx}: #${NAME_INPUT_ID} missing`);
+            throw new Error(`${ctx}: #${NAME_INPUT_ID} missing`);
+        }
+        return el;
+    }
+
+    function checkPanelMemoSync() {
+        const saved = nodes, n = seedPanelNode();
+        nodes = [n];
+        try {
+            assertPanelMemoLifecycle(n);
+            assertNodeSwitchResetsScroll(n);
+            assertUnsavedDraftGuard(n);
+        } finally { closePanel(); nodes = saved; }
+        console.log('OK: panel memo sync (deterministic · open/close/thread · node switch · draft guard)');
+    }
+
+    function enterThreadForMemoCheck() {
+        OpenLoopSqueeze.reset();
+        const root = sqFx(TEST_ROOT_RUN_ID);
+        runsCache = [root];
+        enterThread(root);
+    }
+
+    /** @param {any} n */
+    function assertPanelMemoLifecycle(n) {
+        console.assert(panelHtml(n) === panelHtml(n), 'memo: panelHtml is deterministic');
+        openPanel(n);
+        console.assert(panelMemo !== null && panelMemo.id === n.id && panelMemo.html === panelHtml(n) && panelMemo.html.length > 0, 'memo: openPanel writes panelMemo');
+        enterThreadForMemoCheck();
+        console.assert(panelMemo === null, 'memo: enterThread clears panelMemo');
+        openPanel(n); closePanel();
+        console.assert(panelMemo === null, 'memo: closePanel clears panelMemo');
+    }
+
+    /** @param {any} n */
+    function assertNodeSwitchResetsScroll(n) {
+        nodes = [n, { ...seedPanelNode(), id: TEST_NODE_SECONDARY_ID, name: TEST_SECONDARY_NODE_NAME }];
+        selectNode(n.id);
+        const body = requireInside(requireEl(PANEL_INNER_ID), PANEL_BODY_SEL);
+        body.scrollTop = TEST_SCROLL_OFFSET_PX;
+        console.assert(body.scrollTop > 0, 'memo: precondition — panel body scrolled');
+        selectNode(TEST_NODE_SECONDARY_ID);
+        const next = requireInside(requireEl(PANEL_INNER_ID), PANEL_BODY_SEL);
+        console.assert(panelMemo !== null && panelMemo.id === TEST_NODE_SECONDARY_ID && next.scrollTop === 0, 'memo: node switch resets scroll');
+    }
+
+    /** @param {any} n */
+    function assertUnsavedDraftGuard(n) {
+        openPanel(n);
+        console.assert(!hasUnsavedPanelDraft(), 'memo: clean panel has no unsaved draft');
+        requireNameInput('memo').value = TEST_DRAFT_NAME;
+        console.assert(hasUnsavedPanelDraft(), 'memo: dirty #name-input trips unsaved draft guard');
+    }
+
+    function checkPanelInPlaceMemo() {
+        const saved = nodes, n = { ...seedPanelNode(), assigned_node_ids: [TEST_ASSIGNED_NODE_ID] };
+        nodes = [n];
+        try { assertInPlaceStillness(n); } finally { closePanel(); nodes = saved; }
+        console.log('OK: panel in-place memo (persona · assign · server revert repaints)');
+    }
+
+    /** @param {any} n */
+    function assertInPlaceStillness(n) {
+        selectNode(n.id);
+        const inner = requireEl(PANEL_INNER_ID);
+        markStill(inner);
+        assertPersonaAndAssignStill(n, inner);
+        nodes = [seedPanelNode()];
+        refreshPanel();
+        console.assert(!isStill(inner), 'memo: server revert repaints panel');
+    }
+
+    /** @param {any} n @param {HTMLElement} inner */
+    function assertPersonaAndAssignStill(n, inner) {
+        n.personas = [TEST_PERSONA_ID];
+        syncPersonaUI(n);
+        refreshPanel();
+        console.assert(isStill(inner), 'memo: syncPersonaUI keeps panel still on next refresh');
+        n.assigned_node_ids = [TEST_ASSIGNED_NODE_ID, TEST_NODE_SECONDARY_ID];
+        syncAssignUI(n);
+        refreshPanel();
+        console.assert(isStill(inner) && inner.querySelectorAll(UNASSIGN_BTN_SEL).length === EXPECTED_ASSIGNED_COUNT, 'memo: syncAssignUI keeps panel still on next refresh');
+    }
+
+    /** @param {string} path @param {() => any} getNode @returns {object} */
+    function pollStubPayload(path, getNode) {
+        console.assert(typeof path === 'string' && path.length > 0, 'pollStubPayload: path required');
+        if (path.includes(API_LOGS_PATH_SEGMENT)) return { logs: [], squeeze_ops: {} };
+        if (path.includes(API_GRAPH_PATH_SEGMENT)) return { nodes: [getNode()] };
+        console.assert(false, `pollStubFetch: unexpected URL ${path}`);
+        throw new Error(`pollStubFetch: unexpected URL ${path}`);
+    }
+
+    /** @param {() => any} getNode @returns {typeof fetch} */
+    function pollStubFetch(getNode) {
+        console.assert(typeof getNode === 'function', 'pollStubFetch: getNode must be a function');
+        return /** @type {typeof fetch} */ (/** @type {unknown} */ ((/** @type {RequestInfo | URL} */ url) => {
+            const payload = pollStubPayload(String(url), getNode);
+            return Promise.resolve({ ok: true, status: HTTP_STATUS_OK, json: async () => payload });
+        }));
+    }
+
+    /** @param {() => any} getNode @param {() => void} onReset */
+    function installPollStubs(getNode, onReset) {
+        console.assert(typeof onReset === 'function', 'installPollStubs: onReset must be a function');
+        nodes = [getNode()];
+        window.fetch = pollStubFetch(getNode);
+        countdownChip = { start() {}, reset: onReset, fail() {} };
+    }
+
+    /** @param {MutationObserver} obs @param {{ nodes: any[], runsCache: any[], logsJson: string, fetch: typeof fetch, chip: ChipClock }} saved */
+    function restorePollState(obs, saved) {
+        console.assert(obs instanceof MutationObserver, 'restorePollState: obs must be a MutationObserver');
+        obs.disconnect();
+        closePanel();
+        window.fetch = saved.fetch;
+        ({ nodes, runsCache, logsJson } = saved);
+        countdownChip = saved.chip;
+    }
+
+    async function checkPollStillness() {
+        const saved = { nodes, runsCache, logsJson, fetch: window.fetch, chip: countdownChip };
+        let current = seedPanelNode(), resets = 0, mutations = 0;
+        const obs = new MutationObserver(() => { mutations += 1; });
+        installPollStubs(() => current, () => { resets += 1; });
+        try {
+            await assertPollStillnessPhases(requireEl(PANEL_INNER_ID), obs, () => ({ resets, mutations }), n => { current = n; });
+        } finally { restorePollState(obs, saved); }
+        console.log('OK: poll stillness (unchanged skips · non-status repaints · draft guarded)');
+    }
+
+    /** @param {HTMLElement} inner @param {MutationObserver} obs @param {() => { resets: number, mutations: number }} stats @param {(n: any) => void} setNode */
+    async function assertPollStillnessPhases(inner, obs, stats, setNode) {
+        await assertUnchangedPollStill(inner, obs, stats);
+        setNode({ ...seedPanelNode(), name: TEST_EXTERNAL_NAME });
+        await load(); await flushMacrotask();
+        console.assert(!isStill(inner) && stats().mutations >= 1 && inner.innerHTML.includes(TEST_EXTERNAL_NAME),
+            'poll: non-status field change repaints panel');
+        await assertPollDraftHold(inner, setNode);
+    }
+
+    /** @param {HTMLElement} inner @param {MutationObserver} obs @param {() => { resets: number, mutations: number }} stats */
+    async function assertUnchangedPollStill(inner, obs, stats) {
+        selectNode(TEST_NODE_PRIMARY_ID);
+        markStill(inner);
+        const leaf = requireInside(inner, PANEL_TITLE_SEL);
+        obs.observe(inner, { childList: true });
+        for (let i = 0; i < UNCHANGED_POLL_CYCLES; i += 1) await load();
+        await flushMacrotask();
+        console.assert(isStill(inner) && stats().mutations === 0 && stats().resets === UNCHANGED_POLL_CYCLES && leaf.isConnected,
+            'poll: unchanged 5s polls skip repaint and preserve live DOM nodes');
+    }
+
+    /** @param {HTMLElement} inner @param {(n: any) => void} setNode */
+    async function assertPollDraftHold(inner, setNode) {
+        requireNameInput('poll').value = TEST_POLL_DRAFT_NAME;
+        setNode({ ...seedPanelNode(), name: TEST_EXTERNAL_NAME, summary: TEST_SERVER_SUMMARY });
+        await load(); await flushMacrotask();
+        const after = requireNameInput('poll');
+        console.assert(after.value === TEST_POLL_DRAFT_NAME && !inner.innerHTML.includes(TEST_SERVER_SUMMARY),
+            'poll: unsaved draft still blocks panel overwrite');
+    }
+
+    // MARK: toolbar header
+    const TOOLBAR_SELECTOR = '#graph-toolbar';
+    const TOOLBAR_TITLE_SELECTOR = '.gt-title';
+    const TOOLBAR_TITLE_TEXT = 'Graph';
+    const TOOLBAR_TITLE_WHITE_SPACE = 'nowrap';
+    const TOOLBAR_EXPECTED_TITLE_COUNT = 1;
+    const TOOLBAR_EXPECTED_CHILDREN = Object.freeze(['.gt-left', '.gt-title', '#mcp-auth-warn', '.gt-right']);
+    const TOOLBAR_TEXT_BANS = Object.freeze([/\bopenloop\b/i, /\bversion\s+1\.0\b/i]);
+    const TOOLBAR_SEATS_SELECTOR = '.lang-btn, .gt-title, #mcp-auth-warn, #birds-eye-toggle, #refreshCountdown';
+    const TOOLBAR_HEIGHT_PX = 48;
+    const TOOLBAR_TOLERANCE_PX = 1;
+    const TOOLBAR_SINGLE_LINE_RECTS = 1;
+    const TOOLBAR_VISIBLE_GROUPS_REST = 3;
+    const TOOLBAR_VISIBLE_GROUPS_WARN = 4;
+    const TOOLBAR_MIN_VISIBLE_SEATS = 5;
+    const TOOLBAR_MIDPOINT_DIVISOR = 2;
+    const TOOLBAR_DELTA_PRECISION = 2;
+    const CSS_DISPLAY_NONE = 'none';
+    const MCP_WARN_SELECTOR = '#mcp-auth-warn';
+    const MCP_WARN_COUNT_SELECTOR = '.gt-warn-count';
+    const MCP_WARN_LABEL_SELECTOR = '.gt-warn-label';
+    const MCP_WARN_PROBE_COUNT = '2';
+    /** @typedef {'rest' | 'mcp-warn'} ToolbarLayoutState */
+    const TOOLBAR_LAYOUT_STATE = Object.freeze({
+        REST: /** @type {'rest'} */ ('rest'),
+        MCP_WARN: /** @type {'mcp-warn'} */ ('mcp-warn'),
+    });
+
+    function checkToolbarHeader() {
+        const bar = sanityKit.mustFind(document, TOOLBAR_SELECTOR, 'toolbar');
+        assertToolbarStructure(bar);
+        assertToolbarTitle(bar);
+        assertToolbarBrandFree(bar);
+        assertToolbarLayout(bar, TOOLBAR_LAYOUT_STATE.REST);
+        withMcpWarnVisible(bar, () => assertToolbarLayout(bar, TOOLBAR_LAYOUT_STATE.MCP_WARN));
+        console.log(`OK: checkToolbarHeader (${sanityKit.mode()})`);
+    }
+
+    /** @param {HTMLElement} bar */
+    function assertToolbarStructure(bar) {
+        console.assert(bar instanceof HTMLElement, 'toolbar: bar must be an HTMLElement');
+        const kids = [...bar.children];
+        const exact = kids.length === TOOLBAR_EXPECTED_CHILDREN.length
+            && kids.every((el, i) => el.matches(TOOLBAR_EXPECTED_CHILDREN[i]));
+        console.assert(exact, `toolbar: direct children must match ${TOOLBAR_EXPECTED_CHILDREN.join(', ')}`);
+        const height = bar.getBoundingClientRect().height;
+        console.assert(Number.isFinite(height) && Math.round(height) === TOOLBAR_HEIGHT_PX,
+            `toolbar: height must stay ${TOOLBAR_HEIGHT_PX}px (got ${Math.round(height)}px)`);
+    }
+
+    /** @param {HTMLElement} bar */
+    function assertToolbarTitle(bar) {
+        const title = sanityKit.mustFind(bar, TOOLBAR_TITLE_SELECTOR, 'toolbar title');
+        const style = getComputedStyle(title), rect = title.getBoundingClientRect();
+        const lineHeight = parseFloat(style.lineHeight);
+        console.assert(title.parentElement === bar, 'toolbar: .gt-title must be a direct child');
+        console.assert(title.textContent !== null && title.textContent.trim() === TOOLBAR_TITLE_TEXT, `toolbar: title must read "${TOOLBAR_TITLE_TEXT}"`);
+        console.assert(style.whiteSpace === TOOLBAR_TITLE_WHITE_SPACE, `toolbar: .gt-title must set white-space: ${TOOLBAR_TITLE_WHITE_SPACE}`);
+        console.assert(title.getClientRects().length === TOOLBAR_SINGLE_LINE_RECTS, 'toolbar: .gt-title must render on one line');
+        console.assert(Number.isFinite(lineHeight) && rect.height <= lineHeight + TOOLBAR_TOLERANCE_PX, 'toolbar: .gt-title height exceeds one line');
+    }
+
+    /** @param {HTMLElement} bar */
+    function assertToolbarBrandFree(bar) {
+        console.assert(bar.textContent !== null, 'toolbar: header textContent must not be null');
+        if (bar.textContent === null) throw new Error('toolbar: header textContent is null');
+        const text = bar.textContent.trim();
+        console.assert(text.length > 0, 'toolbar: header text must not be empty');
+        for (const rx of TOOLBAR_TEXT_BANS) {
+            console.assert(!rx.test(text), `toolbar: retired text matched ${rx} in "${text}"`);
+        }
+        console.assert(document.querySelectorAll(TOOLBAR_TITLE_SELECTOR).length === TOOLBAR_EXPECTED_TITLE_COUNT, 'toolbar: exactly one .gt-title in document');
+    }
+
+    /** @param {Element[]} elements @returns {Element[]} */
+    const visibleInRow = elements => elements.filter(el => el.getClientRects().length > 0);
+
+    /** @param {number} start @param {number} end @returns {number} */
+    const midpointOf = (start, end) => (start + end) / TOOLBAR_MIDPOINT_DIVISOR;
+
+    /** @param {HTMLElement} bar @returns {number} */
+    function toolbarContentMidline(bar) {
+        const rect = bar.getBoundingClientRect();
+        const borderBottom = parseFloat(getComputedStyle(bar).borderBottomWidth);
+        console.assert(rect.height > 0 && Number.isFinite(borderBottom) && borderBottom >= 0,
+            'toolbar: bar height and borderBottomWidth must be valid');
+        return midpointOf(rect.top, rect.bottom - borderBottom);
+    }
+
+    /** @param {ToolbarLayoutState} state @returns {number} */
+    function expectedToolbarGroups(state) {
+        switch (state) {
+            case TOOLBAR_LAYOUT_STATE.REST: return TOOLBAR_VISIBLE_GROUPS_REST;
+            case TOOLBAR_LAYOUT_STATE.MCP_WARN: return TOOLBAR_VISIBLE_GROUPS_WARN;
+        }
+        console.assert(false, `toolbar: unexpected layout state "${String(state)}"`);
+        return TOOLBAR_VISIBLE_GROUPS_REST;
+    }
+
+    /** @param {HTMLElement} bar @param {ToolbarLayoutState} state */
+    function assertToolbarLayout(bar, state) {
+        console.assert(bar.clientWidth > 0 && bar.scrollWidth <= bar.clientWidth + TOOLBAR_TOLERANCE_PX,
+            `toolbar (${state}): horizontal overflow (${bar.scrollWidth} > ${bar.clientWidth})`);
+        const barBox = bar.getBoundingClientRect();
+        const boxes = visibleInRow([...bar.children]).map(el => el.getBoundingClientRect());
+        console.assert(boxes.length === expectedToolbarGroups(state), `toolbar (${state}): expected ${expectedToolbarGroups(state)} visible groups (got ${boxes.length})`);
+        assertBoxesWithinBar(boxes, barBox, state);
+        assertNoHorizontalOverlap(boxes, state);
+        assertControlsOnMidline(bar, state);
+    }
+
+    /** @param {DOMRect[]} boxes @param {DOMRect} barBox @param {ToolbarLayoutState} state */
+    function assertBoxesWithinBar(boxes, barBox, state) {
+        console.assert(boxes.length > 0 && barBox.width > 0 && barBox.height > 0, `toolbar (${state}): bar and painted items must exist`);
+        for (const box of boxes) {
+            console.assert(box.width > 0 && box.height > 0, `toolbar (${state}): painted item has zero dimensions`);
+            console.assert(box.left >= barBox.left - TOOLBAR_TOLERANCE_PX && box.right <= barBox.right + TOOLBAR_TOLERANCE_PX,
+                `toolbar (${state}): item clipped horizontally`);
+            console.assert(box.top >= barBox.top - TOOLBAR_TOLERANCE_PX && box.bottom <= barBox.bottom + TOOLBAR_TOLERANCE_PX,
+                `toolbar (${state}): item clipped vertically`);
+        }
+    }
+
+    /** @param {DOMRect[]} boxes @param {ToolbarLayoutState} state */
+    function assertNoHorizontalOverlap(boxes, state) {
+        console.assert(boxes.length >= TOOLBAR_VISIBLE_GROUPS_REST, `toolbar (${state}): need at least ${TOOLBAR_VISIBLE_GROUPS_REST} groups to check overlap`);
+        for (let i = 1; i < boxes.length; i += 1) {
+            console.assert(boxes[i].left >= boxes[i - 1].right - TOOLBAR_TOLERANCE_PX,
+                `toolbar (${state}): adjacent toolbar items overlap horizontally`);
+        }
+    }
+
+    /** @param {HTMLElement} bar @param {ToolbarLayoutState} state */
+    function assertControlsOnMidline(bar, state) {
+        const mid = toolbarContentMidline(bar);
+        const controls = visibleInRow([...bar.querySelectorAll(TOOLBAR_SEATS_SELECTOR)]);
+        console.assert(controls.length >= TOOLBAR_MIN_VISIBLE_SEATS, `toolbar (${state}): expected at least ${TOOLBAR_MIN_VISIBLE_SEATS} visible controls (got ${controls.length})`);
+        for (const control of controls) {
+            const r = control.getBoundingClientRect();
+            const delta = Math.abs(midpointOf(r.top, r.bottom) - mid);
+            console.assert(delta <= TOOLBAR_TOLERANCE_PX, `toolbar (${state}): control off vertical midline by ${delta.toFixed(TOOLBAR_DELTA_PRECISION)}px`);
+        }
+    }
+
+    /** @param {HTMLElement} warn */
+    function assertMcpWarnLabelPose(warn) {
+        console.assert(!warn.hidden, 'toolbar: #mcp-auth-warn must be visible for pose check');
+        const label = sanityKit.mustFind(warn, MCP_WARN_LABEL_SELECTOR, 'mcp warn label');
+        const hidden = getComputedStyle(label).display === CSS_DISPLAY_NONE;
+        switch (sanityKit.mode()) {
+            case 'phone': console.assert(hidden, 'toolbar: .gt-warn-label must hide on phone'); return;
+            case 'desktop': console.assert(!hidden, 'toolbar: .gt-warn-label must show on desktop'); return;
+        }
+        console.assert(false, `toolbar: unexpected sanityKit mode "${String(sanityKit.mode())}"`);
+    }
+
+    /** @param {HTMLElement} bar @param {() => void} run */
+    function withMcpWarnVisible(bar, run) {
+        console.assert(typeof run === 'function', 'toolbar: withMcpWarnVisible requires a callback');
+        const warn = sanityKit.mustFind(bar, MCP_WARN_SELECTOR, 'mcp warn');
+        const count = sanityKit.mustFind(warn, MCP_WARN_COUNT_SELECTOR, 'mcp warn count');
+        const prevHidden = warn.hidden, prevText = count.textContent;
+        warn.hidden = false;
+        count.textContent = MCP_WARN_PROBE_COUNT;
+        try { assertMcpWarnLabelPose(warn); run(); }
+        finally { warn.hidden = prevHidden; count.textContent = prevText; }
     }
 
     function stubFetch() {

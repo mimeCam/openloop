@@ -1,4 +1,4 @@
-/* header.css — the one header rail: <header class="hdr [room-dark]"> wearing .hdr-left · .hdr-center · .hdr-right — plane · seam · padding · stickiness · the slot layout (a row on desktop, a stack on phone). */
+/* header.css — the one header rail: <header class="hdr [room-dark]"> wearing .hdr-left · .hdr-center · .hdr-right — plane · seam · padding · stickiness · the slot layout (three poses: a row on desktop, a stack from 840px, the phone's own stack below 768) — and the rail's second rung, the extension row (.hdr-ext). */
 /* Link this sheet BEFORE the page's own <style> — equal specificity, the page wins. */
 /* Rooms: .room-light pins styles.css :root (a twin, change both), .room-dark re-inks. Chrome only, by decision: the kit never owns a seat's face, and never reads --hdr-h for its own box (header.js writes it, a reader sizes itself with it). */
 :root {
@@ -7,16 +7,24 @@
     --hdr-blur: none;
     --hdr-z: 100;
     --hdr-h: 48px; /* a floor — header.js republishes the real rail height */
+    --hdr-ext-z: 9; /* the ladder: resize 10 · rail 100 · detail 400 · composer 500 · error 600 · suggest 700 · modal 1000 — the row stays under the sheet that must cover it */
+    --hdr-ext-ease: cubic-bezier(0.2, 0, 0, 1);
+    --hdr-ext-shadow: 0 8px 20px -12px rgba(99, 102, 241, 0.16);
+    --hdr-ext-sheet-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 12px 28px -8px rgba(99, 102, 241, 0.18), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
 }
-/* ── the two rooms: a room answers surface · seam · blur, nothing else ── */
+/* ── the two rooms: a room answers surface · seam · blur · ext shadows, nothing else ── */
 .room-light {
     --hdr-surface: #fff;                   /* = styles.css --bg-secondary */
     --hdr-seam: rgba(0, 0, 0, 0.06);       /* = --border-light */
+    --hdr-ext-shadow: 0 8px 20px -12px rgba(99, 102, 241, 0.16);
+    --hdr-ext-sheet-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 12px 28px -8px rgba(99, 102, 241, 0.18), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
 }
 .room-dark {
-    --hdr-surface: rgba(15, 17, 23, 0.92); /* = notifications.html --chrome-bg */
+    --hdr-surface: rgba(15, 17, 23, 0.92); /* = .ntf-room --bg-canvas, translucent */
     --hdr-seam: rgba(255, 255, 255, 0.08); /* = --border-card */
     --hdr-blur: blur(12px);
+    --hdr-ext-shadow: 0 12px 24px -12px rgba(0, 0, 0, 0.55);
+    --hdr-ext-sheet-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 32px -8px rgba(0, 0, 0, 0.55);
 }
 
 .hdr {
@@ -60,12 +68,40 @@
     gap: 8px;
 }
 
-/* phone: the same three slots stacked, reading order kept */
-@media (max-width: 768px) { /* = panel.js MOBILE_BP — CSS cannot read the constant; app.js's checkHeaderSheet pins the pair */
+/* MARK: the extension row */
+/* TODO(hdr-ext): a `data-ext-pose="summoned"` opt-out waits for a wearer whose row is occasional on the DESKTOP too — the kit ships one pose pair (docked desktop · summoned phone) and no per-wearer knob without a wearer. */
+.hdr-ext {
+    position: sticky;
+    top: var(--hdr-h);
+    z-index: var(--hdr-ext-z);
+    min-height: 48px;
+    /* single-length fallbacks on purpose — a two-value fallback invalidates the whole shorthand */
+    margin: calc(-1 * var(--page-pad, 0px)) calc(-1 * var(--page-pad, 0px)) 12px;
+    padding: 0 var(--page-pad, 0); /* a bare 0 — the house length-zero-no-unit rule (0px is legal inside calc()) */
+    background: var(--hdr-surface);
+    border-bottom: 1px solid var(--hdr-seam);
+    box-shadow: var(--hdr-ext-shadow);
+    border-radius: 0;
+    -webkit-backdrop-filter: var(--hdr-blur);
+    backdrop-filter: var(--hdr-blur);
+}
+
+.hdr-ext:empty {
+    display: none;
+}
+
+[data-ext-toggle] {
+    --btn-accent-fill: var(--vs-accent);
+    width: var(--btn-h-sm);
+    padding-inline: 0;
+    display: none;
+}
+
+/* MARK: stack point */
+@media (max-width: 840px) { /* = header.js STACK_BP — 9px above the 831px touch, do not lower; app.js's checkHeaderSheet pins the pair */
     .hdr {
         grid-template-columns: minmax(0, 1fr);
-        padding: 10px 16px;
-        row-gap: 12px; /* clears the 6px hit-inset bleed of two 44px seats — the .lang-switcher's phone rhythm */
+        row-gap: 12px; /* clears the switch's 9px count-badge overhang */
     }
 
     .hdr-left,
@@ -74,14 +110,53 @@
         grid-column: 1;
     }
 
-    .hdr-left {
-        gap: 12px;
-    }
-
     /* an empty slot paints nothing and contributes no row — :empty counts whitespace, so an unused tag stays tag-only */
     .hdr-left:empty,
     .hdr-center:empty,
     .hdr-right:empty {
         display: none;
     }
+}
+
+/* phone: the stack it inherits from 840, plus the phone's own rungs */
+@media (max-width: 768px) { /* = panel.js MOBILE_BP — CSS cannot read the constant; app.js's checkHeaderSheet pins the pair */
+    .hdr {
+        padding: 10px 16px;
+    }
+
+    .hdr-left {
+        gap: 12px; /* clears the 6px hit-inset bleed of two 44px seats — the .lang-switcher's phone rhythm */
+    }
+
+    .hdr-ext {
+        position: fixed;
+        inset: var(--hdr-h) 0 auto 0;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        border-radius: 0 0 10px 10px;
+        box-shadow: var(--hdr-ext-sheet-shadow);
+        opacity: 0;
+        visibility: hidden;
+        transform: translateY(-6px);
+        pointer-events: none;
+        transition: opacity 120ms var(--hdr-ext-ease), transform 120ms var(--hdr-ext-ease), visibility 120ms;
+    }
+
+    .hdr-ext[data-open] {
+        opacity: 1;
+        visibility: visible;
+        transform: none;
+        pointer-events: auto;
+        transition: opacity 180ms var(--hdr-ext-ease), transform 180ms var(--hdr-ext-ease), visibility 180ms;
+    }
+
+    [data-ext-toggle] {
+        display: inline-flex;
+        width: var(--btn-touch-step);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hdr-ext { transition: none; }
 }

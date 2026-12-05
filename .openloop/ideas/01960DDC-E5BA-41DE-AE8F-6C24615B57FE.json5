@@ -1,0 +1,28 @@
+{
+  "created_at" : 817897805.1680254,
+  "done_at" : 818137884.9395407,
+  "last_executed_at" : 818131476.8316193,
+  "mini_subtasks" : [
+    {
+      "id" : "30FDC540-7662-4198-88BD-7FA2C8004513",
+      "output" : "Done — enabled vertical touch scrolling from .idea-track (ideas.css) and width-only resize reveals (ideas.js).\n↳ Verify mobile touch gestures on the Ideas page — automated checks miss real touch input and URL-bar resizes, so scroll or tap regressions could ship undetected.\nRemaining:\n- Mobile QA (≤768px): drag, swipe, pinch-zoom, taps, URL-bar resizes, #ideas-ext.\n- Cover bindWidthResizeReveal() in checkTrackReveal() (untested in ?sanity=1).\n- Stage, run _check_staged.sh, commit, and re-run.",
+      "result" : "ok",
+      "task" : "Enable vertical touch scrolling from the main content area of the Ideas page on mobile screens, so users no longer have to start dragging from the header to scroll. Make sure this works smoothly without breaking existing taps or gestures inside the main content."
+    },
+    {
+      "id" : "95081034-8798-4210-B159-52D9F567F9B3",
+      "output" : "Done — Ideas self-check now verifies width-change reveal via checkResizeReveal in ideas.js (55 OK at all 4 gate widths) and updates web-frontend.md.\n↳ Pin the single bindWidthResizeReveal call above the sanity split in _check_js.sh — otherwise a duplicate bind in startPolling passes self-check and breaks live loads.\nRemaining:\n- Commit changes and run _check_js.sh, _check_live.sh, and _check_staged.sh.\n- Manually test mobile device rotation across the 840px and 768px breakpoints.",
+      "result" : "ok",
+      "task" : "Extend the Ideas page's existing self-check so it also exercises the newly added reveal-on-width-change behavior, which currently runs completely unverified. This locks in the recent touch-scrolling fix and lets regressions surface automatically before manual mobile QA begins."
+    },
+    {
+      "id" : "FC8FCA47-424F-427F-84D9-26B314CA94EA",
+      "output" : "Done — the once-only resize-reveal pin is landed and green across gate, door and mutation matrix.\n↳ Close §21's alias blind spot — an aliased bind still counts as one site and ships green while real page loads throw.\nRemaining:\n- §17–§19 pins still use silent `?.` stat reads (5 sites).\n- mustThrow proves only \"something threw\", not the guard's sentence.\n- Nothing pins ISOLATED_RUN === false.\n- Passed verdict paints the loading pose (contrast 3.15:1).\n- Staged/bash -n checks unrun here (no git metadata).",
+      "result" : "ok",
+      "task" : "Extend the Ideas page's automated check so it confirms the resize-reveal behavior is wired up exactly once at startup — a duplicate registration would currently pass unnoticed and break real page loads."
+    }
+  ],
+  "state" : "done",
+  "text" : "On mobile acreen ideas.html is not scrollable vertically when touch point is on the main content - i can't only scroll when initial touch point is in the header.",
+  "workflow_id" : "api-work"
+}

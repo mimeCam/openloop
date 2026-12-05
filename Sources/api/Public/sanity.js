@@ -40,12 +40,12 @@
         'border-bottom-right-radius', 'border-bottom-left-radius'];
     const FACE_KEBABS = ['height', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
         'border-top-width', 'border-top-style', 'border-top-color', 'border-radius', 'background-color',
-        'color', 'font-size', 'font-weight', 'line-height', 'column-gap', 'box-shadow'];
+        'color', 'font-size', 'font-weight', 'line-height', 'column-gap', 'box-shadow', 'text-decoration-line'];
     // kebab is what a stylesheet declares, camel is what getComputedStyle returns — one list, derived, never two
     const FACE_PROPS = FACE_KEBABS.map(kebab => kebab.replace(/-([a-z])/g, (_, c) => c.toUpperCase()));
     // CSSOM never expands a shorthand for getPropertyValue — a sheet may declare either spelling
     const FACE_SHORTHANDS = ['background', 'border', 'border-top', 'border-color', 'border-width',
-        'border-style', 'padding', 'font', 'gap'];
+        'border-style', 'padding', 'font', 'gap', 'text-decoration'];
     const FACE_SPELLINGS = [...FACE_KEBABS, ...FACE_SHORTHANDS, ...CORNER_RADII];
 
     /** @type {PanelKit} */
@@ -255,7 +255,7 @@
     }
 
     // MARK: who paints a live element — the file pin's live twin
-    const INLINE_SHEET = '(inline)'; // one dialect with app.js sheetOrder() and new.js HOST_SHEET
+    const INLINE_SHEET = '(inline)'; // one dialect with app.js sheetOrder()
     const ADOPTED_SHEET = '(adopted)';
     const STYLE_ATTRIBUTE = '(style attribute)';
     const NO_PARENT = '';

@@ -1,4 +1,4 @@
-/* button.css — the one push button: <button class="btn" data-tone data-size data-variant data-diameter>Label</button> */
+/* button.css — the one push button: <button class="btn" ...> or <a class="btn" href="..." ...>Label</a> (data-tone data-size data-variant data-diameter) */
 /* an omitted tone IS calm, an omitted size IS md; circles add .round — the seat owns the diameter */
 /* link it BEFORE the page's own <style> — the page wins geometry only, a page-local .btn skin is a review reject; rooms re-ink --btn-* tokens, never skin */
 /* a state is an attribute (aria-pressed / aria-expanded / aria-current, data-variant) or a kit class (.saved/.busy/.armed), never a page class */
@@ -63,6 +63,7 @@
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
+    text-decoration: none;
     vertical-align: middle;
     cursor: pointer;
     transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease, opacity 0.15s ease; /* opacity: a seat's wake (dim → live) breathes too — motion, not a face */

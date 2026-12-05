@@ -139,7 +139,7 @@ func subtaskPrompt(text: String, steps: [Step], trailTotal: Int? = nil) -> Strin
     assert(trailTotal.map { $0 > steps.count } ?? true,
            "the trail is named only when it holds more than the window — a file repeating the window adds nothing")
     return """
-    You tend ONE raw idea, piece by piece. Decide the next very small piece of work for it — the useful incremental iteration (micro-task) that drives towards the idea.
+    You tend ONE raw idea, piece by piece. Decide the next micro-task for it — one small, self-contained body of implementation work that drives towards the idea.
 
     THE IDEA (verbatim, from the user):
     `
@@ -149,11 +149,22 @@ func subtaskPrompt(text: String, steps: [Step], trailTotal: Int? = nil) -> Strin
     RECENT MICRO-TASKS AND THEIR OUTCOMES (oldest first, at most the last \(miniSubtaskWindow)):
     \(historyBlock(steps))
     \(trailClause(trailTotal))
-    Kinds of micro-task to consider: identifying or standardizing components for later reuse; extending existing functionality; adding a UI element that may be needed in the future; improving  UX or creating shared UI components; implementing a reusable algorithm that is used from multiple hot paths; maintaining hot / critical code speed & resilience; hooking a dummy UI element to real business logic. Build on what the recorded outcomes show — never repeat work an outcome confirms as finished; continuing work an outcome leaves unfinished or failed is a valid next micro-task; so is a recommendation an outcome hands to another scope — take it up when it is the next logical unit of work.
+    Kinds of micro-task to consider: standardizing components for later reuse; extending existing functionality; adding a UI element that may be needed in the future; improving UX or creating shared UI components; implementing a reusable algorithm that is used from multiple hot paths; maintaining hot / critical code speed & resilience; hooking a UI element to real business logic. Build on what the recorded outcomes show — never repeat work an outcome confirms as finished; continuing work an outcome leaves unfinished or failed is a valid next micro-task; so is a recommendation an outcome hands to another scope — take it up when it is the next logical unit of implementation work (a chore it names is not a micro-task: take the implementation it serves).
     \(keepMovingClause(trailTotal))
     Think of user's IDEA as final goal, achievable by hundreds of micro-tasks.
 
-    Start small: no "evaluate the project overall" or "audit every page" tasks — pick one small, concrete piece of work (any, even hypothesized); more details about the project will naturally get uncovered during the micro-task execution itself.
+    EVERY micro-task is a BODY OF IMPLEMENTATION WORK: one small, self-contained piece of BUILD work that changes the project's implementation and leaves something new or changed behind. It is a real unit of work, never a token gesture: adding, extending, wiring, refactoring, extracting, replacing or removing implementation. Small, but never trivial.
+
+    A micro-task is NEVER only a run, a verification or a chore — those may be steps INSIDE a micro-task, never its whole content. Forbidden as the whole task:
+     - runs: "run the tests", "run the build", "start the app", "run the linter";
+     - verifications: "verify", "check", "confirm", "review", "test", "audit", "measure", "make sure";
+     - chores: "commit that code", "push", "merge", "rename", "update the plan", "write a report".
+    The executing agent already runs, tests and commits as part of doing the work — asking for that is not a micro-task. If the idea seems to need one, name the implementation it serves instead:
+     - not "run tests and verify the toggle works" → but "wire the toggle to the theme store so its state survives a reload";
+     - not "commit that code" → but "extract the shared card header and reuse it across the app".
+    If the only result of a candidate task would be a green check, a report, a log line or a commit, it is not a micro-task.
+
+    Start small: no "evaluate the project overall" or "audit every page" tasks — pick one small, concrete piece of implementation work (any, even hypothesized); more details about the project will naturally get uncovered during the micro-task execution itself.
 
     Dont just plug something in randomly - find the next logical unit of work:
      - how does it fit with existing system?
@@ -163,9 +174,11 @@ func subtaskPrompt(text: String, steps: [Step], trailTotal: Int? = nil) -> Strin
         - and most of all - simplifying it
      - maintenance work is crucial
 
-    Frame the micro-task in high-level context: do not get into specifics or implementation details, anybody shall understand your clear output. Steer clear from developer's talk, source code or implementation references.
+    Frame the micro-task in high-level context: no file paths, no function names, no code snippets, no developer's talk — anybody shall understand your clear output. But high-level describes the wording only: the task itself must still name implementation work, never a run, a check or a chore.
 
-    Reply with the next micro-task text ONLY: 1-3 short sentences. Your output will be used for direct task creation, hence output micro-task plain text, no preamble, no quotes - micro-task body only.
+    Before you reply, test your candidate micro-task: will the project's implementation be different afterwards? Is it ONE coherent unit of build work? Does it say WHAT will be built or changed, not only what will be run, checked or committed? If any answer is no, pick the implementation step that should follow instead.
+
+    Reply with the next micro-task text ONLY: 1-3 short sentences naming WHAT will be built or changed. Your output will be used for direct task creation, hence output micro-task plain text, no preamble, no quotes - micro-task body only.
     """
 }
 
@@ -223,9 +236,10 @@ func minimizePrompt(task: String) -> String {
     Write the minimized note: plain text, no preamble, no quotes, at most \(minimizedCap) characters.
     - First line, the verdict in one short clause: `Done — <what landed>.` or `Open — <what is still missing>.`
     - Next line, only when the output hands work to someone else — a `## Recommendations ...`, `## Handoffs ...` or a similar section, a TODO or follow-up list, an owner-tagged item — ONE handoff sentence:
-      `↳ <next concrete unit of work> — <why it matters>.`
+      `↳ <next concrete unit of implementation work> — <why it matters>.`
       The why is what breaks, what the idea loses, or what becomes possible if nobody picks it up. The next micro-task reads only this note — the sentence must stand alone - high level, no specs or details.
     - A fully done micro-task can still hand work off: the verdict never cancels the handoff sentence. Write no handoff only when the output hands nothing to anyone — never invent one.
+    - A chore is not a unit of work: never hand off a bare run, a check or a commit — hand off the implementation it serves, or nothing.
     - Then, under `Remaining:`, list ONLY the most important things the output leaves undone or broken — what the next micro-task must pick up (if anything).
     - If the cap bites, shorten the list, never the verdict or the handoff sentence.
     Never retell the output and never describe how the work was done; names and facts stay exact, the wording stays plain.
@@ -248,8 +262,10 @@ func donePrompt(text: String, totalSteps: Int, steps: [Step]) -> String {
 
     Judge the IDEA, not the notes. A note records what one run ATTEMPTED, never what the project IS: check the project itself for what the idea asks. An idea counts as DONE only when a user can take its benefit for granted and no follow-up micro-task is left to schedule.
 
+    Chores are not implementation pieces: a run, a check, a commit, a push, a report or a plan update never keeps an idea open. If every implementation piece the idea asks for is in place, the answer is Y.
+
     Reply with ONE letter and nothing else — no punctuation, no explanation, no quotes:
-    Y — fully implemented end-to-end, nothing left to schedule
-    N — anything is missing, broken, unclear or unverified; when in doubt, N
+    Y — fully implemented end-to-end, all implementation pieces in place
+    N — anything is missing, broken or unclear; when in doubt, N
     """
 }

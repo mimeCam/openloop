@@ -2,7 +2,7 @@
 # _check_staged.sh - the landing gate: the tree you are about to commit is the tree the other gates just proved.
 # It reads the INDEX, never the worktree, so it is the one check that catches a half-staged landing: a commit that carries the
 # switch but drops its count is green on its own tree (_check_js.sh pins whichever form it is handed) and red only here.
-#   1. the index wears the unread count on all four wearers, on the nav's last seat;
+#   1. the index wears the unread count on all three wearers, on the nav's last seat;
 #   2. the index carries none of the retired counters (the rail bell, the title pill);
 #   3. no path in the landing set is half-staged or edited-but-unstaged, so a green gate above is a proof of the commit;
 #   4. no file in the landing set is untracked, because git add -u stages tracked paths only and would drop it.
@@ -21,7 +21,7 @@ node -e '
     const { execFileSync } = require("child_process");
     const root = process.argv[1];
     const git = args => execFileSync("git", args, { cwd: root, encoding: "utf8" });
-    const wearers = ["index.html", "ideas.html", "new.html", "notifications.html"];
+    const wearers = ["index.html", "ideas.html", "notifications.html"];
     const LANDING = ["Sources/api/Public", "scripts/agent", "web-frontend.md"];
     const RETIRED = "notif-badge|notif-count|unread-pill|unread_pill|unreadPill";
     const badge = /<span class="vs-count" hidden aria-hidden="true"><\/span>/g;

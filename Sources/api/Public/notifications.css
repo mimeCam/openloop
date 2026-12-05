@@ -1,4 +1,4 @@
-/* .ntf-room is the dark room and a SUBTREE scope, never :root — the all-in-one page's :root is the light room its ideas and projects panes wear */
+/* .ntf-room is the dark room and a SUBTREE scope, never :root — keeps dark tokens isolated from kit :root defaults */
 .ntf-room {
     --bg-canvas:      #0f1117;
     --bg-card:        #16181f;
@@ -13,7 +13,6 @@
     --text-primary:   #f0f0f5;
     --text-muted:     #8e8ea0;
     --text-faint:     #4a4a5a; /* separators only — 2.0:1 carries nothing functional */
-    --chrome-bg:      rgba(15, 17, 23, 0.92); /* = .room-dark's --hdr-surface (header.css) — change both */
     --column-max:     720px;
     /* search-hit wash — match highlighting (the chip's warn pose shares --accent-amber) */
     --search-hl-wash: rgba(255, 178, 36, 0.18);
@@ -27,28 +26,27 @@
     --ph-action-ink:       var(--accent-blue);
     --ph-action-hover-ink: var(--accent-blue);
     --ph-action-border:    rgba(10, 132, 255, 0.4);
-    /* the typing surface — field.css derives these at :root too */
+    /* field.css derives these at :root — the dark room declares its own field face so link order never decides it */
     --field-ink:             var(--text-primary);
     --field-placeholder-ink: var(--text-muted);
-    /* the room's own face and type scale — the same three declarations on both carriers, so a row reads 14px on either page */
+    --field-surface:         rgba(255, 255, 255, 0.04);
+    --field-border:          rgba(255, 255, 255, 0.10);
+    --field-border-hover:    rgba(255, 255, 255, 0.18);
+    --field-saved-ink:       var(--accent-green);
+    /* the room's own face and type scale */
     background: var(--bg-canvas);
     color: var(--text-primary);
     font-family: Inter, -apple-system, sans-serif;
     font-size: 14px;
     line-height: 1.6;
 }
-/* the host's pane only — [data-view-pane] is the all-in-one page's marker; the standalone page carries none */
-[data-view-pane].ntf-room {
-    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-    box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.18);
-}
-/* the host's inline rule republishes these two tokens */
 .ntf-stage {
-    max-width: var(--stage-w, var(--column-max));
+    --page-pad: 16px;
+    max-width: var(--column-max);
     margin: 0 auto;
-    padding: var(--page-pad, 0 16px);
+    padding: var(--page-pad);
 }
-* { margin: 0; padding: 0; box-sizing: border-box; } /* = styles.css on the host — byte-identical there, the only reset on the standalone */
+* { margin: 0; padding: 0; box-sizing: border-box; }
 .ntf-title {
     display: flex;
     align-items: center;
@@ -66,24 +64,19 @@
     font-size: 14px;
     color: var(--text-muted);
 }
-/* rail icon squares — the skin is button.css's .btn (data-size="sm" on the seat); the sheet keeps the square, the reveal and the "search is open" pose */
-.mark-all-btn,
-.search-toggle {
+/* rail icon squares — the skin is button.css's .btn (data-size="sm" on the seat); the mark-all seat keeps its square.
+   The mark-all seat reserves its box — a read-state flip must never move the rail (visibility + opacity, never display). */
+.mark-all-btn {
     width: var(--btn-h-sm);
     padding-inline: 0;
+    visibility: hidden;
+    opacity: 0;
 }
-/* the mark-all seat reserves its box — a read-state flip must never move the rail (visibility + opacity, never display) */
-.mark-all-btn { visibility: hidden; opacity: 0; }
 .mark-all-btn.visible { visibility: visible; opacity: 1; }
-.search-toggle { display: none; }
 /* the ?sanity=1 door rests the polling seats — the kit sheets outrank the UA's [hidden], so this rule carries the door's intent */
 #ntf-running-badge[hidden],
 #ntf-running-timer[hidden] { display: none; }
-.search-toggle[aria-expanded="true"] {
-    color: var(--accent-blue);
-    border-color: rgba(10, 132, 255, 0.28);
-}
-/* the poll chip's dark face — scoped: unscoped it would re-ink the ideas pane's chip on the all-in-one page */
+/* the poll chip's dark face — scoped to .ntf-room */
 .ntf-room .countdown-chip {
     --chip-ink: var(--text-muted);
     --chip-border: var(--border-card);
@@ -98,23 +91,14 @@
     --chip-hover-border: rgba(52, 199, 89, 0.3);
 }
 
-/* MARK: filter deck */
-/* --hdr-h is the kit's (header.css :root carries the floor, header.js publishes the real one) — read it plain, never a page-side fallback */
+/* MARK: the filter deck — the row's content */
 .filter-bar {
-    position: sticky;
-    top: var(--hdr-h);
-    z-index: 9;
     display: flex;
     flex-direction: column;
     gap: 8px;
     max-width: var(--column-max);
-    margin: 8px auto 12px;
+    margin: 0 auto;
     padding: 12px 16px;
-    background: var(--chrome-bg);
-    backdrop-filter: blur(12px);
-    border: 1px solid var(--border-card);
-    border-radius: 10px; /* the house ladder: 16 the sheet · 10 the deck and the rows · 8 the controls · 6 the chips · 3 the highlight */
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 16px rgba(0, 0, 0, 0.3);
 }
 .filter-wrap { position: relative; display: flex; align-items: center; }
 /* the skin is field.css's (.field) — the seat keeps its size, the glyph/kbd/✕ pockets and the room's blue accent */
@@ -169,7 +153,7 @@
 .filter-wrap.armed .filter-x { opacity: 1; visibility: visible; }
 
 /* Running-tasks badge — the skin lives in runningbadge.css; this dark room re-inks one token */
-/* the live ink is a room decision: unscoped, --rb-live-ink on a light rail resolves to 3.3:1 for an 11px digit */
+/* the live ink is a room decision: scoped to .ntf-room so the dark canvas gets --accent-green */
 .ntf-room .running-badge { --rb-live-ink: var(--accent-green); }
 
 .list {
@@ -343,28 +327,8 @@ mark.hl {
 /* the rule follows the lower-specificity :hover state (no-descending-specificity) */
 .notif.unread .mark-read-btn { color: var(--accent-blue); }
 
-/* MARK: mobile — search demoted to a summoned sheet, 44px targets (panel.css's contract) */
+/* MARK: mobile — the row is the kit's summoned sheet (header.css); the wearer's content only grows its targets (panel.css's contract) */
 @media (max-width: 768px) {
-    .search-toggle { display: inline-flex; }
-    .filter-bar {
-        position: fixed;
-        inset: var(--hdr-h) 0 auto 0;
-        max-width: none;
-        margin: 0;
-        border-radius: 0 0 10px 10px;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 32px -8px rgba(0, 0, 0, 0.55);
-        opacity: 0;
-        visibility: hidden;
-        transform: translateY(-6px);
-        pointer-events: none;
-        transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s;
-    }
-    body.search-open .filter-bar {
-        opacity: 1;
-        visibility: visible;
-        transform: none;
-        pointer-events: auto;
-    }
     .list { padding-top: 16px; }
     /* 16px + the 44px floor are field.css's diet — the pockets re-inset for the bigger chrome */
     #filter-input {
@@ -397,7 +361,3 @@ mark.hl {
 }
 /* rail priority ladder as width shrinks — title + pill + actions always survive */
 @media (max-width: 480px) { .ntf-scope { display: none; } }
-@media (max-width: 420px) { #ntf-running-timer { display: none; } }
-@media (prefers-reduced-motion: reduce) {
-    .filter-bar { transition: none; }
-}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# _check_live.sh - the live (in-browser) gate: the button wall + every page suite (PAGES below), each in the color rooms its tokens define, at both widths.
+# _check_live.sh - the live (in-browser) gate: the button wall + every page suite (PAGES below), each in the color rooms its tokens define, at every width in WIDTHS.
 # Proves the LOOK computed - a leftover page skin passes every string pin and fails here.
 # Usage: scripts/agent/_check_live.sh   (override the browser: CHROME=/path/to/chrome scripts/agent/_check_live.sh)
 set -o errexit
@@ -47,8 +47,11 @@ sanity_of() {
 }
 
 # headless Chromium clamps the window to a 500px minimum - the phone leg asserts the MODE, never 375 (a true 375 leg needs CDP device emulation)
-DESK_W=1200; DESK_H=800
-PHONE_W=500; PHONE_H=580
+readonly DESK_W=1200 DESK_H=800
+readonly STACK_W=840
+readonly ROW_W=$((STACK_W + 1))
+readonly PHONE_W=500 PHONE_H=580
+readonly MODE_DESKTOP='desktop' MODE_PHONE='phone'
 
 # --allow-file-access-from-files: a file:// page is an opaque origin — without it every sheet contract SKIPs instead of proving.
 dump() {
@@ -65,15 +68,22 @@ PAGES=(
     "workflow-log|workflow-log.html?instance=x&session=y&sanity=1|$BOTH_ROOMS"
     "home|index.html?sanity=1|$BOTH_ROOMS"
     "ideas|ideas.html?sanity=1|$BOTH_ROOMS"
-    # new: the all-in-one page (the ideas, the projects and the notifications view under one rail) — light rail, one dark pane; &instance= hands the third guest a scoped road
-    "new|new.html?sanity=1&instance=%2Fproj%2Fx|$BOTH_ROOMS"
     "notifications|notifications.html?sanity=1|$BOTH_ROOMS"
 )
-# width | height | the mode the mirror must report
+# width | height | the mode the mirror must report — the two stack rungs are DESKTOP on purpose: sanityKit.mode() flips at MOBILE_BP (768), below STACK_BP
 WIDTHS=(
-    "$DESK_W|$DESK_H|desktop"
-    "$PHONE_W|$PHONE_H|phone"
+    "$DESK_W|$DESK_H|$MODE_DESKTOP"
+    "$STACK_W|$DESK_H|$MODE_DESKTOP"
+    "$ROW_W|$DESK_H|$MODE_DESKTOP"
+    "$PHONE_W|$PHONE_H|$MODE_PHONE"
 )
+
+assert_widths() {
+    (( PHONE_W < STACK_W && STACK_W < ROW_W && ROW_W < DESK_W )) || {
+        echo "check-live: invalid width ladder - need $PHONE_W < $STACK_W < $ROW_W < $DESK_W" >&2
+        exit 1
+    }
+}
 
 # a hermetic suite never logs CORS / Uncaught / SyntaxError - such a line is a check escaping its stub
 assert_clean_console() {
@@ -126,8 +136,8 @@ assert_wall_banner() {
 run_leg() {
     local page file rooms w h mode label artifact mirror
     IFS='|' read -r page file rooms w h mode <<<"$1"
-    label="$page @ $mode"
-    artifact="$work/$page-$mode.html"
+    label="$page @ ${mode} ${w}px"
+    artifact="$work/$page-$mode-$w.html"
     dump "file://$public/$file" "$w" "$h" > "$artifact" 2> "$artifact.log"
     assert_clean_console "$artifact.log" "$label"
     # only the extracted mirror is inspected - the pages' own inline scripts contain the literal "FAIL "
@@ -144,12 +154,13 @@ green_line() {
         IFS='|' read -r page file rooms <<<"$row"
         line="${line:+$line · }$page ($rooms)"
     done
-    echo "check-live: all green — $line — both widths"
+    echo "check-live: all green — $line — ${#WIDTHS[@]} widths"
 }
 
+assert_widths
 for page in "${PAGES[@]}"; do
     for width in "${WIDTHS[@]}"; do run_leg "$page|$width"; done
 done
 
-if (( fail )); then echo "check-live: FAILED — red legs above (each 'FAIL - <page> @ <mode>' line names its wound)" >&2; exit 1; fi
+if (( fail )); then echo "check-live: FAILED — red legs above (each 'FAIL - <page> @ <mode> <width>px' line names its wound)" >&2; exit 1; fi
 green_line

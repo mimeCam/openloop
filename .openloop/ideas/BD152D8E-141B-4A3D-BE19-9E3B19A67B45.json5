@@ -1,0 +1,22 @@
+{
+  "created_at" : 817841577.5041437,
+  "last_executed_at" : 817936943.7575727,
+  "workflow_id" : "api-work",
+  "text" : "Let's find any outstanding bugs related to `ideas` feature and ensure to fix and write tests so that identified bug(s) do not hunt us later. Ideas are saved as JSON5 in project's folder ./openloop/ideas/* - including a state, like if it is being executed or not and what computer executes it. I sync folders between multiple computers - and only 1 computer can execute an idea from a project at a time. Next, I see an issue where my computer-A shows an idea and works on it, and for some reason computer-B does not show that idea, even though I confirmed that idea's json5 file was synced. This leads me to believe that there are bugs in idea's execution flow. Also on ideas.html I want clear statuses - it is OK in idea's cell view to indicate what computer executes it now (if any). REgarding tests - I prefer long function names that explicitly describe desired businesss logic, e.g.: `ensureOneActiveProjectRunsAtATimeWithManyComputers()` - that kind of naming, keeping things extremelly descriptive in tests. I also seems to be having trouble with pausing an idea on ideas.html - this is a single report so far, so may be noop - but worth double checking that web frontend + api are solid - and of course idea's status changes, but it is not terminated right away if it is already running/executing - we may (or may not) need a special status indicating that it is executing right now and to be paused when micro-task completed. Basically adopt common sense and ensure ideas.html are rock solid (as well as projects web page that also allows to pause execution of ideas within projects - not ideas individually - note: there is a pause for ideas engine (global), then pause for project itself, and then final lever is pausing individual idea).",
+  "state" : "done",
+  "mini_subtasks" : [
+    {
+      "output" : "Done — mid-step pause is honest and pinned: the finishing machine is kept, cleared at step end, resume refused, foreign pause refused (C48–C51, C53); all gates green.\n↳ Release owner writes the upgraded-fleet line into the release note — otherwise a mixed-version fleet can double-run an idea.\nRemaining: `_check_staged.sh` never ran (no git work tree); `_check_live.sh` not re-run this pass; machine-name roster TODO and since-chip pose still undecided.",
+      "task" : "Make a pause issued while an idea is mid-step honest and safe: the idea remembers which computer is still finishing its current micro-task, reads as \"paused · finishing its current step on ⟨machine⟩\" until that step ends, and refuses a resume until then — so two computers can never run the same idea at once. The pause control already ships an unused \"finishing\" state; hook it to this real state instead of leaving it dormant. Pin the flow with long, descriptive tests (a mid-step pause keeps the finishing machine, the step's end clears it, a resume during the finishing step is refused, a pause on another machine's live idea is still refused).",
+      "id" : "4D16AC47-B391-4B2E-A693-072BC38DCCD2",
+      "result" : "ok"
+    },
+    {
+      "output" : "Done — Mid-step pauses now lock their project and push it behind free projects for other computers until release or 16h expiry, leaving unrelated projects free in parallel, with all 245 XCTests and C52/C58 sanity checks green.\n↳ Review git status and git diff on the host before committing — catches out-of-scope changes or dropped pre-existing comments that could not be checked while .git was unmounted.",
+      "task" : "Close the multi-computer exclusivity gap left open by mid-step pauses: while one computer is still finishing a paused idea's current step, that project must stay locked to other computers (and pushed behind free projects in their queue) so two computers can never work in the same project at once. Once the step ends—or if the computer disappears and its claim expires—the project must reopen cleanly for other computers, while unrelated projects stay free to run in parallel the whole time. Pin every branch of this rule with long, descriptive business-logic tests.",
+      "id" : "7B84B4B7-41D0-43F0-8514-2CB174393B4F",
+      "result" : "ok"
+    }
+  ],
+  "done_at" : 817943480.2750858
+}

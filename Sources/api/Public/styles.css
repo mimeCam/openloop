@@ -35,6 +35,13 @@
     --btn-shadow-float: 0 4px 16px rgba(99, 102, 241, 0.12);
     --btn-shadow-float-hover: 0 6px 24px rgba(99, 102, 241, 0.16);
 
+    /* field.css's dark defaults re-inked for the light room — the kit loads first, so this :root wins at equal specificity; files.html links the kit after this sheet and still re-inks page-side (load-bearing, not a twin); --field-radius stays the kit's control lane (see .idea-text) */
+    --field-surface: var(--bg-tertiary);
+    --field-border: rgba(0, 0, 0, 0.10);
+    --field-border-hover: rgba(0, 0, 0, 0.18);
+    --field-accent: var(--accent-primary);
+    --field-saved-ink: #166534;
+
     --text-primary: #1a1a2e;
     --text-secondary: #4a4a68;
     --text-muted: #6e6e8a;
@@ -88,27 +95,6 @@ body {
     padding: 20px 24px;
 }
 
-.app-brand {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    line-height: 1.4;
-}
-
-/* home's three-line brand block overflows the 36px switch row — one row here, so the horizon holds on the swap */
-@media (min-width: 769px) {
-    .app-brand {
-        flex-flow: row wrap;
-        align-items: baseline;
-        justify-content: flex-end;
-        column-gap: 8px;
-    }
-
-    .app-brand > * {
-        white-space: nowrap;
-    }
-}
-
 /* twin of graph.html's .lang-switcher — change both */
 .lang-switcher {
     display: flex;
@@ -122,27 +108,6 @@ body {
 
 /* the text twin of the kit's 15px icon slot — the flag never inherits the seat's 11px label; twin of graph.html's .btn-glyph (change both) */
 .btn-glyph { font-size: 15px; line-height: 1; }
-
-.app-title {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text-primary);
-}
-
-.app-subtitle {
-    font-size: 10px;
-    color: var(--text-secondary);
-    text-decoration: none;
-}
-
-.app-subtitle:hover {
-    color: var(--accent-primary);
-}
-
-.app-version {
-    font-size: 11px;
-    color: var(--text-muted);
-}
 
 /* Machine-readable API guide (llms.txt) — discoverability affordances.
    Reuses only existing tokens; no new visual language. */
@@ -592,46 +557,34 @@ body {
     pointer-events: none;
 }
 
-/* TODO: phase 2 of the field kit (field.css) — retire this light-room family
-   and its siblings below onto .field: .idea-text (+ .saved echo, stateful
-   seat chrome), .subview-search / .selector-search (icon pockets), .persona-input
-   (+ [readonly] — a state the v1 kit does not own yet; decide at migration),
-   .workflow-ask-input and the .wf-*-input editor forms. Seats keep accent,
-   size and label furniture per the field.css contract. */
+/* TODO: phase 2 of the field kit (field.css) — .idea-text is on the kit now (it wears .field and
+   keeps only the seat-owned axes below, and its saved face is the kit's .field.saved state); still to
+   migrate, one at a time: .subview-search / .selector-search (icon pockets), .persona-input (+ [readonly] —
+   a state the v1 kit does not own yet; decide at migration), .workflow-ask-input and the .wf-*-input
+   editor forms. Seats keep accent, size and label furniture per the field.css contract. */
 .idea-text {
     width: 100%;
-    height: 36px; /* resting strip; .open releases it to rows=2 */
-    min-height: 36px;
+    height: 36px; /* resting strip; .open releases it to IDEA_COMPOSER_ROWS (app.js) */
     resize: none; /* the napkin keeps its strip — the corner grip belongs to the open composer below */
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
-    font: inherit;
-    font-size: 13px;
-    line-height: 1.45;
+    --field-radius: var(--radius-sm); /* one radius per composer row: the picker trigger and the send button wear --radius-sm */
     padding: 7px 10px 7px 30px; /* room for the bulb */
-    outline: none;
-    transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 
-.idea-text::placeholder { color: var(--text-faint); }
+/* desktop voice only — the phone rung wears the kit's own diet; a bare 13px / 36px later in source order would out-rank it */
+@media (min-width: 769px) {
+    .idea-text { font-size: 13px; min-height: 36px; }
+}
 
 /* the open composer wears graph.html's resize policy (field.css leaves the axis
    seat-owned): drag the corner and the whole idea reads at once. The drag writes
    an inline height — app.js replays it across the 30s rebuild, so the field the
-   user stretched stays stretched while they type (ideaSizes). */
+   user stretched stays stretched while they type (ideaSizes).
+   No min-height here: it beats the drag's inline height — five lines is rows' default (app.js), never a floor. */
 .idea-capture.open .idea-text {
     height: auto;
-    min-height: 60px;
     resize: vertical;
-    background: var(--bg-secondary);
-    border-color: var(--border-medium);
-}
-
-.idea-text:focus {
-    border-color: var(--accent-primary);
-    box-shadow: 0 0 0 3px var(--accent-glow); /* house focus ring */
+    --field-surface: var(--bg-secondary);
+    --field-border: var(--border-medium);
 }
 
 .idea-actions {
@@ -779,7 +732,8 @@ body {
 
 .idea-submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
-/* the saved pulse — the strip becomes the receipt for ideaSavedPulseMs (app.js) */
+/* the saved pulse — the strip becomes the receipt for ideaSavedPulseMs (app.js). The page owns its VISIBILITY and its
+   pop; the field's face (the saved-ink hairline + wash) is field.css's .field.saved — a page-local saved skin is a review reject. */
 .idea-saved-note {
     display: none;
     position: absolute;
@@ -787,15 +741,10 @@ body {
     top: 17px;
     font-size: 11px;
     font-weight: 500;
-    color: #16a34a;
+    color: var(--field-saved-ink); /* the label and the field are ONE green — two greens in a row read as two signals */
 }
 
 .idea-capture.saved .idea-saved-note { display: block; }
-
-.idea-capture.saved .idea-text {
-    border-color: rgba(34, 197, 94, 0.5);
-    background: rgba(34, 197, 94, 0.15);
-}
 
 .idea-capture.saved { animation: badge-pop-anim 0.35s ease; }
 
@@ -809,8 +758,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .idea-capture.saved { animation: none; }
-    .idea-capture.saved .idea-text { transition: border-color 1.2s ease; }
+    .idea-capture.saved { animation: none; } /* the receipt's pop is page-side motion; its 1.2s colour fade rides in field.css's own stamp */
     .idea-capture.open .idea-actions { animation: none; }
     .idea-picker.open .idea-picker-menu { animation: none; }
 }
@@ -1128,11 +1076,6 @@ mark {
     .instance-family {
         padding: 2px 0;
         margin-bottom: 10px;
-    }
-
-    .app-version,
-    .app-subtitle {
-        display: none;
     }
 
     .instance-row {

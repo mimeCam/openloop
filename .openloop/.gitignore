@@ -3,3 +3,5 @@ logs*
 state*.json5
 *.tmp
 secrets.json5
+ideas/*
+!ideas/.gitkeep

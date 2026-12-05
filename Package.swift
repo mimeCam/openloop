@@ -75,6 +75,7 @@ let package = Package(
 //                .define("ISOLATED_RUN_SWEEPS", .when(configuration: .debug)),
 //                .define("ISOLATED_RUN_IDEAS", .when(configuration: .debug)),
 //                .define("ISOLATED_RUN_RUNNING_SINCE", .when(configuration: .debug)),
+//                .define("ISOLATED_RUN_HOME", .when(configuration: .debug)),
 //                .define("ISOLATED_RUN", .when(configuration: .debug)),
             ]
         ),

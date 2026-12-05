@@ -11,14 +11,27 @@
     const SEAT_SELECTOR = '.lang-btn';
     const PRESSED_ATTRIBUTE = 'aria-pressed';
 
-    /** @param {LangChange} [onChange] */
+    /** @param {LangChange} [onChange] @returns {string} */
     function initLangSwitcher(onChange) {
-        bindLangButtons(storedLang(), onChange);
+        const current = storedLang();
+        bindLangButtons(current, onChange);
+        return current;
     }
 
     /** @returns {string} */
     function storedLang() {
-        return localStorage.getItem(STORAGE_KEY) ?? DEFAULT_LANG;
+        console.assert(DEFAULT_LANG.length > 0, 'lang: DEFAULT_LANG names the language a refused storage falls back to');
+        try {
+            const stored = localStorage.getItem(STORAGE_KEY);
+            return stored === null ? DEFAULT_LANG : stored;
+        } catch { return DEFAULT_LANG; }
+    }
+
+    /** @param {string} lang */
+    function storeLang(lang) {
+        console.assert(lang.length > 0, 'lang: storeLang requires a non-empty language');
+        try { localStorage.setItem(STORAGE_KEY, lang); }
+        catch { return; }
     }
 
     /** @param {string} current @param {LangChange} [onChange] */
@@ -47,7 +60,7 @@
 
     /** @param {string} lang @param {LangChange} [onChange] */
     function setLang(lang, onChange) {
-        localStorage.setItem(STORAGE_KEY, lang);
+        storeLang(lang);
         langSeats().forEach(btn => syncLangButton(btn, lang));
         if (onChange) onChange(lang);
     }

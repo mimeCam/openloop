@@ -16,10 +16,11 @@
     /** @typedef {'machine'|'project'|'idea'} Scope */
     /** @typedef {'pause'|'resume'} Action */
     /** @typedef {'rotating'|'held'|'finishing'} Phase */
-    /** @typedef {'pause'|'play'} GlyphName */
-    /** @typedef {{ held: boolean, live?: boolean, finishing?: boolean }} LeverState */
-    /** @typedef {{ phase: Phase, live: boolean }} PaintState */
-    /** @typedef {{ scope: Scope, label: string, queue?: string|true, held?: boolean, live?: boolean, finishing?: boolean, data?: Record<string, string> }} LeverOpts */
+    /** @typedef {'pause'|'play'|'wait'} GlyphName */
+    /** `finishingBy` — the machine still finishing a paused idea's step, SPELLED by the seat (`this machine` / `machine · a1b2`); '' = not finishing
+     * @typedef {{ held: boolean, live?: boolean, finishingBy?: string }} LeverState */
+    /** @typedef {{ phase: Phase, live: boolean, finishingBy: string }} PaintState */
+    /** @typedef {{ scope: Scope, label: string, queue?: string|true, held?: boolean, live?: boolean, finishingBy?: string, data?: Record<string, string> }} LeverOpts */
     /** @typedef {{ scope: Scope, label: string, queue: string, data: Record<string, string> | undefined }} LeverChrome */
     /** @typedef {{ update: (state: LeverState) => void, button: HTMLButtonElement }} LeverHandle */
     /** @typedef {object} OpenLoopIdeaLeverGlobal
@@ -51,20 +52,22 @@
             run: 'Pause this idea — it steps out of the rotation until you resume. Click to pause.',
             live: 'Pause this idea — its current turn finishes first; then it steps out of the rotation. Click to pause.',
             held: 'This idea is paused — out of the rotation until you resume. Click to resume.',
-            finishing: 'This idea is paused — its last turn is finishing; after it ends the idea stays out of the rotation. Click to resume.'
+            finishing: 'This idea is paused — its current step is still finishing on <machine>. Resume is refused until that step ends.'
         }
     };
+    const MACHINE_SLOT = '<machine>';
     const ARROW_TITLES = {
         machine: 'Open the ideas queue (opens in a new tab)',
         project: "Open this project's ideas in the machine-wide queue (opens in a new tab)",
         idea: 'Open the ideas queue (opens in a new tab)'
     };
-    const OPTS = new Set(['scope', 'label', 'queue', 'held', 'live', 'finishing', 'data']);
+    const OPTS = new Set(['scope', 'label', 'queue', 'held', 'live', 'finishingBy', 'data']);
     /** @type {PaintState} */
-    const AT_REST = Object.freeze({ phase: 'rotating', live: false });
+    const AT_REST = Object.freeze({ phase: 'rotating', live: false, finishingBy: '' });
     /** the phases that wear the held skin */
     const PHASE_HELD = { rotating: false, held: true, finishing: true };
-    /** the glyph a phase shows is the action it offers */
+    /** the glyph a phase shows is the action it offers — for the ENGINE scope; a finishing IDEA overrides it in glyphFor()
+     * @type {Record<Phase, GlyphName>} */
     const PHASE_GLYPH = { rotating: 'pause', held: 'play', finishing: 'play' };
     /** @type {Record<GlyphName, { attrs: string, body: string }>} */
     const GLYPHS = {
@@ -75,9 +78,13 @@
         play: {
             attrs: 'fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"',
             body: '<path d="M9.75 6l10 6-10 6z"/>'
+        },
+        wait: {
+            attrs: 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"',
+            body: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5l3 1.8"/>'
         }
     };
-    const GLYPH_NAMES = /** @type {GlyphName[]} */ (['pause', 'play']);
+    const GLYPH_NAMES = /** @type {GlyphName[]} */ (['pause', 'play', 'wait']);
     const PAGE_CLASSES = ['ideas-control', 'ideas-toggle', 'ideas-queue-link', 'icon-btn', 'idea-engine-btn', 'idea-state-btn'];
 
     const w = /** @type {Window & { esc?: (s: unknown) => string, OpenLoopIdeaLever?: OpenLoopIdeaLeverGlobal }} */ (/** @type {unknown} */ (window));
@@ -138,36 +145,38 @@
         return { scope: o.scope, label: o.label, queue: queueHref(o.queue), data: o.data };
     }
 
-    /** @param {LeverState} state @returns {Phase} */
-    function phaseOf(state) {
-        if (!state.held) return 'rotating';
-        return state.finishing ? 'finishing' : 'held';
-    }
-
     /** @param {LeverState} state @returns {PaintState} */
     function stateOf(state) {
         assert(state && typeof state.held === 'boolean', 'state.held must be a boolean — the lever paints only from payload, never guesses');
-        return { phase: phaseOf(state), live: state.live === true };
+        const finishingBy = typeof state.finishingBy === 'string' ? state.finishingBy : '';
+        assert(finishingBy === '' || state.held, 'a finishing idea is paused — state.held must be true beside a finishingBy');
+        const phase = finishingBy ? 'finishing' : (state.held ? 'held' : 'rotating');
+        return { phase, live: state.live === true, finishingBy };
     }
 
     /** @param {LeverOpts} opts @returns {PaintState} */
     function initState(opts) { return stateOf(/** @type {LeverState} */ (opts)); }
 
+    /** @param {string} title @param {string} machine @returns {string} */
+    function withMachine(title, machine) { return title.replace(MACHINE_SLOT, machine); }
+
     /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
     function titleFor(state, opts) {
         const rows = TITLES[opts.scope];
         if (state.phase === 'rotating') {
-            const midTurn = state.live ? rows.live : undefined;
-            return midTurn ?? rows.run;
+            return state.live && rows.live !== undefined ? rows.live : rows.run;
         }
-        if (state.phase === 'finishing' && rows.finishing) return rows.finishing;
+        if (state.phase === 'finishing' && rows.finishing !== undefined) return withMachine(rows.finishing, state.finishingBy);
         return rows.held;
     }
 
     /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
     function stateWordFor(state, opts) {
         if (state.phase === 'rotating') return '';
-        if (state.phase === 'finishing') return 'finishing…';
+        if (state.phase === 'finishing') {
+            // only the IDEA scope names the machine: only there can the holder be another computer, and only there is the resume refused
+            return opts.scope === 'idea' ? `paused · finishing its current step on ${state.finishingBy}` : 'finishing…';
+        }
         return SCOPE_STATE[opts.scope];
     }
 
@@ -180,6 +189,7 @@
     /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
     function ariaFor(state, opts) {
         if (opts.label !== '') return '';
+        if (state.phase === 'finishing' && opts.scope === 'idea') return `Resume this idea — wait for ${state.finishingBy} to finish its current step`;
         const verb = PHASE_HELD[state.phase] ? 'Resume' : 'Pause';
         return `${verb} ${SCOPE_NOUN[opts.scope]}`;
     }
@@ -189,11 +199,16 @@
         return ARROW_TITLES[assertScope(scope)];
     }
 
+    /** the reason is a CLAUSE of the kit's sentence: the kit ends the sentence, so a server reason that arrives as a full sentence
+     * (every 409 in IdeaHandler ends in a period) never lands as ".. Nothing changed."
+     * @param {string} reason @returns {string} */
+    function clauseOf(reason) { return reason.replace(/\.$/, ''); }
+
     /** @param {Action} action @param {Scope} scope @param {string} reason @returns {string} */
     function alertText(action, scope, reason) {
         assert(ACTIONS.has(action), 'alertText action must be pause | resume');
         assert(typeof reason === 'string', 'alertText reason must be a string');
-        return `Couldn't ${action} ${SCOPE_NOUN[assertScope(scope)]} — ${reason}. Nothing changed.`;
+        return `Couldn't ${action} ${SCOPE_NOUN[assertScope(scope)]} — ${clauseOf(reason)}. Nothing changed.`;
     }
 
     /** the seat asks the control what its next POST is — the control owns aria-pressed, so it owns the answer
@@ -215,9 +230,16 @@
         return `<svg class="idea-lever-glyph idea-lever-glyph--${name}" ${GLYPH_VIEWBOX} ${glyph.attrs} aria-hidden="true"${hidden}>${glyph.body}</svg>`;
     }
 
-    /** @param {Phase} phase @returns {string} */
-    function glyphsHtml(phase) {
-        return GLYPH_NAMES.map(name => glyphHtml(name, PHASE_GLYPH[phase] === name)).join('');
+    /** a finishing IDEA offers the clock, never the play triangle that would invite its refused resume; the ENGINE scope keeps the play
+     * @param {Phase} phase @param {Scope} scope @returns {GlyphName} */
+    function glyphFor(phase, scope) {
+        return phase === 'finishing' && scope === 'idea' ? 'wait' : PHASE_GLYPH[phase];
+    }
+
+    /** @param {Phase} phase @param {Scope} scope @returns {string} */
+    function glyphsHtml(phase, scope) {
+        const shown = glyphFor(phase, scope);
+        return GLYPH_NAMES.map(name => glyphHtml(name, shown === name)).join('');
     }
 
     /** @returns {string} */
@@ -235,7 +257,7 @@
 
     /** @param {PaintState} state @param {LeverChrome} opts @returns {string} */
     function innerHtml(state, opts) {
-        return bulbHtml() + glyphsHtml(state.phase) + labelHtml(state, opts);
+        return bulbHtml() + glyphsHtml(state.phase, opts.scope) + labelHtml(state, opts);
     }
 
     /** @param {Record<string, string> | undefined} data @returns {string} */
@@ -309,8 +331,8 @@
         return btn;
     }
 
-    /** the toggle half a bare seat (a page's own <span class="idea-lever">) is missing */
-    /** @param {HTMLElement} root @returns {HTMLButtonElement} */
+    /** the toggle half a bare seat (a page's own <span class="idea-lever">) is missing
+     * @param {HTMLElement} root @returns {HTMLButtonElement} */
     function bareButton(root) {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -324,7 +346,7 @@
         const found = root.querySelector('.idea-lever-btn');
         const btn = found instanceof HTMLButtonElement ? found : bareButton(root);
         if (btn.querySelector('.idea-lever-bulb')) return;
-        btn.insertAdjacentHTML('beforeend', bulbHtml() + glyphsHtml('rotating') + labelHtml(AT_REST, opts));
+        btn.insertAdjacentHTML('beforeend', bulbHtml() + glyphsHtml('rotating', opts.scope) + labelHtml(AT_REST, opts));
     }
 
     /** @param {HTMLElement} root @param {LeverChrome} opts */
@@ -333,8 +355,8 @@
         root.insertAdjacentHTML('beforeend', arrowHtml(opts));
     }
 
-    /** the door opens a tab — it must never also toggle the row it sits in */
-    /** @param {HTMLElement} root */
+    /** the door opens a tab — it must never also toggle the row it sits in
+     * @param {HTMLElement} root */
     function guardArrow(root) {
         root.querySelector('.idea-lever-arrow')?.addEventListener('click', e => e.stopPropagation());
     }
@@ -352,9 +374,10 @@
         else svg.removeAttribute('hidden');
     }
 
-    /** @param {HTMLElement} el @param {Phase} phase */
-    function swapGlyphs(el, phase) {
-        for (const name of GLYPH_NAMES) setHidden(glyphOf(el, name), PHASE_GLYPH[phase] !== name);
+    /** @param {HTMLElement} el @param {Phase} phase @param {Scope} scope */
+    function swapGlyphs(el, phase, scope) {
+        const shown = glyphFor(phase, scope);
+        for (const name of GLYPH_NAMES) setHidden(glyphOf(el, name), shown !== name);
     }
 
     /** @param {Element} el @param {string} text */
@@ -382,7 +405,7 @@
         root.classList.toggle('idea-lever--held', held);
         const btn = seatButton(root);
         btn.setAttribute('aria-pressed', String(held));
-        swapGlyphs(btn, state.phase);
+        swapGlyphs(btn, state.phase, opts.scope);
         if (opts.label !== '') setLabel(btn, opts.label, stateWordFor(state, opts));
         btn.title = titleFor(state, opts);
         setAriaName(btn, ariaFor(state, opts));
@@ -415,15 +438,18 @@
         return el;
     }
 
-    /** the three seats of the state machine, by name */
+    /** the seats of the state machine, by name
+     * @type {PaintState} */
+    const ROTATING = { phase: 'rotating', live: false, finishingBy: '' };
     /** @type {PaintState} */
-    const ROTATING = { phase: 'rotating', live: false };
+    const MID_TURN = { phase: 'rotating', live: true, finishingBy: '' };
     /** @type {PaintState} */
-    const MID_TURN = { phase: 'rotating', live: true };
+    const HELD = { phase: 'held', live: false, finishingBy: '' };
     /** @type {PaintState} */
-    const HELD = { phase: 'held', live: false };
+    const FINISHING = { phase: 'finishing', live: false, finishingBy: '' };
+    const FOREIGN_MACHINE = 'machine · a1b2';
     /** @type {PaintState} */
-    const FINISHING = { phase: 'finishing', live: false };
+    const IDEA_FINISHING = { phase: 'finishing', live: false, finishingBy: FOREIGN_MACHINE };
 
     /** @typedef {{ host: HTMLElement, root: HTMLElement, btn: HTMLButtonElement, arrow: Element | null, lever: LeverHandle }} Scratch */
 
@@ -449,6 +475,9 @@
         ok(labelFor(FINISHING, m) === 'Ideas · finishing…', 'grammar: a live claim on a held machine appends · finishing…');
         ok(labelFor(HELD, norm({ scope: 'project', label: 'Ideas' })) === 'Ideas · held', 'grammar: the project adjective is scope-locked to held');
         ok(labelFor(ROTATING, norm({ scope: 'idea', label: '' })) === '', 'grammar: glyph-only seats carry no label text');
+        const i = norm({ scope: 'idea', label: 'Ideas' });
+        ok(labelFor(HELD, i) === 'Ideas · paused' && labelFor(IDEA_FINISHING, i) === `Ideas · paused · finishing its current step on ${FOREIGN_MACHINE}`,
+            'grammar: a finishing idea appends the machine to its paused adjective — the vision\'s wording, never a fourth one');
         console.log('OK: checkGrammar');
     }
 
@@ -456,12 +485,16 @@
         const m = norm({ scope: 'machine', label: 'Ideas' });
         ok(titleFor(ROTATING, m).startsWith('Pause the ideas engine — '), 'titles: machine rotating leads with the verb');
         ok(titleFor(HELD, m).includes('ideas keep collecting.'), 'titles: machine held keeps the capture reassurance');
-        ok(titleFor(FINISHING, m).includes('finishing first'), 'titles: machine held + live claim says the turn runs out the clock');
+        ok(titleFor(FINISHING, m).includes('finishing first') && !titleFor(FINISHING, m).includes(MACHINE_SLOT),
+            'titles: machine held + live claim says the turn runs out the clock — and carries no idea-scope slot');
         const i = norm({ scope: 'idea', label: '' });
         ok(titleFor(MID_TURN, i).includes('finishes first'), 'titles: a live idea says its turn finishes first');
-        ok(titleFor(FINISHING, i).includes('stays out of the rotation'), 'titles: a paused idea with its last turn running promises it stays out');
+        ok(titleFor(IDEA_FINISHING, i) === `This idea is paused — its current step is still finishing on ${FOREIGN_MACHINE}. Resume is refused until that step ends.`,
+            `titles: a finishing idea names the machine and promises the refusal — got ${titleFor(IDEA_FINISHING, i)}`);
         ok(ariaFor(ROTATING, i) === 'Pause this idea', 'aria: glyph-only seats get the grammar name');
         ok(ariaFor(HELD, i) === 'Resume this idea', 'aria: held swaps the grammar name');
+        ok(ariaFor(IDEA_FINISHING, i) === `Resume this idea — wait for ${FOREIGN_MACHINE} to finish its current step`,
+            'aria: a finishing idea\'s name tells the screen-reader user to wait, and for whom');
         console.log('OK: checkTitles');
     }
 
@@ -470,6 +503,9 @@
             'alert: the machine sentence is verbatim');
         ok(alertText('resume', 'project', 'busy').endsWith('Nothing changed.'), 'alert: the nothing-changed promise is mandatory');
         ok(alertText('pause', 'idea', 'why not').includes('this idea'), 'alert: the idea scope noun slots in');
+        const refused = 'machine · a1b2 is still finishing this idea\'s current step — resume it once that step ends.';
+        ok(alertText('resume', 'idea', refused) === `Couldn't resume this idea — ${clauseOf(refused)}. Nothing changed.`,
+            'alert: a server reason that is a full sentence lands with ONE full stop — never ".. Nothing changed."');
         const holdVerb = /** @type {'pause'|'resume'} */ ('hold');
         ok(caught(() => alertText(holdVerb, 'project', 'x')).includes('pause | resume'), 'alert: the retired hold verb cannot come back');
         console.log('OK: checkAlertText');
@@ -506,13 +542,38 @@
 
     function checkFinishing() {
         const s = scratch({ scope: 'machine', label: 'Ideas' });
-        s.lever.update({ held: true, finishing: true });
+        s.lever.update({ held: true, finishingBy: 'this machine' });
         ok(s.btn.textContent === 'Ideas · finishing…', 'finishing: the label tells it, data not a fourth wording');
         ok(s.btn.title.includes('the current turn is finishing first'), 'finishing: the tooltip tells the running-out-the-clock story');
+        ok(shownGlyph(s.btn) === 'play', 'finishing: the ENGINE scope keeps the play — its turn is this machine\'s own and resumes legally');
         s.lever.update({ held: true });
         ok(s.btn.textContent === 'Ideas · paused', 'finishing: the claim ending falls back to plain paused');
         s.host.remove();
         console.log('OK: checkFinishing');
+    }
+
+    function checkFinishingIdea() {
+        const s = scratch({ scope: 'idea', label: '' });
+        s.lever.update({ held: true, finishingBy: FOREIGN_MACHINE });
+        ok(s.btn.getAttribute('aria-pressed') === 'true' && s.root.classList.contains('idea-lever--held'),
+            'finishing idea: the pause IS engaged — the toggle semantics do not move');
+        ok(shownGlyph(s.btn) === 'wait', 'finishing idea: the glyph is the clock, and it is the only one showing');
+        ok(s.btn.title.includes(`still finishing on ${FOREIGN_MACHINE}`) && s.btn.title.includes('Resume is refused until that step ends'),
+            `finishing idea: the title names the machine and the refusal — got ${s.btn.title}`);
+        ok(s.btn.getAttribute('aria-label') === `Resume this idea — wait for ${FOREIGN_MACHINE} to finish its current step`,
+            'finishing idea: the accessible name says wait, and for whom');
+        s.lever.update({ held: true });
+        ok(shownGlyph(s.btn) === 'play' && s.btn.getAttribute('aria-label') === 'Resume this idea',
+            'finishing idea: the step\'s end falls back to the plain resume — play glyph, plain name');
+        s.host.remove();
+        console.log('OK: checkFinishingIdea');
+    }
+
+    /** @param {HTMLElement} btn @returns {GlyphName} the one glyph a seat shows */
+    function shownGlyph(btn) {
+        const shown = GLYPH_NAMES.filter(name => !glyphOf(btn, name).hasAttribute('hidden'));
+        ok(shown.length === 1, `glyphs: exactly one glyph shows — got ${shown.join(',') || 'none'}`);
+        return /** @type {GlyphName} */ (shown[0]);
     }
 
     function checkMountThrows() {
@@ -525,6 +586,8 @@
         const s = scratch({ scope: 'machine', label: 'Ideas' });
         const noState = /** @type {LeverState} */ (/** @type {unknown} */ (undefined));
         ok(caught(() => s.lever.update(noState)).includes('never guesses'), 'update: throws without state.held');
+        const unpaused = /** @type {LeverState} */ (/** @type {unknown} */ ({ held: false, finishingBy: FOREIGN_MACHINE }));
+        ok(caught(() => s.lever.update(unpaused)).includes('a finishing idea is paused'), 'update: a finishing state that is not held throws — the two facts cannot disagree');
         s.host.remove();
         console.log('OK: checkMountThrows');
     }
@@ -545,8 +608,8 @@
     function checkIdempotentMount() {
         const host = parsed(html({ scope: 'project', label: 'Ideas', queue: '/p', held: false, data: { 'instance-path': '/p' } }));
         const lever = mount(need(host.querySelector('.idea-lever'), 'the lever root'), { scope: 'project', label: 'Ideas', queue: '/p' });
-        ok(host.querySelectorAll('.idea-lever-glyph').length === 2 && host.querySelectorAll('.idea-lever-arrow').length === 1,
-            'mount: re-mounting a string seat injects no second glyph pair and no second door');
+        ok(host.querySelectorAll('.idea-lever-glyph').length === GLYPH_NAMES.length && host.querySelectorAll('.idea-lever-arrow').length === 1,
+            `mount: re-mounting a string seat injects no second glyph set (${GLYPH_NAMES.length} glyphs) and no second door`);
         ok(lever.button === host.querySelector('.idea-lever-btn'), 'mount: the handle carries the toggle half — a page never re-queries the DOM for it');
         lever.update({ held: true });
         ok(host.textContent === 'Ideas · held', 'mount: the handle drives string-painted seats');
@@ -596,8 +659,11 @@
         ok(caught(() => html(typo)).includes('unknown opt "queued"'), 'opts: a typo throws instead of silently painting no door');
         ok(caught(() => html(/** @type {LeverOpts} */ (/** @type {unknown} */ (null)))).includes('options object'),
             'opts: a null opts is a broken seat, never a scope error');
-        ok(norm({ scope: 'machine', label: 'Ideas', queue: true, held: false, live: false, finishing: false, data: {} }).queue === QUEUE_PAGE,
+        ok(norm({ scope: 'machine', label: 'Ideas', queue: true, held: false, live: false, finishingBy: '', data: {} }).queue === QUEUE_PAGE,
             'opts: the allowed set passes the gate');
+        const booleanFinishing = /** @type {LeverOpts} */ (/** @type {unknown} */ ({ scope: 'idea', label: '', held: true, finishing: true }));
+        ok(caught(() => html(booleanFinishing)).includes('unknown opt "finishing"'),
+            'opts: the retired boolean finishing opt throws — one field names who, a boolean names nobody');
         console.log('OK: checkStrictOpts');
     }
 
@@ -659,6 +725,7 @@
         checkGlyphPair();
         checkFlip();
         checkFinishing();
+        checkFinishingIdea();
         checkMountThrows();
         checkEscapes();
         checkIdempotentMount();

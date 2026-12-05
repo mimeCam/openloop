@@ -1,0 +1,22 @@
+{
+  "created_at" : 817902415.9306768,
+  "done_at" : 818084471.1114869,
+  "last_executed_at" : 818077128.807613,
+  "mini_subtasks" : [
+    {
+      "id" : "63EA13AA-75BB-4052-8E7C-8BD736A35AFC",
+      "output" : "Done — Projects header branding removed and checks updated; all gates green, landing-ready.\n↳ Landing owner stages the six files and runs _check_staged.sh — the only gate catching a half-staged landing.\nRemaining:\n- sanity.js: assertOnePainter now orphaned (zero callers); delete it and its helpers.\n- graph.html:1198 still shows version 1.0; graph owner decides keep or remove.\n- Header spacing lacks an automated keyboard/400% zoom check.",
+      "result" : "ok",
+      "task" : "Remove the \"openloop\", \"so dreamers can dream\", and \"version 1.0\" text from the header of the main Projects web page to free up horizontal space. Keep the remaining header controls cleanly spaced and aligned across desktop and mobile screens, and update any automated checks that still expect that branding text in the header."
+    },
+    {
+      "id" : "7C0183F0-E494-469E-9B18-D9D09315DE18",
+      "output" : "Done — Graph header cut to a single-line Graph title; retired-brand guards extended to graph.html/graph.js, all checks green.\n↳ Land the change in a git worktree and run _check_staged.sh/_check_live.sh plus a 360–375px visual spot-check — nothing is committed and narrow-phone layout is unverified.\nRemaining:\n- No commit made; workspace is not a git repo.\n- 360px/375px toolbar alignment and touch-target overlap unverified (headless floor is 500px).\n- _check_live.sh across all 6 pages not run.",
+      "result" : "ok",
+      "task" : "Remove the \"openloop\" and \"version 1.0\" text from the header of the Graph web page so it shows only a compact single-line \"Graph\" title, freeing up horizontal space in the top bar. Keep the remaining toolbar controls cleanly aligned across desktop and mobile screens, and extend the automated checks so retired branding and version text stay out of the Graph header as well."
+    }
+  ],
+  "state" : "done",
+  "text" : "few texts: \"openloop\nso dreamers can dream\nversion 1.0\" can be removed from the header on web pages - not needed really, and takes too much valuable space.",
+  "workflow_id" : "api-work"
+}

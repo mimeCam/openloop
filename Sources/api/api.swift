@@ -22,6 +22,9 @@ struct api {
 #if ISOLATED_RUN_RUNNING_SINCE
         try await InstanceHandler.runIsolatedRunningSinceSanity()
 #endif
+#if ISOLATED_RUN_HOME
+        try await testHomePageSanity()
+#endif
 #if ISOLATED_RUN
         Foundation.exit(0) // sanity check done — never start the server
 #else
@@ -52,35 +55,11 @@ struct api {
 private func configure(_ app: Application) async throws {
     app.routes.defaultMaxBodySize = maxRequestBodySize
 
-    let publicPath: String
-#if DEBUG
-    // Serve Public/ live from the repo — #filePath survives any checkout location.
-    // The trailing separator is load-bearing: the "/" route concatenates "index.html" onto this string
-    // (and the release branch below ends in "/" too), so without it a debug build 500s on the home page.
-    let local = FilePath(#filePath).removingLastComponent().appending("Public").string + "/"
-    if isDirectoryExistent(atPath: local) {
-        publicPath = local
-    } else {
-        fatalError("Could not find Public directory at \(local)")
-    }
-#else
-    publicPath = NSHomeDirectory() + "/.local/bin/Public/"
-#endif
+    let publicPath = publicDirectory()
+    assertHomeExists(at: publicPath)
+    app.logger.info("public directory: \(publicPath.string)")
 
-    app.logger.info("app.directory.publicDirectory: \(app.directory.publicDirectory)")
-    app.logger.info("publicPath: \(publicPath)")
-
-    // noCache: browsers must revalidate every asset (ETag turns unchanged files
-    // into cheap 304s). browserDefault heuristic caching once let a client
-    // run a stale notifications.js after the fix had shipped — the page
-    // kept reporting itself "broken" until the cache happened to expire.
-    app.middleware.use(FileMiddleware(publicDirectory: publicPath, cachePolicy: .noCache))
-
-    app.get { req async throws in //req async -> Response in
-        let response = try await req.fileio.asyncStreamFile(at: publicPath + "index.html")
-        response.headers.cacheControl = .init(noCache: true) // revalidate, same as FileMiddleware
-        return response
-    }
+    serveFrontend(on: app, from: publicPath)
 
     let api = app.grouped("api")
     let instances = api.grouped("instances")
@@ -326,6 +305,108 @@ private func configure(_ app: Application) async throws {
     bootIdeaExecutor(logger: app.logger)
 }
 
+// MARK: - Home page (the bare address is the front door)
+
+private let publicDirectoryName = "Public"
+private let homePageFileName = "index.html"
+private let assetCachePolicy = FileMiddleware.CachePolicy.noCache
+private let homePageCacheControl = HTTPHeaders.CacheControl(noCache: true)
+
+private func serveFrontend(on app: Application, from publicPath: FilePath) {
+    app.middleware.use(assetMiddleware(for: publicPath))
+    app.get { req async throws in
+        let home = publicPath.appending(homePageFileName).string
+        let response = try await req.fileio.asyncStreamFile(at: home)
+        response.headers.cacheControl = homePageCacheControl
+        return response
+    }
+}
+
+private func assetMiddleware(for publicPath: FilePath) -> FileMiddleware {
+    FileMiddleware(publicDirectory: publicPath.string, defaultFile: nil, cachePolicy: assetCachePolicy)
+}
+
+private func publicDirectory() -> FilePath {
+#if DEBUG
+    return repoPublicDirectory()
+#else
+    return installedPublicDirectory()
+#endif
+}
+
+private func repoPublicDirectory() -> FilePath {
+    let directory = FilePath(#filePath).removingLastComponent().appending(publicDirectoryName)
+    guard PathIO.isDirectoryExistent(atPath: directory.string) else {
+        fatalError("Could not find \(publicDirectoryName) directory at \(directory.string)")
+    }
+    return directory
+}
+
+private func installedPublicDirectory() -> FilePath {
+    Paths.bin.appending(publicDirectoryName)
+}
+
+private func assertHomeExists(at publicPath: FilePath) {
+    let home = publicPath.appending(homePageFileName).string
+    guard PathIO.isFileExistent(atPath: home) else { fatalError(missingHomeMessage(home)) }
+}
+
+private func missingHomeMessage(_ home: String) -> String {
+    """
+    openloop-api: no home page at \(home).
+    A release build serves the copy the installer makes at ~/.local/bin/Public/ — re-run \
+    ./_build_and_install_local.sh (it copies Sources/api/Public there), then restart openloop-api.
+    """
+}
+
+#if ISOLATED_RUN_HOME
+private let revalidationProbeAsset = "/styles.css"
+
+private func testHomePageSanity() async throws {
+    print("OK. ISOLATED_RUN_HOME started.")
+    let publicPath = publicDirectory()
+    assertHomeExists(at: publicPath)
+    let app = try await Application.make(.testing)
+    serveFrontend(on: app, from: publicPath)
+    try await assertHomePageResponse(on: app)
+    try await assertMiddlewareDoesNotOwnRoot(publicPath: publicPath)
+    try await app.asyncShutdown()
+    print("OK. ISOLATED_RUN_HOME completed.")
+}
+
+private func assertHomePageResponse(on app: Application) async throws {
+    let home = try await get("/", on: app)
+    let asset = try await get(revalidationProbeAsset, on: app)
+    assert(home.status == .ok, "GET / must answer 200, got \(home.status)")
+    assert(home.body.count > 0, "a streamed body is never empty")
+    assertBothRevalidate(asset: asset, home: home)
+    print("OK. ISOLATED_RUN_HOME checkpoint 1 (bare address answers 200, no-cache, non-empty).")
+}
+
+private func assertBothRevalidate(asset: Response, home: Response) {
+    assert(asset.headers.cacheControl?.noCache == true, "every asset revalidates, got \(cacheControlHeader(asset))")
+    assert(home.headers.cacheControl?.noCache == true, "the home page revalidates like its assets, got \(cacheControlHeader(home))")
+}
+
+private func cacheControlHeader(_ response: Response) -> String {
+    String(describing: response.headers.first(name: .cacheControl))
+}
+
+private func assertMiddlewareDoesNotOwnRoot(publicPath: FilePath) async throws {
+    let bare = try await Application.make(.testing)
+    bare.middleware.use(assetMiddleware(for: publicPath))
+    let res = try await get("/", on: bare)
+    assert(res.status == .notFound, "the middleware must not own / — that is the route's job")
+    try await bare.asyncShutdown()
+    print("OK. ISOLATED_RUN_HOME checkpoint 2 (one owner: the middleware falls through).")
+}
+
+private func get(_ path: String, on app: Application) async throws -> Response {
+    let request = Request(application: app, url: URI(path: path), on: app.eventLoopGroup.next())
+    return try await app.responder.respond(to: request).get()
+}
+#endif
+
 // MARK: - Idea executor boot (the 24/7 round-robin)
 
 private func bootIdeaExecutor(logger: Logger) {
@@ -419,9 +500,3 @@ private func assertSweptTerminal(_ dir: String) {
     assert(try! GraphStore.runLog(id: "s1", at: dir)?.status == "failed", "session summarizing never answers")
 }
 #endif
-
-private func isDirectoryExistent(atPath path: String) -> Bool {
-    var isDirectory = ObjCBool(false)
-    let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-    return exists && isDirectory.boolValue
-}

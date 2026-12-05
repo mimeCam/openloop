@@ -162,16 +162,23 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   one).
                                   ideas = idle ones, in FORWARD EXECUTION ORDER:
                                   ascending by (last_executed_at ?? created_at) —
-                                  least-recently-touched first, so all ideas rotate.
-                                  The order is computed ONLY here (queueOrder in
-                                  IdeaHandler.swift) — array order IS the contract;
-                                  [0] names the NEXT claim, and the rotation is
-                                  never re-sorted. Clients may PAINT the array for
+                                  least-recently-touched first, so all ideas rotate,
+                                  with projects currently locked by another
+                                  machine's live claim (running or finishing a
+                                  mid-step pause) pushed behind free projects in
+                                  their relative rotation order.
+                                  The order is computed ONLY here (queueOrder +
+                                  rotation in IdeaHandler.swift) — array order IS
+                                  the contract; [0] names the NEXT claim, and the
+                                  rotation is never re-sorted. Clients may PAINT
+                                  the array for
                                   humans: running card (or an idle seat line) on
                                   top, then ran-earlier newest first, then [0] as
                                   UP NEXT, then the never-ran recruits newest-added
                                   first. paused = out of the rotation, newest-
-                                  created first. done = the FINISHED shelf — ideas
+                                  created first; a mid-step pause's "finishing"
+                                  markers ride this same lane (claimed_by +
+                                  live: true — see Idea below). done = the FINISHED shelf — ideas
                                   the executor's done check retired (state "done"),
                                   newest-finished first, never scheduled again.
                                   current = THIS machine's own seat: the one
@@ -205,20 +212,42 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   worker firing it concurrently with the executor).
   POST   /api/instances/:id/ideas/:iid/pause  → 200 empty. state := "paused" —
                                   out of the rotation (:iid ∈ [A-Za-z0-9_-],
-                                  404 unknown). A turn already in flight finishes
-                                  first; the pause sticks when it releases.
-                                  409 when ANOTHER machine holds a LIVE claim on
+                                  404 unknown). A pause issued while a turn is
+                                  in flight could not stop that step, so
+                                  claimed_by STAYS on the paused idea — the file
+                                  itself answers "which computer is still
+                                  finishing", no new key — and the idea reads
+                                  "paused · finishing its current step on
+                                  <machine>" until the step ends (the executor's
+                                  release then clears claimed_by and keeps
+                                  "paused"). A repeat pause changes nothing.
+                                  409 when ANOTHER machine holds a FRESH claim on
                                   this idea (claimed_by ≠ this machine and
-                                  younger than 16 h): the reason reads
+                                  younger than 16 h — running, or paused while it
+                                  finishes its step): the reason reads
                                   "machine · <first 4 of its id> holds this
                                   idea's current turn — pause it there, or wait
-                                  for the turn to finish." An EXPIRED claim is no
+                                  for the turn to finish." (running) or
+                                  "machine · <first 4> is still finishing this
+                                  idea's current step — resume it once that step
+                                  ends." (finishing). An EXPIRED claim is no
                                   refusal — the idea is this machine's to take.
   POST   /api/instances/:id/ideas/:iid/resume → 200 empty. state := "idle" —
                                   back in the rotation. This is also the human's
                                   override on a DONE idea (state := "idle" +
                                   done_at cleared): the executor retires ideas on
                                   its own, this route is how you disagree.
+                                  409 while a machine is still finishing the
+                                  idea's current step (state "paused" AND
+                                  claimed_by younger than 16 h — whoever the
+                                  holder, THIS machine included: an idle write
+                                  here would let the next tick on another
+                                  computer claim a step that is still running):
+                                  the reason reads "this machine is still
+                                  finishing this idea's current step — resume it
+                                  once that step ends." (or "machine · <first 4>
+                                  is still finishing …"). A cleared or 16 h-old
+                                  marker resumes cleanly.
   GET    /api/instances/:id/ideas/engine → { paused:Bool } — this project's
                                   ideas hold. ("engine" is a fixed word under
                                   the :iid routes above — routing resolves
@@ -244,7 +273,12 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   with the project — a git push or folder
                                   sync carries it to the other machines,
                                   whose engines honor it too. Missing or
-                                  garbage file = not held (fail-open).
+                                  garbage file = not held (fail-open). A
+                                  repeat pause or resume rewrites nothing —
+                                  the flag file is touched only on a real
+                                  flip (no mtime bump, no sync churn), and a
+                                  resume over a garbage flag repairs nothing
+                                  (the next real pause is what rewrites it).
                                   Powers the home page cell's Ideas toggle;
                                   GET /api/ideas reports the holds as
                                   project_pauses and /ideas.html dims them.
@@ -272,7 +306,11 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
                                   paused and the flag survives api restarts.
                                   Read fresh every tick, no RAM state; one
                                   writer (the api process) — no claim
-                                  protocol needed. Per-MACHINE by design:
+                                  protocol needed. A repeat pause or resume
+                                  rewrites nothing — the flag file is touched
+                                  only on a real flip (no mtime bump, no
+                                  sync churn); a resume on a flagless machine
+                                  creates no file. Per-MACHINE by design:
                                   with several computers sharing one
                                   instances folder, each machine's engine is
                                   paused separately.
@@ -281,16 +319,33 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
            done_at? (unix ms), steps, mini_subtasks?,
            claimed_by? (machine id; absent = unclaimed), live:Bool }
   claimed_by = the machine holding the current turn (MachineIdentity.id).
-  Absent means nobody holds the turn (every non-running idea); files written
-  before the field, null, and the interim "" spelling all read as absent.
-  live = the server's OWN staleness verdict on claimed_by, never the browser's
-  clock (two machines' clocks may disagree): true while the claim is younger
-  than the executor's 16 h window, false for a stale seat and for every
-  non-running idea. A stale seat still rides running, so a client must read
-  live before it paints "busy elsewhere" — an expired claim is not a lock.
+  Absent means nobody holds the turn — every idle/done idea. A "running" idea
+  always names one; a "paused" idea names one only while that machine is
+  still finishing the step the pause could not stop (the "finishing" marker,
+  `Idea.isFinishing`); files written before the field, null, and the interim
+  "" spelling all read as absent.
+  live = the server's OWN staleness verdict on the NAMED holder, never the
+  browser's clock (two machines' clocks may disagree): true while the claim
+  is younger than the executor's 16 h window, whatever the state; false for a
+  stale seat, for a dead machine's leftover paused marker, and for every idea
+  that carries no owner. A stale seat still rides running, so a client must
+  read live before it paints "busy elsewhere" — an expired claim is not a
+  lock. A paused idea with claimed_by AND live: true is finishing its step on
+  that machine: /ideas.html paints it "paused · finishing its current step
+  on <machine>" (amber edge, machine chip, a clock on the lever), offers no
+  resume, and keeps it in the paused lane — one lane, no fifth shelf. With
+  live: false it paints exactly like a plain parked idea. A fresh finishing
+  idea IS live for the rotation: it holds its own machine's tick and closes its
+  whole project to other computers (pushing that project's queued ideas behind
+  free projects in GET /api/ideas) so two computers never work in the same
+  project at once, while unrelated projects stay free to run in parallel. Once
+  the step ends (claimed_by clears) or the 16 h window expires, the project
+  reopens cleanly for sibling ideas while the paused idea itself stays parked
+  and unclaimable.
   Several computers may share one instances folder and still work in
   parallel: one turn and one project per machine. A "running" idea with no
-  owner is a DEBUG assert — a release build reads it as unclaimed.
+  owner, or an idle/done idea carrying one, is a DEBUG assert
+  (Idea.ownerIsLegal) — a release build reads the file as it stands.
   steps = count of mini_subtasks on disk (the full sediment); mini_subtasks =
   ALL of them, oldest first, as {id, task, result?, output?} (nil when none) —
   the wire never withholds history; the executor's own prompt window (the
@@ -332,16 +387,18 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   ONE idea at a time; each tick first reads this machine's engine flag —
   paused means the tick returns before any scan (see the engine routes
   above) — then skips every held project while collecting the pool (the
-  project engine routes above). A fresh "running" claim by THIS machine holds
-  the seat for the whole tick; another machine's live claim closes only its own
-  idea and project. Per turn: CLAIM (load-modify-save: state
+  project engine routes above). A fresh live claim (running, or paused while
+  still finishing its step) by THIS machine holds the seat for the whole tick;
+  another machine's live claim closes its whole project while unrelated
+  projects stay free to run in parallel. Per turn: CLAIM (load-modify-save: state
   "running" + last_executed_at = now — the claim IS the stamp; it rotates
   the idea to the back for every machine at once), RESUME FIRST — settle any
   window entry a previous turn left between its run and its writes (a missing
   verdict is stamped from the row its workflow recorded in logs.db, paired
   by the entry's id; a
   verdict-less note — result "ok", no output — is minimized from that row),
-  ask the idea's workflow's own agent for the next minimal subtask (idea text +
+  ask the idea's workflow's own agent for the next micro-task — a small body of
+  implementation work, never a bare run, verification or commit (prompt: idea text +
   the last ≤5 mini_subtasks, each beside its history: the saved minimized
   output when there is one, else the raw outcome its workflow recorded in
   logs.db — a step with no row reads "NO RECORDED OUTCOME — this run may be
@@ -378,7 +435,10 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   end-to-end, in this project? The prompt carries the idea verbatim, the true
   step count and the last ≤5 steps with their notes, and says in as many words
   that the notes are a trail and not proof — the answer is about the project,
-  which the agent has at hand. The reply contract is ONE letter: `Y` = retire,
+  which the agent has at hand. A chore never keeps an idea open — a run, a
+  check, a commit, a push, a report or a plan update is not an implementation
+  piece; when every implementation piece the idea asks for is in place, the
+  answer is Y. The reply contract is ONE letter: `Y` = retire,
   `N` = keep rotating. Only a clean `Y` (or `YES`; quotes/backticks/trailing
   dots and markdown `*`/`_` — and the whitespace between them — stripped, so a
   fenced, spaced, bold or italic `Y` still counts) retires the idea — prose
@@ -387,13 +447,20 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   is lost until a human resumes it, a wrongly kept one costs one more
   micro-task. On `Y` the executor writes
   state "done" + done_at = now (its ONLY writer) and RELEASE leaves it alone
-  (its guard is state == "running"); on `N`, no answer, a deadline (10 min) or
+  (its guard is a running idea, or a paused one, still owned by this machine);
+  on `N`, no answer, a deadline (10 min) or
   a thrown error, the idea releases "idle" and simply rotates — the queue is
   the retry, there is no resumable "done check pending" state, and a failed
   done check never stamps ".failed" on a micro-task that succeeded. A pause
   written mid-turn outranks the done check, exactly as it outranks release.
   Then RELEASE flips "running"
-  back to "idle" — a pause written mid-turn sticks. A "running" claim
+  back to "idle" and clears claimed_by — a pause written mid-turn sticks: on a
+  paused idea it clears only claimed_by, so the step's end is what drains the
+  "finishing" card to plain paused. The boot sweep runs the SAME release rule
+  over THIS machine's claims only (running turns and parked finishing markers
+  alike — its process is gone, nothing of its is finishing any more): a reboot
+  mid-step comes back reading plain paused, while a foreign finishing marker
+  survives the reboot (that computer may still be working). A "running" claim
   older than 16 h is a dead executor's: any machine reclaims it (16 h
   outlives the longest possible turn: 75 min settle + 1 h ask + 12 h run +
   15 min minimize + 10 min done check = 14 h 40 m — the claim must never

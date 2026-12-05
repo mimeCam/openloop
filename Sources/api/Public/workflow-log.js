@@ -711,29 +711,71 @@
         return threadRows.reduce((tip, l) => l.created_at > tip.created_at ? l : tip, threadRows[0]);
     }
 
+    const THREAD_MESSAGES_ID = 'thread-messages';
+    const THREAD_META_ID = 'thread-meta';
+    const SQUEEZE_TAIL_SEL = '.squeeze-tail';
+    const SUMMARY_EDIT_BTN_SEL = '.summary-edit-btn';
+    const RUN_ID_ATTR = 'data-run-id';
+    const EMPTY_THREAD_HTML = '<div class="summary-missing">No follow-up turns yet.</div>';
+
     function renderThreadMessages() {
-        const el = document.getElementById('thread-messages');
+        const el = document.getElementById(THREAD_MESSAGES_ID);
         if (!el) return;
         const snap = OpenLoopBubble.snapshotExpansion(el); // the 5s poll must not re-fold an open door
+        const reading = OpenLoopBubble.snapshotReading(el);
+        const rows = sortedRows();
+        el.innerHTML = rowsHtml(rows);
+        syncThreadChrome(rows);
+        settleThreadRows(el, snap, reading);
+    }
+
+    function sortedRows() {
         const rows = [...threadRows].sort((a, b) => a.created_at - b.created_at);
-        OpenLoopSqueeze.syncOrder(rows); // rows may vanish under the 5s poll — the selection never holds ghosts
-        el.innerHTML = (rows.length
-            ? rows.map(l => threadEntryHtml(l, rows)).join('')
-            : '<div class="summary-missing">No follow-up turns yet.</div>') + OpenLoopSqueeze.tailHtml(rows);
+        OpenLoopSqueeze.syncOrder(rows);
+        return rows;
+    }
+
+    function rowsHtml(rows) {
+        console.assert(Array.isArray(rows), 'rowsHtml: rows must be an Array');
+        const body = rows.length ? rows.map(l => threadEntryHtml(l, rows)).join('') : EMPTY_THREAD_HTML;
+        return `${body}${OpenLoopSqueeze.tailHtml(rows)}`;
+    }
+
+    function settleThreadRows(el, snap, reading) {
+        console.assert(el instanceof Element, 'settleThreadRows: el must be an Element');
+        console.assert(snap instanceof Map && reading !== null, 'settleThreadRows: snapshots are required');
         OpenLoopBubble.restoreExpansion(el, snap);
         OpenLoopBubble.gateBubbles(el);
+        OpenLoopBubble.restoreReading(el, reading);
+        bindThreadRows(el);
+    }
+
+    function bindThreadRows(el) {
+        console.assert(el instanceof Element, 'bindThreadRows: el must be an Element');
         OpenLoopSqueeze.bindDots(el);
-        const tail = el.querySelector('.squeeze-tail');
-        if (tail) tail.addEventListener('click', toggleSqueezeMode);
-        el.querySelectorAll('.summary-edit-btn').forEach(btn =>
-            btn.addEventListener('click', () => startThreadSummaryEdit(btn.dataset.runId)));
+        el.querySelector(SQUEEZE_TAIL_SEL)?.addEventListener('click', toggleSqueezeMode);
+        bindThreadSummaryEdit(el);
         bindThreadDelete(el);
-        const meta = document.getElementById('thread-meta');
+    }
+
+    function bindThreadSummaryEdit(el) {
+        console.assert(el instanceof Element, 'bindThreadSummaryEdit: el must be an Element');
+        el.querySelectorAll(SUMMARY_EDIT_BTN_SEL).forEach(btn => {
+            const runId = btn.getAttribute(RUN_ID_ATTR);
+            console.assert(runId !== null && runId.length > 0, 'bindThreadSummaryEdit: summary-edit-btn must carry data-run-id');
+            if (runId) btn.addEventListener('click', () => startThreadSummaryEdit(runId));
+        });
+    }
+
+    function syncThreadChrome(rows) {
+        console.assert(Array.isArray(rows), 'syncThreadChrome: rows must be an Array');
+        const meta = document.getElementById(THREAD_META_ID);
         if (meta) meta.textContent = threadHeaderMeta(rows);
         OpenLoopSqueeze.syncBtn(rows);
     }
 
     function threadHeaderMeta(rows) {
+        console.assert(Array.isArray(rows), 'threadHeaderMeta: rows must be an Array');
         const tip = threadTip();
         const turns = `${rows.length} turn${rows.length === 1 ? '' : 's'}`;
         return tip ? `${turns} · ${threadRunMeta(tip)}` : turns;
@@ -1251,7 +1293,7 @@
         checkKitSeatFaces, checkNoPageFaces, checkKitFloor, checkPageDiet, checkPageChrome,
         checkMinimapCollapse, checkSqueezeRenderSupport, checkSqueezeStarter, checkAuditBand,
         checkThreadFoldDepths, checkDeepLinkBeacon, checkDockStructure, checkSuggestWiring,
-        checkSeatsSuite, checkPanelSuite,
+        checkSeatsSuite, checkPanelSuite, checkBubbleSuite,
     ];
 
     const DOOR_SPEC = { seat: DOOR_SEAT, rest: restSanityChrome, stub: hermeticFetch, checks: SANITY_CHECKS };
@@ -1287,6 +1329,11 @@
     }
 
     function checkPanelSuite() { OpenLoopPanel.runPanelSanityChecks(); }
+
+    function checkBubbleSuite() {
+        console.assert(typeof OpenLoopBubble?.runBubbleSanityChecks === 'function', 'door: bubble.js carries its suite');
+        OpenLoopBubble.runBubbleSanityChecks();
+    }
 
     // the session dock carries the shared hint line — the dropdown itself is pinned by suggest.js's suite
     function checkSuggestWiring() {

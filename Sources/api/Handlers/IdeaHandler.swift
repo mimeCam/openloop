@@ -9,6 +9,7 @@ import shared
 
 private let machineLabelPrefix = "machine · "
 private let machineLabelIdLength = 4
+private let thisMachineLabel = "this machine"
 
 struct IdeaHandler: Sendable {
 
@@ -33,11 +34,11 @@ struct IdeaHandler: Sendable {
     }
 
     /// Internal, not private: the sanity suite pins the wire's three lists (rotation, the fleet's seats, this machine's own).
-    func queueResponse(
-        _ all: [IdeaInfo], enginePaused: Bool, projectPauses: [String: Bool]
-    ) -> IdeaQueueResponse {
+    func queueResponse(_ all: [IdeaInfo], enginePaused: Bool, projectPauses: [String: Bool],
+                       now: Double = Date().timeIntervalSinceReferenceDate) -> IdeaQueueResponse {
+        assert(now.isFinite, "now must be a finite reference-date timestamp")
         let running = all.filter { $0.state == .running }
-        return IdeaQueueResponse(ideas: rotation(all, running: running), paused: pausedIdeas(all),
+        return IdeaQueueResponse(ideas: rotation(all, running: running, now: now), paused: pausedIdeas(all),
                                  done: doneIdeas(all), running: running,
                                  current: running.first { IdeaExecutor.isMine($0.claimedBy) },
                                  machine: IdeaExecutor.machineIdentity,
@@ -45,12 +46,15 @@ struct IdeaHandler: Sendable {
     }
 
     /// This machine's rotation: busy projects last, in the rotation's own order (`sorted` is not stable — two filters).
-    private func rotation(_ all: [IdeaInfo], running: [IdeaInfo]) -> [IdeaInfo] {
-        let closed = IdeaExecutor.foreignClaimedProjects(all, now: Date().timeIntervalSinceReferenceDate)
+    private func rotation(_ all: [IdeaInfo], running: [IdeaInfo], now: Double) -> [IdeaInfo] {
+        let closed = IdeaExecutor.foreignClaimedProjects(all, now: now)
         let queue = queueOrder(all)
         assert(queue.count + pausedIdeas(all).count + doneIdeas(all).count + running.count == all.count,
                "every idea is queued, paused, done, or running")
-        return queue.filter { !closed.contains($0.instanceId) } + queue.filter { closed.contains($0.instanceId) }
+        let free = queue.filter { !closed.contains($0.instanceId) }
+        let locked = queue.filter { closed.contains($0.instanceId) }
+        assert(free.count + locked.count == queue.count, "free and locked lanes must partition the queue")
+        return free + locked
     }
 
     func create(req: Request) async throws -> IdeaResponse {
@@ -74,40 +78,67 @@ struct IdeaHandler: Sendable {
 
     /// The illegal moves are refused with 409 — the UI never offers them, the API does.
     private func setState(req: Request, _ state: IdeaState) async throws -> Response {
-        let instancePath = try await req.validatedInstancePath()
         let ideaId = try req.routeParam("iid")
         guard isSafeId(ideaId) else { throw Abort(.badRequest, reason: "Unsafe idea id `\(ideaId)`") }
-        let fp = ideasDir(instancePath).appending("\(ideaId).\(json)")
+        let fp = ideasDir(try await req.validatedInstancePath()).appending("\(ideaId).\(json)")
         guard var fresh = await IdeaExecutor.loadIdeaWithRetry(fp) else {
             throw Abort(.notFound, reason: "No idea `\(ideaId)` at this instance")
         }
         if let reason = refusedMove(fresh, to: state) { throw Abort(.conflict, reason: reason) }
-        assert(state == .paused || state == .idle, "the lever writes only paused or idle — running and done are the executor's alone")
-        fresh.state = state
-        fresh.doneAt = nil // leaving `done` (a resume, or a pause) retires the stamp — the state is the fact
-        fresh.claimedBy = nil
-        try await FileLoader.saveIdea(fresh, at: fp)
+        try await applyLever(state, to: &fresh, at: fp)
         return Response(status: .ok)
     }
 
+    /// Internal, not private — the ISOLATED_RUN_IDEAS sanity suite drives the real write through it (C48, C53).
+    func applyLever(_ state: IdeaState, to fresh: inout Idea, at fp: FilePath) async throws {
+        try await FileLoader.applyLever(state, to: &fresh, at: fp)
+    }
+
     /// Every 409 the lever can earn, in one place: the UI's disabled lever is the first line, this is the second.
-    /// Internal, not private: the sanity suite pins the foreign claim's 409 without manufacturing a `Request`.
+    /// Internal, not private: the sanity suite pins the refusals without manufacturing a `Request`.
     func refusedMove(_ idea: Idea, to state: IdeaState) -> String? {
-        if let holder = IdeaExecutor.foreignLiveHolder(idea, now: Date().timeIntervalSinceReferenceDate) {
-            return "\(machineLabel(holder)) holds this idea's current turn — pause it there, or wait for the turn to finish."
-        }
-        return Self.illegalMove(on: idea, to: state)
+        let now = Date().timeIntervalSinceReferenceDate
+        return [Self.heldByAnotherMachine(idea, now: now),
+                Self.resumeDuringTheStep(idea, to: state, now: now),
+                Self.illegalMove(on: idea, to: state)]
+            .compactMap { $0 }
+            .first
+    }
+
+    /// One question, no state matrix: does ANOTHER machine hold this idea on a fresh claim, whatever the state? Running, or paused while it
+    /// finishes its step — its lever is not this machine's to move. An expired holder refuses nothing: the stale clock is the only takeover.
+    private static func heldByAnotherMachine(_ idea: Idea, now: Double) -> String? {
+        guard let holder = IdeaExecutor.freshClaimHolder(idea, now: now), !IdeaExecutor.isMine(holder) else { return nil }
+        assert(idea.isFinishing || idea.state == .running, "a fresh foreign holder sits on a running turn or a finishing park — never an idle or done idea")
+        return idea.isFinishing ? finishingRefusal(holder) : heldTurnRefusal(holder)
+    }
+
+    /// An `idle` write here would let the next tick on another computer claim a step that is still running.
+    private static func resumeDuringTheStep(_ idea: Idea, to state: IdeaState, now: Double) -> String? {
+        guard state == .idle, idea.isFinishing, let holder = IdeaExecutor.freshClaimHolder(idea, now: now) else { return nil }
+        return finishingRefusal(holder)
+    }
+
+    /// `idealever.alertText` interpolates this sentence verbatim — the rule first, then the way out.
+    private static func finishingRefusal(_ holder: String) -> String {
+        assert(holder.notEmpty, "a refusal always names its holder — `machineLabel` slices it")
+        let who = IdeaExecutor.isMine(holder) ? thisMachineLabel : machineLabel(holder)
+        return "\(who) is still finishing this idea's current step — resume it once that step ends."
+    }
+
+    /// The live-claim refusal — a running idea belongs to the machine whose turn it is.
+    private static func heldTurnRefusal(_ holder: String) -> String {
+        "\(machineLabel(holder)) holds this idea's current turn — pause it there, or wait for the turn to finish."
     }
 
     // TODO: the machine name roster (UX spec §12 rule 4) makes this say `mbp-1` instead.
     /// The holder's spelling on the wire's every surface — ideas.js's `holderLabel()` is the JS twin of this function.
-    private func machineLabel(_ id: String) -> String {
+    private static func machineLabel(_ id: String) -> String {
         assert(id.notEmpty)
         return "\(machineLabelPrefix)\(id.prefix(machineLabelIdLength))"
     }
 
     /// Internal, not private: the sanity suite pins the moves without manufacturing a `Request`.
-    /// A pause on this machine's OWN running idea stays legal on purpose — the user's word outranks the turn (C9).
     static func illegalMove(on idea: Idea, to state: IdeaState) -> String? {
         switch state {
         case .idle:
@@ -231,10 +262,13 @@ struct IdeaHandler: Sendable {
         ideas.append(info(file: file, idea: idea, wfNames: wfNames, at: instancePath))
     }
 
-    private func info(file: String, idea: Idea, wfNames: [String: String], at instancePath: String) -> IdeaInfo {
+    /// Fileprivate, not private: the sanity suite builds its wire fixtures THROUGH this mapper, so a fixture can never restate the wire's rules.
+    fileprivate func info(
+        file: String, idea: Idea, wfNames: [String: String], at instancePath: String,
+        now: Double = Date().timeIntervalSinceReferenceDate
+    ) -> IdeaInfo {
         assert(idea.state == .done || idea.doneAt == nil, "done_at rides only on a done idea — the wire promises it")
-        assert(idea.state == .running ? idea.claimedBy != nil : idea.claimedBy == nil,
-               "claimed_by rides exactly a running idea — the wire promises it")
+        assert(idea.ownerIsLegal, "Idea.ownerIsLegal is false — the wire promises a legal owner shape")
         return IdeaInfo(id: String(file.dropLast(".\(json)".count)), text: idea.text,
                  workflowId: idea.workflowId, workflowName: wfNames[idea.workflowId],
                  createdAt: idea.createdAt.refToUnixMs, instanceId: instancePath,
@@ -243,9 +277,10 @@ struct IdeaHandler: Sendable {
                  steps: idea.miniSubtasks.count,
                  miniSubtasks: idea.miniSubtasks.isEmpty ? nil : idea.miniSubtasks,
                  claimedBy: idea.claimedBy,
-                 // The ONE clock that decides "elsewhere" is alive: 16 h, owned by IdeaExecutor. Born here, on
-                 // the wire, so a browser never guesses staleness from its own clock (two machines may disagree).
-                 live: IdeaExecutor.isLive(idea, now: Date().timeIntervalSinceReferenceDate))
+                 // The ONE clock that decides whether a NAMED holder is still on the idea: 16 h, owned by IdeaExecutor, whatever the state —
+                 // a running turn, or a park whose step a machine is still finishing. Born here, on the wire, so a browser never guesses
+                 // staleness from its own clock (two machines may disagree).
+                 live: IdeaExecutor.freshClaimHolder(idea, now: now) != nil)
     }
 
     fileprivate func ownWorkflowNames(for instancePath: String) async throws -> [String: String] {
@@ -302,11 +337,20 @@ extension IdeaHandler {
         var doneAt: Int64?
         var steps: Int
         var miniSubtasks: [MiniSubtask]?
-        /// The machine holding the current turn (`MachineIdentity.id`); nil = nobody — a non-running idea carries no owner.
+        /// The machine holding the current turn (`MachineIdentity.id`); nil = nobody — `running` names one always, `paused` names one only while
+        /// that machine is still finishing its step, `idle`/`done` never (`Idea.ownerIsLegal`).
         var claimedBy: String? = nil
-        /// True while a running idea's claim is younger than the executor's 16 h window — a stale seat reads false,
-        /// so the page never paints a lock that no longer exists. False on every non-running idea.
+        /// True while a NAMED holder's claim is younger than the executor's 16 h window, whatever the state — a stale seat or a dead machine's
+        /// leftover marker reads false, so the page never paints a lock or a "finishing" that no longer exists. False on every unowned idea.
         var live: Bool = false
+
+        /// The wire's twin of `Idea.carriesOwner` — never `isMine(nil)`, which reads true.
+        var carriesOwner: Bool { claimedBy != nil }
+
+        var holdsStep: Bool {
+            if let owner = claimedBy { assert(owner.notEmpty, "claimedBy must be nil, never empty") }
+            return state.holdsStep(hasOwner: carriesOwner)
+        }
 
         /// The idea's micro-task ledger: nil on the wire means "none recorded yet", never "unknown".
         var ledger: [MiniSubtask] {
@@ -393,6 +437,22 @@ extension IdeaHandler {
 #error("assert() compiles out under -O: this suite would print `completed` while checking nothing. Build debug (or drop the define for release).")
 #endif
 private let unixMsAtReferenceDate: Int64 = 978_307_200_000
+/// One hour past the executor's 16 h stale clock — the age at which a holder refuses nothing. Internal: both ideas suites read it.
+let staleClaimSecs: Double = 17 * 3600
+private let staleClaimMs: Int64 = Int64(staleClaimSecs * 1000)
+private let fixedSanityNowRefDate: Double = 700_000_000
+private let finishingProjectPath = "/p-fin"
+private let runningProjectPath = "/p-run"
+private let firstFreeProjectPath = "/p-q1"
+private let secondFreeProjectPath = "/p-q2"
+private let freeProjectPath = "/p-q"
+private let foreignMachineA = "other-a"
+private let foreignMachineB = "other-b"
+private let oldestQueuedCreatedMs: Int64 = 100
+private let secondQueuedCreatedMs: Int64 = 200
+private let thirdQueuedCreatedMs: Int64 = 300
+private let fourthQueuedCreatedMs: Int64 = 400
+private let newerFreeQueuedCreatedMs: Int64 = 500
 
 private func isolatedSanitySeedWorkflow(at dir: String) {
     let wf = FilePath(dir).appending(".openloop/workflows/nightly-guard.\(json)")
@@ -415,6 +475,10 @@ extension IdeaHandler {
         try await isolatedSanityCheckWorkflowGate(h, dir: dir)
         isolatedSanityCheckQueueOrder(h)
         try await isolatedSanityCheckClaimOwnership(h, dir: dir)
+        try await isolatedSanityCheckTheLeverWritesTheOwner(dir: dir)
+        // C56 (repeat no-op lever → bytes + mtime) retired into swift test — Tests/sharedTests/IdeaLeverNoOpTests.swift
+        isolatedSanityCheckAResumeDuringTheFinishingStepIsRefused(h)
+        isolatedSanityCheckAPauseOnAnotherMachinesLiveIdeaIsStillRefused(h)
         assert(0.0.refToUnixMs == unixMsAtReferenceDate, "reference-date → unix ms conversion")
         print("OK. ISOLATED_RUN_IDEAS (api) completed.")
     }
@@ -446,7 +510,31 @@ private func isolatedSanityCheckClaimOwnership(_ h: IdeaHandler, dir: String) as
     assert(!unownedRaw.contains("claimed_by") && !unownedRaw.contains("null"),
            "an unclaimed idea writes no owner at all — absent, never null — raw: \(unownedRaw)")
     isolatedSanityCheckQueueWire(h)
-    print("OK. ISOLATED_RUN_IDEAS (api) C4: claimed_by format (rides the file; a missing, null, or empty owner is nobody; a running idea without one is a DEBUG assert).")
+    print("OK. ISOLATED_RUN_IDEAS (api) C4: claimed_by format (rides the file; a missing, null, or empty owner is nobody; an illegal owner shape is a DEBUG assert).")
+}
+
+private func isolatedSanityCheckTheLeverWritesTheOwner(dir: String) async throws {
+    let h = IdeaHandler()
+    let running = FilePath(dir).appending("lever-running.\(json)")
+    try await FileLoader.saveIdea(Idea(text: "t", workflowId: "w", createdAt: 1, state: .running, lastExecutedAt: 2,
+                                       claimedBy: IdeaExecutor.machineId), at: running)
+    var fresh = try await FileLoader.loadIdeaAtPath(running)
+    try await h.applyLever(.paused, to: &fresh, at: running)
+    let paused = try await FileLoader.loadIdeaAtPath(running)
+    assert(paused.state == .paused && paused.claimedBy == IdeaExecutor.machineId && paused.isFinishing,
+           "a pause on a running idea keeps its machine — paused + owner IS finishing — got \(String(describing: paused.claimedBy))")
+    try await h.applyLever(.paused, to: &fresh, at: running)
+    let repeated = try await FileLoader.loadIdeaAtPath(running)
+    assert(repeated.claimedBy == IdeaExecutor.machineId, "a repeat pause changes nothing — got \(String(describing: repeated.claimedBy))")
+    try await h.applyLever(.idle, to: &fresh, at: running)
+    let resumed = try await FileLoader.loadIdeaAtPath(running)
+    assert(resumed.claimedBy == nil && resumed.state == .idle, "a resume parks the idea clean — got \(String(describing: resumed.claimedBy))")
+    let parked = FilePath(dir).appending("lever-parked.\(json)")
+    var unowned = Idea(text: "t", workflowId: "w", createdAt: 1)
+    try await h.applyLever(.paused, to: &unowned, at: parked)
+    let parkedRaw = try String(contentsOfFile: parked.string, encoding: .utf8)
+    assert(!parkedRaw.contains("claimed_by"), "a parked idea writes no owner key at all — raw: \(parkedRaw)")
+    print("OK. ISOLATED_RUN_IDEAS (api) C53: the lever's write (a pause keeps the machine, a repeat pause changes nothing, a resume clears it, a parked idea writes no owner key).")
 }
 
 /// The wire's three promises: busy projects sort last, `current` is THIS machine's seat, `running` carries every owner.
@@ -457,19 +545,78 @@ private func isolatedSanityCheckQueueWire(_ h: IdeaHandler) {
     let stale = wireInfo("stale", at: "/p2", state: .running, by: "other-machine", last: nowMs - staleClaimMs)
     let blocked = wireInfo("blocked", at: "/p2", created: 100)
     let open = wireInfo("open", at: "/p3", created: 5_000)
-    let response = h.queueResponse([mine, theirs, stale, blocked, open], enginePaused: false, projectPauses: [:])
+    let finishing = wireInfo("finishing", at: "/p1", state: .paused, by: "other-machine", last: nowMs)
+    let deadMarker = wireInfo("dead-marker", at: "/p1", state: .paused, by: "other-machine", last: nowMs - staleClaimMs)
+    let response = h.queueResponse([mine, theirs, stale, blocked, open, finishing, deadMarker], enginePaused: false, projectPauses: [:])
     assert(response.ideas.map(\.id) == ["open", "blocked"],
            "busy projects sort last, so ideas[0] is a promise this machine keeps — got \(response.ideas.map(\.id))")
     assert(response.current?.id == "mine", "current is THIS machine's own seat, never another machine's")
     assert(response.running.map(\.id) == ["mine", "theirs", "stale"], "running carries every seat in the pool, live or stale")
     assert(response.running.first { $0.id == "stale" }?.live == false && theirs.live,
            "a stale seat rides running as NOT live — the page must not paint a lock that does not exist")
-    let wire = String(data: try! JSONEncoder().encode(response), encoding: .utf8) ?? ""
+    assert(response.paused.map(\.id) == ["finishing", "dead-marker"],
+           "a finishing marker rides the PAUSED lane beside parked ideas — one lane, never a fifth shelf — got \(response.paused.map(\.id))")
+    assert(finishing.live && finishing.claimedBy == "other-machine" && !deadMarker.live,
+           "the wire's live is a staleness verdict on the NAMED holder, whatever the state — a fresh finishing marker reads true, a dead one false")
+    guard let wire = String(data: try! JSONEncoder().encode(response), encoding: .utf8) else {
+        return assertionFailure("JSONEncoder output is always valid UTF-8 — a wire that cannot be read is not a wire")
+    }
     assert(wire.contains("\"running\":[") && wire.contains("\"machine\":{") && wire.contains("\"claimed_by\":")
            && wire.contains("\"live\":"),
            "the wire names the running lane, this machine, every owner, and its liveness — got \(wire.prefix(240))")
+    isolatedSanityCheckAProjectWithAForeignFinishingPauseSortsBehindFreeProjectsInTheQueueWireUntilItsStepEndsOrExpires(h)
     isolatedSanityCheckIllegalMoves()
-    isolatedSanityCheckElsewhereLane(h)
+}
+
+private func isolatedSanityCheckAProjectWithAForeignFinishingPauseSortsBehindFreeProjectsInTheQueueWireUntilItsStepEndsOrExpires(
+    _ h: IdeaHandler
+) {
+    assertForeignFinishingPushesProjectBehindFreeProjectsWhilePreservingRelativeOrder(h, now: fixedSanityNowRefDate)
+    assertForeignFinishingStepEndRestoresNormalQueuePosition(h, now: fixedSanityNowRefDate)
+    assertExpiredForeignFinishingRestoresNormalQueuePositionAndClearsLive(h, now: fixedSanityNowRefDate)
+    print("OK. ISOLATED_RUN_IDEAS (api) C58: queue wire pushes foreign-finishing projects behind free ones and reopens cleanly on step end or expiry.")
+}
+
+private func assertForeignFinishingPushesProjectBehindFreeProjectsWhilePreservingRelativeOrder(_ h: IdeaHandler, now: Double) {
+    let res = queueWire(h, foreignFinishingOrderingPool(now: now), now: now)
+    assert(res.ideas.map(\.id) == ["free-old", "free-new", "busy-fin", "busy-run"],
+           "free projects sort ahead of finishing- and running-locked projects in relative order — got \(res.ideas.map(\.id))")
+    assert(res.paused.map(\.id) == ["finishing"] && res.paused.first?.live == true,
+           "finishing idea stays in paused with live=true")
+    assert(res.running.map(\.id) == ["running"] && res.current == nil,
+           "finishing idea never enters running or current")
+}
+
+private func foreignFinishingOrderingPool(now: Double) -> [IdeaHandler.IdeaInfo] {
+    let nowMs = now.refToUnixMs
+    return [wireInfo("finishing", at: finishingProjectPath, state: .paused, by: foreignMachineA, last: nowMs, now: now),
+            wireInfo("busy-fin", at: finishingProjectPath, created: oldestQueuedCreatedMs, now: now),
+            wireInfo("running", at: runningProjectPath, state: .running, by: foreignMachineB, last: nowMs, now: now),
+            wireInfo("busy-run", at: runningProjectPath, created: secondQueuedCreatedMs, now: now),
+            wireInfo("free-old", at: firstFreeProjectPath, created: thirdQueuedCreatedMs, now: now),
+            wireInfo("free-new", at: secondFreeProjectPath, created: fourthQueuedCreatedMs, now: now)]
+}
+
+private func assertForeignFinishingStepEndRestoresNormalQueuePosition(_ h: IdeaHandler, now: Double) {
+    let ended = wireInfo("ended", at: finishingProjectPath, state: .paused, by: nil, last: now.refToUnixMs, now: now)
+    let sib = wireInfo("busy-fin", at: finishingProjectPath, created: oldestQueuedCreatedMs, now: now)
+    let free = wireInfo("free-q", at: freeProjectPath, created: newerFreeQueuedCreatedMs, now: now)
+    let res = queueWire(h, [ended, sib, free], now: now)
+    assert(res.ideas.map(\.id) == ["busy-fin", "free-q"], "step end clears claimed_by and restores normal queue order")
+    assert(res.paused.map(\.id) == ["ended"] && res.paused.first?.live == false, "ended pause stays parked with live=false")
+}
+
+private func assertExpiredForeignFinishingRestoresNormalQueuePositionAndClearsLive(_ h: IdeaHandler, now: Double) {
+    let expired = wireInfo("expired", at: finishingProjectPath, state: .paused, by: foreignMachineA, last: (now - staleClaimSecs).refToUnixMs, now: now)
+    let sib = wireInfo("busy-fin", at: finishingProjectPath, created: oldestQueuedCreatedMs, now: now)
+    let free = wireInfo("free-q", at: freeProjectPath, created: newerFreeQueuedCreatedMs, now: now)
+    let res = queueWire(h, [expired, sib, free], now: now)
+    assert(res.ideas.map(\.id) == ["busy-fin", "free-q"], "expired foreign finishing reopens normal queue order")
+    assert(res.paused.map(\.id) == ["expired"] && res.paused.first?.live == false, "expired foreign finishing paints live=false in paused")
+}
+
+private func queueWire(_ h: IdeaHandler, _ all: [IdeaHandler.IdeaInfo], now: Double) -> IdeaHandler.IdeaQueueResponse {
+    h.queueResponse(all, enginePaused: false, projectPauses: [:], now: now)
 }
 
 /// A foreign claim of a given age — the seat behind the elsewhere lane's two states.
@@ -478,16 +625,37 @@ private func foreignClaim(ageSecs: Double) -> Idea {
          lastExecutedAt: Date().timeIntervalSinceReferenceDate - ageSecs, claimedBy: "other-machine")
 }
 
-private let staleClaimMs: Int64 = 17 * 3_600_000
+private func finishingClaim(ageSecs: Double, by machine: String) -> Idea {
+    Idea(text: "t", workflowId: "w", createdAt: 1, state: .paused,
+         lastExecutedAt: Date().timeIntervalSinceReferenceDate - ageSecs, claimedBy: machine)
+}
 
-/// C47 — the elsewhere lane: a live foreign seat is a lock, a stale one is claimable, and the 409 names the holder.
-private func isolatedSanityCheckElsewhereLane(_ h: IdeaHandler) {
+private func isolatedSanityCheckAResumeDuringTheFinishingStepIsRefused(_ h: IdeaHandler) {
+    let refusal = h.refusedMove(finishingClaim(ageSecs: 0, by: "other-machine"), to: .idle)
+    assert(refusal == "machine · othe is still finishing this idea's current step — resume it once that step ends.",
+           "the 409 names the machine and the step — got \(String(describing: refusal))")
+    let mine = finishingClaim(ageSecs: 0, by: IdeaExecutor.machineId)
+    assert(h.refusedMove(mine, to: .idle)?.hasPrefix("this machine is still finishing") == true,
+           "THIS machine's own finishing idea refuses a resume too — the next tick elsewhere would claim a step still running")
+    assert(h.refusedMove(mine, to: .paused) == nil, "a repeat pause of one's own park changes nothing — legal")
+    let stale = finishingClaim(ageSecs: staleClaimSecs, by: "other-machine")
+    assert(h.refusedMove(stale, to: .idle) == nil && h.refusedMove(stale, to: .paused) == nil,
+           "a 17 h-old marker is a dead machine's footprint — neither lever is refused on it")
+    let parked = Idea(text: "t", workflowId: "w", createdAt: 1, state: .paused, lastExecutedAt: 2)
+    assert(h.refusedMove(parked, to: .idle) == nil, "a parked idea with no owner resumes cleanly")
+    print("OK. ISOLATED_RUN_IDEAS (api) C50: a resume during the finishing step is refused (a fresh marker, any holder; a cleared or 17 h-old one resumes).")
+}
+
+private func isolatedSanityCheckAPauseOnAnotherMachinesLiveIdeaIsStillRefused(_ h: IdeaHandler) {
     let liveRefusal = h.refusedMove(foreignClaim(ageSecs: 0), to: .paused)
     assert(liveRefusal?.hasPrefix("machine · othe") == true && liveRefusal?.contains("pause it there") == true,
            "a live foreign claim refuses the lever, naming its holder — got \(String(describing: liveRefusal))")
-    assert(h.refusedMove(foreignClaim(ageSecs: 17 * 3600), to: .paused) == nil,
+    assert(h.refusedMove(foreignClaim(ageSecs: staleClaimSecs), to: .paused) == nil,
            "a 17 h-old claim no longer holds the turn — the stale clock already released it")
-    print("OK. ISOLATED_RUN_IDEAS (api) C47: elsewhere lane (a live seat locks, a stale one is claimable, the 409 names the holder).")
+    let finishingPause = h.refusedMove(finishingClaim(ageSecs: 0, by: "other-machine"), to: .paused)
+    assert(finishingPause?.hasPrefix("machine · othe is still finishing") == true,
+           "a pause on another machine's finishing idea is refused too — got \(String(describing: finishingPause))")
+    print("OK. ISOLATED_RUN_IDEAS (api) C51: a pause on another machine's live idea is still refused (running and finishing alike; a stale holder refuses nothing).")
 }
 
 /// The lever's refusals: what a stale tab must never write, and what stays legal on purpose.
@@ -505,15 +673,15 @@ private func isolatedSanityCheckIllegalMoves() {
     assert(IdeaHandler.illegalMove(on: done, to: .paused) != nil, "a pause on a done idea means nothing — refused")
 }
 
+/// A wire fixture built THROUGH the production mapper (`info()`), so the suite can never restate the wire's own rules — `live` included.
 private func wireInfo(
     _ id: String, at instance: String, state: IdeaState = .idle,
-    by claimedBy: String? = nil, last: Int64? = nil, created: Int64 = 1
+    by claimedBy: String? = nil, last: Int64? = nil, created: Int64 = 1,
+    now: Double = Date().timeIntervalSinceReferenceDate
 ) -> IdeaHandler.IdeaInfo {
-    var info = IdeaHandler.IdeaInfo(id: id, text: "t", workflowId: "wf", workflowName: nil, createdAt: created,
-                                    instanceId: instance, state: state, lastExecutedAt: last, doneAt: nil,
-                                    steps: 0, miniSubtasks: nil, claimedBy: claimedBy)
-    info.live = IdeaExecutor.isLive(info, now: Date().timeIntervalSinceReferenceDate)
-    return info
+    let idea = Idea(text: "t", workflowId: "wf", createdAt: created.unixMsToRefDate, state: state,
+                    lastExecutedAt: last.map { $0.unixMsToRefDate }, claimedBy: claimedBy)
+    return IdeaHandler().info(file: "\(id).\(json)", idea: idea, wfNames: [:], at: instance, now: now)
 }
 
 private func isolatedSanityCheckModelRoundtrip(dir: String) async throws {

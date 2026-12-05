@@ -1,12 +1,47 @@
+/* viewswitch.css — the one view switch: <nav class="view-switch"> wearing three a.btn[data-view] (viewswitch.js mounts them). */
+/* Link this sheet BEFORE the page's own <style> — equal specificity, the page wins; rooms re-ink --vs-* tokens, never skin. */
+/* The nav IS the body: one surface, one hairline, one corner, one frame — the seats sit flush in it with no border, corner or gap of their own, so the eye reads a switch with three positions, never three buttons in a row. */
 :root {
-    --vs-gap: 4px;
+    --vs-surface: #fff;
+    --vs-hairline: rgba(0, 0, 0, 0.10);
+    --vs-frame: 5px;
+    --vs-radius: 8px; /* the controls rung of the house ladder: 16 the sheet · 10 the deck and the rows · 8 the controls · 6 the chips · 3 the highlight */
+    --vs-accent: #6a4de8;
+}
+/* ── the two rooms: a room answers surface · hairline · accent, nothing else; the frame and the corner are one geometry in both ── */
+.room-light { /* the :root twin stays LITERAL — a var(--bg-secondary, …) fallback here would read dark on the one page that never links styles.css */
+    --vs-surface: #fff;
+    --vs-hairline: rgba(0, 0, 0, 0.10);
+    --vs-accent: #6a4de8;
+}
+.room-dark {
+    --vs-surface: rgba(255, 255, 255, 0.04);
+    --vs-hairline: rgba(255, 255, 255, 0.10);
+    --vs-accent: #a78bfa; /* plain #6a4de8 is 3.15:1 on this plate (2.87:1 on the wash) — the lifted violet clears AA at 5.76:1 */
 }
 
+/* the body — no shadow, no gradient, no lift: the rail is a flat chrome plane, and a shadow that lives in one room only is two objects */
 .view-switch {
     display: flex;
     align-items: center;
-    gap: var(--vs-gap);
+    gap: 0; /* the 14px of padding each side of a label is the whole seam — no dividers, no gutters */
+    padding: var(--vs-frame);
+    background: var(--vs-surface);
+    border: 1px solid var(--vs-hairline);
+    border-radius: var(--vs-radius);
+    overflow: visible; /* the rail's law: the badge overhangs the corner and the ring breathes — never clipped */
+    --btn-accent-fill: var(--vs-accent); /* one selection hue on every wearer — the room lifts it, never the sheet order (button.css re-inks no accent) */
 }
+/* the seats — :where() is (0,1,0), so a state (aria-current, hover, :active) still outranks it and the kit's own chrome survives outside the nav */
+:where(nav.view-switch) .btn {
+    min-width: 0; /* the kit floors a .btn at 64px — three floors overflow the phone rail before the labels get a say */
+    padding: 0 14px;
+    border: 0;
+    border-radius: 0; /* a radius of its own turns the wash into a thumb in a track — three buttons, smuggled back at a smaller scale */
+    background: transparent;
+}
+/* the ring's corner has to clear the plate's 8px arc: 5px frame + 1px offset tucks it 0.93px inside; the kit's 2px offset pokes it 1.90px outside — on the Notifications seat that corner is the badge's */
+:where(nav.view-switch) .btn:focus-visible { outline-offset: 1px; }
 
 /* absolute inside the seat's box — .btn is position: relative (button.css), so the seat, the nav and the rail keep theirs */
 .vs-count {
@@ -37,6 +72,7 @@
 .vs-count[hidden] { display: none; }
 
 .vs-count.vs-count-in { animation: vs-count-in 240ms ease-out; }
+.vs-count.vs-count-out { animation: vs-count-out 120ms ease-out; }
 
 @keyframes vs-count-in {
     0% { opacity: 0; transform: scale(0.55); }
@@ -44,7 +80,13 @@
     100% { transform: scale(1); }
 }
 
-/* TODO(exit gesture): the n → 0 departure snaps (the UX spec asks for a 120ms quiet exit) — an animation-owned exit strands a visible count under the gate's virtual clock, so it lands only with async-aware restore assertions (viewswitch.js assertCountRestored, new.js assertTheGuestsLeftTheSeatAtRest), in the same change */
+/* the exit only settles — [hidden] is the truth, and viewswitch.js settleCount owns the moment */
+@keyframes vs-count-out {
+    0% { opacity: 1; transform: scale(1); }
+    100% { opacity: 0; transform: scale(0.9); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-    .vs-count.vs-count-in { animation: none; }
+    .vs-count.vs-count-in,
+    .vs-count.vs-count-out { animation: none; }
 }

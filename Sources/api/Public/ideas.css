@@ -1,13 +1,7 @@
-/* ideas.css — the ideas view's one face: worn by ideas.html and new.html. */
+/* ideas.css — the ideas view's one face: worn by ideas.html. */
 /* Link AFTER cell.css · header.css · viewswitch.css — the view's ink wins by source order. */
-.ideas-back-link {
-    color: var(--text-muted);
-    text-decoration: none;
-    font-size: 13px;
-    transition: color var(--transition-fast);
-}
-.ideas-back-link:hover { color: #6a4de8; } /* violet text on paper: 5.5:1 — --accent-primary is 4.35:1, under AA at 13px */
-.ideas-back-link:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; border-radius: var(--radius-sm); }
+/* the ?sanity=1 door rests the badge — the kit sheet's inline-flex outranks the UA's [hidden] */
+#running-badge[hidden] { display: none; }
 .ideas-title {
     display: inline-flex;
     align-items: center;
@@ -17,6 +11,21 @@
     color: var(--text-primary);
 }
 .ideas-title svg { color: #16a34a; }
+.ideas-stage {
+    --page-pad: 24px;
+    --stage-w: 1200px;
+    --archive-measure: 720px;
+    max-width: var(--stage-w);
+    margin: 0 auto;
+    padding: var(--page-pad);
+}
+.ideas-status-bar {
+    display: flex;
+    align-items: center;
+    min-height: 48px;
+    padding: 8px 0;
+    min-width: 0;
+}
 .ideas-queue-tag {
     background: var(--accent-glow);
     color: #6a4de8; /* violet TEXT on its own glow: 4.7:1 — the ring keeps --accent-primary (a component needs 3:1, not 4.5:1) */
@@ -25,14 +34,11 @@
     font-size: 11px;
     font-family: var(--font-mono);
     font-weight: 500;
+    line-height: 1.5;
+    max-width: 100%;
+    overflow-wrap: break-word;
 }
 .ideas-column {
-    --page-pad: 24px;
-    --stage-w: 1200px;
-    --archive-measure: 720px;
-    max-width: var(--stage-w);
-    margin: 0 auto;
-    padding: var(--page-pad);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -89,7 +95,7 @@
     font-size: 11px;
     color: var(--text-muted); /* 4.9:1 on paper — --text-faint is 3.6:1, under AA at every size it is used at */
 }
-/* the two tinted lanes darken the ground (4.2:1 · 4.3:1 in muted) — the date steps up one ink there */
+/* the tinted lanes darken the ground — the date steps up one ink there */
 .idea-card--next .idea-card-date,
 .idea-card--current .idea-card-date { color: var(--text-secondary); } /* 7.3:1 · 7.5:1 */
 .idea-card-date-slot {
@@ -237,8 +243,6 @@
     border-left: 2px solid rgba(22, 163, 74, 0.45);
 }
 .idea-card--elsewhere .idea-card-text { color: var(--text-primary); } /* alive reads primary, never dimmed */
-/* the hold dims PARKED ideas; a live card working one desk away stays legible */
-.idea-card--elsewhere.idea-card--held .idea-card-text { color: var(--text-primary); }
 .idea-card--elsewhere .idea-card-date { color: var(--text-secondary); } /* 8.1:1 on the wash — the tinted ground steps the date up, as next/current do */
 .idea-slot-badge {
     font-family: var(--font-mono);
@@ -257,11 +261,6 @@
     background: var(--accent-glow);
     border: 1px solid rgba(124, 92, 255, 0.25);
 }
-.idea-slot-badge--before {
-    color: var(--text-muted); /* AA on --bg-tertiary: 4.5:1 */
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border-light);
-}
 .idea-slot-badge--running {
     color: #166534; /* green-800: a green word on a green ground — green-700 is 4.15:1 stacked on the live card's own wash */
     background: rgba(34, 197, 94, 0.08);
@@ -279,9 +278,9 @@
     border: 1px solid rgba(22, 163, 74, 0.35);
 }
 .idea-slot-badge--held {
-    color: var(--lever-held-ink);
-    background: color-mix(in srgb, var(--lever-held-ink) 8%, transparent);
-    border: 1px solid color-mix(in srgb, var(--lever-held-ink) 45%, transparent);
+    color: #92400e; /* amber-800: 6.3:1 on its 8% wash — AA at 10px */
+    background: rgba(146, 64, 14, 0.08);
+    border: 1px solid rgba(146, 64, 14, 0.38);
 }
 .idea-slot-badge--elsewhere {
     color: #166534; /* green-800: 6.5:1 on the badge's own ground, 7.1:1 on paper — AA at 10px */
@@ -322,7 +321,43 @@
     color: #8e8ea0; /* 5.5:1 on the dark chip ground */
     background: rgba(255, 255, 255, 0.06);
 }
-.idea-card--held .idea-card-text { color: var(--text-muted); }
+.room-dark .idea-slot-badge--held {
+    color: #fbbf24; /* amber-400: 5.3:1 on its 14% dark amber wash — AA at 10px */
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(245, 158, 11, 0.40);
+}
+/* the finishing pose — a pause issued mid-step: the parked pose PLUS ink and one left edge. Geometry, elevation and motion never move
+   (a state that changes a card's shape reads as a different kind of card); the token pair rides the modifier itself, so the pose is one block */
+.idea-card--finishing {
+    --finishing-ink: #92400e; /* amber-800 — 5.7:1 on its own 8% wash, 7.1:1 on paper; --lever-held-ink (#b45309) is 4.1:1 there, under AA at 10px */
+    --finishing-wash: 8%;
+    border-left: 2px solid var(--finishing-ink);
+}
+.room-dark .idea-card--finishing {
+    --finishing-ink: #f59e0b; /* amber-500 — 8.5:1 on the dark card ground */
+    --finishing-wash: 14%;
+}
+/* at 0,3,0 these outrank the room's own `.room-dark .idea-card-machine` (0,2,0) — the finishing chip re-inks in both rooms */
+.idea-card--paused.idea-card--finishing .idea-slot-badge--paused,
+.idea-card--paused.idea-card--finishing .idea-card-machine {
+    color: var(--finishing-ink);
+    background: color-mix(in srgb, var(--finishing-ink) var(--finishing-wash), transparent);
+    border-color: color-mix(in srgb, var(--finishing-ink) 40%, transparent);
+}
+.idea-card--paused.idea-card--finishing .idea-card-machine { display: inline-flex; align-items: center; gap: 5px; }
+.idea-card--paused.idea-card--finishing .idea-card-machine svg { width: 11px; height: 11px; flex: none; } /* the clock sits on the text baseline; the name never ellipsises */
+/* the held shelf: warm amber parchment wash + 2px edge — scoped to lane="held" so mid-run/paused holds keep their own lane ink */
+.idea-card--held[data-lane="held"] {
+    background: rgba(146, 64, 14, 0.035);
+    border-left: 2px solid rgba(146, 64, 14, 0.55);
+}
+.room-dark .idea-card--held[data-lane="held"] {
+    background: rgba(245, 158, 11, 0.07);
+    border-left-color: rgba(245, 158, 11, 0.55);
+}
+/* the hold dims held-shelf cards; live cards stay legible and paused cards already dim themselves */
+.idea-card--held[data-lane="held"] .idea-card-text { color: var(--text-muted); }
+.idea-card--held[data-lane="held"] .idea-card-date { color: var(--text-secondary); } /* 7.9:1 on the amber wash */
 .idea-seat-idle {
     border: 1px dashed var(--border-medium);
     border-radius: var(--radius-md);
@@ -346,7 +381,6 @@
     padding: 20px var(--page-pad) 24px; /* the bleed: the ring (14px), the hover lift (2px) and the running shadow (4px + 20px blur) paint outside the card */
     scrollbar-width: thin;
     scrollbar-color: var(--track-scrollbar) transparent;
-    touch-action: pan-x;
 }
 .idea-track::-webkit-scrollbar { height: 6px; }
 .idea-track::-webkit-scrollbar-track { background: transparent; }
@@ -373,45 +407,44 @@
 .idea-paused-divider,
 .idea-done-divider,
 .idea-elsewhere-divider,
+.idea-held-divider,
 .ideas-stage2 {
     max-width: var(--archive-measure);
     margin-inline: auto;
 }
-.idea-paused-divider {
+/* one divider grammar across all four shelves — elsewhere · done · paused · held */
+.idea-paused-divider,
+.idea-done-divider,
+.idea-elsewhere-divider,
+.idea-held-divider {
     margin-top: 14px;
     border-top: 1px solid var(--border-light);
     padding-top: 14px;
 }
-.idea-paused-cards {
+.idea-paused-cards,
+.idea-done-cards,
+.idea-elsewhere-cards,
+.idea-held-cards {
     margin-top: 10px;
     display: flex;
     flex-direction: column;
     gap: 10px;
 }
-/* the finished shelf rides the paused section's own geometry — one divider grammar, two lanes */
-.idea-done-divider {
-    margin-top: 14px;
-    border-top: 1px solid var(--border-light);
-    padding-top: 14px;
+.idea-held-hint {
+    margin-top: 4px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.5;
 }
-.idea-done-cards {
-    margin-top: 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+.idea-held-hint a {
+    color: #6a4de8;
+    text-decoration: underline;
+    padding: 2px 3px;
+    border-radius: var(--radius-sm);
 }
-/* the elsewhere shelf joins the same divider grammar — third lane, same measure, same gap */
-.idea-elsewhere-divider {
-    margin-top: 14px;
-    border-top: 1px solid var(--border-light);
-    padding-top: 14px;
-}
-.idea-elsewhere-cards {
-    margin-top: 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-}
+.idea-held-hint a:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.room-dark .idea-held-hint a { color: #a78bfa; }
 @media (prefers-reduced-motion: reduce) {
     .idea-slot-badge--running .status-dot.online { animation: none; }
 }
@@ -424,8 +457,10 @@
     margin-top: 6px;
 }
 @media (max-width: 768px) {
-    .ideas-column { --page-pad: 16px; }
+    .ideas-stage { --page-pad: 16px; }
+    .ideas-status-bar { min-height: 0; padding: 10px var(--page-pad); }
     .idea-track { --track-card-w: clamp(240px, 64vw, 336px); }
     .idea-card-meta { flex-direction: column; align-items: flex-start; }
     .idea-steps-toggle { min-height: 44px; min-width: 44px; justify-content: center; } /* the 44px hit-area contract — not a lever, kit rule does not apply */
+    .idea-held-hint a { padding: 10px 4px; display: inline-block; }
 }

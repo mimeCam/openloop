@@ -2,6 +2,30 @@ import XCTest
 import SystemPackage
 import shared
 
+private let sampleIdeaText = "t"
+private let sampleWorkflowId = "w"
+private let sampleStampRefDate: Double = 1
+private let sampleOwnerId = "m"
+private let sampleLastExecutedRefDate: Double = 2
+private let sampleDoneRefDate: Double = 3
+private let sampleSubtaskId = "s1"
+private let sampleSubtaskTask = "do"
+private let sampleSubtaskOutput = "done"
+private let sampleClaimedMachineId = "mbp-1"
+private let expectedFullIdeaKeys = ["claimed_by", "created_at", "done_at", "last_executed_at", "mini_subtasks", "state", "text", "workflow_id"]
+private let expectedMinimalIdeaKeys = ["created_at", "mini_subtasks", "state", "text", "workflow_id"]
+private let expectedSubtaskKeys = ["id", "output", "result", "task"]
+
+private func sampleIdea(
+    state: IdeaState,
+    lastExecutedAt: Double? = nil,
+    doneAt: Double? = nil,
+    claimedBy: String? = nil
+) -> Idea {
+    Idea(text: sampleIdeaText, workflowId: sampleWorkflowId, createdAt: sampleStampRefDate,
+         state: state, lastExecutedAt: lastExecutedAt, doneAt: doneAt, claimedBy: claimedBy)
+}
+
 /// The ideas file-format tripwire — `.openloop/ideas/*.json5` lands in users' git repos.
 final class IdeaCodableTests: XCTestCase {
 
@@ -167,6 +191,53 @@ final class IdeaCodableTests: XCTestCase {
         XCTAssertFalse(raw.contains("null"), "nil is absent on the wire, never null — raw: \(raw)")
     }
 
+    // MARK: - the finishing marker (a pause issued mid-step: `paused` + the machine still finishing it — no new key)
+
+    func testAPausedIdeaCarriesItsFinishingOwnerRoundTripAndAParkedOneWritesNoOwnerKey() async throws {
+        let finishing = FilePath(tmp).appending("finishing.\(json)")
+        try await FileLoader.saveIdea(
+            Idea(text: "t", workflowId: "w", createdAt: 1, state: .paused, lastExecutedAt: 2, claimedBy: "machine-1"), at: finishing)
+        let raw = try String(contentsOfFile: finishing.string, encoding: .utf8)
+        XCTAssertTrue(raw.contains("\"claimed_by\"") && raw.contains("\"paused\""), "the finishing marker rides the file — raw: \(raw)")
+        let back = try await FileLoader.loadIdeaAtPath(finishing)
+        XCTAssertEqual(back.state, .paused)
+        XCTAssertEqual(back.claimedBy, "machine-1", "the machine still finishing the step survives the trip")
+        XCTAssertTrue(back.isFinishing, "paused + owner reads as finishing")
+        let parked = FilePath(tmp).appending("parked.\(json)")
+        try await FileLoader.saveIdea(Idea(text: "t", workflowId: "w", createdAt: 1, state: .paused, lastExecutedAt: 2), at: parked)
+        let parkedRaw = try String(contentsOfFile: parked.string, encoding: .utf8)
+        XCTAssertFalse(parkedRaw.contains("claimed_by"), "a merely parked idea writes no owner key — raw: \(parkedRaw)")
+        let parkedBack = try await FileLoader.loadIdeaAtPath(parked)
+        XCTAssertNil(parkedBack.claimedBy, "a parked idea decodes with no owner")
+        XCTAssertFalse(parkedBack.isFinishing, "a merely parked idea is not finishing")
+    }
+
+    func testOwnerIsLegalIsExhaustivePerState() {
+        XCTAssertTrue(Idea(text: "t", workflowId: "w", createdAt: 1, state: .running, lastExecutedAt: 1, claimedBy: "m").ownerIsLegal)
+        XCTAssertFalse(Idea(text: "t", workflowId: "w", createdAt: 1, state: .running, lastExecutedAt: 1).ownerIsLegal, "running needs a holder")
+        XCTAssertTrue(Idea(text: "t", workflowId: "w", createdAt: 1, state: .paused).ownerIsLegal, "parked alone is legal")
+        XCTAssertTrue(Idea(text: "t", workflowId: "w", createdAt: 1, state: .paused, claimedBy: "m").ownerIsLegal, "finishing is legal")
+        XCTAssertFalse(Idea(text: "t", workflowId: "w", createdAt: 1, state: .idle, claimedBy: "m").ownerIsLegal, "idle names nobody")
+        XCTAssertFalse(Idea(text: "t", workflowId: "w", createdAt: 1, state: .done, doneAt: 1, claimedBy: "m").ownerIsLegal, "done names nobody")
+    }
+
+    func testRunningAndOwnedPausedHoldAnActiveStepWhilePlainPausedIdleAndDoneNeverDo() {
+        XCTAssertTrue(IdeaState.running.holdsStep(hasOwner: true), "running with owner holds an active step")
+        XCTAssertTrue(IdeaState.running.holdsStep(hasOwner: false), "legacy unowned running still holds a step")
+        XCTAssertTrue(IdeaState.paused.holdsStep(hasOwner: true), "paused with a finishing owner holds an active step")
+        XCTAssertFalse(IdeaState.paused.holdsStep(hasOwner: false), "plain parked paused holds no step — avoids isMine(nil) freeze")
+        XCTAssertFalse(IdeaState.idle.holdsStep(hasOwner: true) || IdeaState.idle.holdsStep(hasOwner: false), "idle never holds a step")
+        XCTAssertFalse(IdeaState.done.holdsStep(hasOwner: true) || IdeaState.done.holdsStep(hasOwner: false), "done never holds a step")
+    }
+
+    func testIdeaHoldsStepDelegatesToStateAndOwnerPresence() {
+        XCTAssertTrue(sampleIdea(state: .running, lastExecutedAt: sampleStampRefDate, claimedBy: sampleOwnerId).holdsStep)
+        XCTAssertTrue(sampleIdea(state: .paused, lastExecutedAt: sampleStampRefDate, claimedBy: sampleOwnerId).holdsStep)
+        XCTAssertFalse(sampleIdea(state: .paused, lastExecutedAt: sampleStampRefDate).holdsStep)
+        XCTAssertFalse(sampleIdea(state: .idle).holdsStep)
+        XCTAssertFalse(sampleIdea(state: .done, doneAt: sampleStampRefDate).holdsStep)
+    }
+
     // MARK: - mini_subtasks (the executor's sediment — one dict per micro-task, no-wipe contract)
 
     func testMissingMiniSubtasksDecodesEmpty() async throws {
@@ -303,5 +374,95 @@ final class IdeaCodableTests: XCTestCase {
             XCTAssertEqual(back.doneAt, stamp)
             _ = back.createdAt.refToUnixMs // the API-edge conversion — it would TRAP on a stamp that slipped through
         }
+    }
+
+    // MARK: - Canonical layout & idempotent writes (folder-sync safeguards)
+
+    // Gate 2 lives here; gate 1 — the value compare that protects a legacy idea file — is IdeaLeverNoOpTests.swift.
+
+    func testSaveIdeaWritesTopLevelAndSubtaskKeysInAlphabeticalOrder() async throws {
+        let subtask = MiniSubtask(id: sampleSubtaskId, task: sampleSubtaskTask, result: .ok, output: sampleSubtaskOutput)
+        let full = Idea(text: sampleIdeaText, workflowId: sampleWorkflowId, createdAt: sampleStampRefDate, state: .paused,
+                        lastExecutedAt: sampleLastExecutedRefDate, doneAt: sampleDoneRefDate, miniSubtasks: [subtask], claimedBy: sampleClaimedMachineId)
+        let fp = FilePath(tmp).appending("sorted-full.\(json)")
+        try await FileLoader.saveIdea(full, at: fp)
+        let raw = try String(contentsOfFile: fp.string, encoding: .utf8)
+        XCTAssertEqual(jsonObjectKeys(in: raw, at: .topLevel), expectedFullIdeaKeys, "top-level order: \(raw)")
+        XCTAssertEqual(jsonObjectKeys(in: raw, at: .nestedSubtask), expectedSubtaskKeys, "subtask order: \(raw)")
+    }
+
+    func testSaveMinimalIdeaOmitsNilOptionalsInSortedOrder() async throws {
+        let fp = FilePath(tmp).appending("sorted-minimal.\(json)")
+        try await FileLoader.saveIdea(Idea(text: sampleIdeaText, workflowId: sampleWorkflowId, createdAt: sampleStampRefDate), at: fp)
+        let raw = try String(contentsOfFile: fp.string, encoding: .utf8)
+        XCTAssertFalse(raw.contains("null"), "nil optionals must never serialize as null — raw: \(raw)")
+        XCTAssertEqual(jsonObjectKeys(in: raw, at: .topLevel), expectedMinimalIdeaKeys,
+                       "minimal idea omits nil optionals in sorted order — raw: \(raw)")
+    }
+
+    func testSaveUnchangedIdeaSkipsDiskWriteAndPreservesMtime() async throws {
+        let fp = FilePath(tmp).appending("unchanged-save.\(json)")
+        let idea = sampleIdea(state: .idle, lastExecutedAt: sampleLastExecutedRefDate)
+        try await FileLoader.saveIdea(idea, at: fp)
+        let before = try backdateAndSnapshot(fp.string)
+        try await FileLoader.saveIdea(idea, at: fp)
+        let after = try fileSnapshot(fp.string)
+        XCTAssertEqual(after, before, "unchanged save must preserve both bytes and mtime")
+    }
+
+    func testSaveChangedIdeaUpdatesBytesAndAdvancesMtime() async throws {
+        let fp = FilePath(tmp).appending("changed-save.\(json)")
+        try await FileLoader.saveIdea(sampleIdea(state: .idle, lastExecutedAt: sampleLastExecutedRefDate), at: fp)
+        let before = try backdateAndSnapshot(fp.string)
+        try await FileLoader.saveIdea(sampleIdea(state: .paused, lastExecutedAt: sampleLastExecutedRefDate), at: fp)
+        let after = try fileSnapshot(fp.string)
+        XCTAssertNotEqual(after.bytes, before.bytes, "changed save must update bytes on disk")
+        XCTAssertGreaterThan(after.mtime, before.mtime, "changed save must advance mtime")
+    }
+}
+
+private enum JSONObjectDepth: Int {
+    case topLevel = 1
+    case nestedSubtask = 2
+}
+
+private enum JSONKeyScan {
+    case balanced([String])
+    case unbalanced(depth: Int)
+}
+
+private let jsonKeyPattern = #/^"([^"]+)"\s*:/#
+
+private func jsonObjectKeys(in raw: String, at depth: JSONObjectDepth, file: StaticString = #filePath, line: UInt = #line) -> [String] {
+    assert(raw.notEmpty, "JSON fixture must be non-empty")
+    switch scanJSONObjectKeys(in: raw, at: depth) {
+    case .balanced(let keys): return keys
+    case .unbalanced(let remaining):
+        assertionFailure("unbalanced braces (depth \(remaining)) in JSON fixture: \(raw)")
+        XCTFail("unbalanced braces (depth \(remaining)) in JSON fixture: \(raw)", file: file, line: line)
+        return []
+    }
+}
+
+private func scanJSONObjectKeys(in raw: String, at depth: JSONObjectDepth) -> JSONKeyScan {
+    let state = raw.split(separator: "\n").reduce(into: (depth: 0, keys: [String]())) { state, line in
+        let trimmed = line.drop(while: \.isWhitespace)
+        if state.depth == depth.rawValue, let key = jsonKey(on: trimmed) { state.keys.append(key) }
+        state.depth += braceDelta(trimmed)
+    }
+    return state.depth == 0 ? .balanced(state.keys) : .unbalanced(depth: state.depth)
+}
+
+private func jsonKey(on trimmedLine: Substring) -> String? {
+    assert(trimmedLine == trimmedLine.drop(while: \.isWhitespace), "jsonKey expects leading whitespace trimmed")
+    return trimmedLine.prefixMatch(of: jsonKeyPattern).map { String($0.1) }
+}
+
+private func braceDelta(_ line: Substring) -> Int {
+    assert(!line.contains("\n"), "braceDelta expects a single line")
+    return line.reduce(0) { delta, char in
+        if char == "{" { return delta + 1 }
+        if char == "}" { return delta - 1 }
+        return delta
     }
 }

@@ -12,6 +12,22 @@ import shared
 #if !DEBUG
 #error("assert() compiles out under -O: this suite would print `completed` while checking nothing. Build debug (or drop the define for release).")
 #endif
+
+private let exclusivityTestNowRefDate: Double = 700_000_000
+private let foreignMachineId = "other-machine"
+private let lockedProjectPath = "/p1"
+private let parallelProjectPath = "/p2"
+private let fixtureIdeaText = "t"
+private let fixtureWorkflowId = "w"
+private let fixtureIdeaCreatedAtRefDate: Double = 1
+private let olderQueuedCreatedMs: Int64 = 100
+private let parallelQueuedCreatedMs: Int64 = 200
+private let newerQueuedCreatedMs: Int64 = 5_000
+private let pastCutoffDeltaSecs: Double = 1
+private let flagBackdateSeconds: TimeInterval = 60
+private let handWrittenPausedFlag = "{paused: true}"
+private let garbageFlag = "{ not json5"
+
 extension IdeaExecutor {
 
     // TODO: a `SanityLedger.passes(done:)` tuple would turn the 4-closure `processOne` noise into one line per check.
@@ -21,6 +37,7 @@ extension IdeaExecutor {
         let log = Logger(label: "sanity.ideas")
         try checkPromptBuilder()
         checkDonePrompt()
+        checkDonePromptSkipsChores()
         checkMinimizePrompt()
         checkMinimizeHandoff()
         checkMinimizedHandoffSurvivesCap()
@@ -45,7 +62,7 @@ extension IdeaExecutor {
         try await checkDoneCheckFailureKeepsTheTurn(logger: log)
         try await checkDoneCheckDeadline(logger: log)
         try await checkDoneNeverClaimed(logger: log)
-        try await checkPauseMidRun(logger: log)
+        try await checkAPauseIssuedMidStepKeepsTheFinishingMachine(logger: log)
         try await checkMinimizeFailureStaysPending(logger: log)
         try await checkPendingMinimizationResumed(logger: log)
         try await checkUnstampedRunSettled(logger: log)
@@ -53,6 +70,7 @@ extension IdeaExecutor {
         try await checkRotationGates(logger: log)
         try await checkDeadline(logger: log)
         checkClaimValidity()
+        try await checkMidStepPauseProjectExclusivityKeepsLockedProjectsClosedToOtherComputersUntilTheStepEndsOrExpiresWhileFreeProjectsRunInParallel(logger: log)
         try await checkTheIdeasRotationIsMachineAwareOneTurnPerMachineAndOneProjectPerMachineSoSeveralComputersMayShareOneSyncedProjectFolderAndStillWorkInParallel(logger: log)
         try await checkEnginePauseGate(logger: log)
         try await checkProjectPauseGate(logger: log)
@@ -71,6 +89,7 @@ extension IdeaExecutor {
         assert(p.contains("no \"evaluate the project overall\""),
                "the ask is told to start small — never a whole-project survey")
         checkKeepMoving()
+        checkPromptDemandsImplementationWork()
         checkPromptWindow()
         checkPromptOutcomeStates()
         print("OK. ISOLATED_RUN_IDEAS (executor) C4: prompt builder.")
@@ -86,6 +105,26 @@ extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C45: the keep-it-moving nudge rides only after \(keepMovingAt) micro-tasks.")
     }
 
+    /// The ask's whole point: a micro-task is a body of implementation work — never a bare run, check or chore.
+    private static func checkPromptDemandsImplementationWork() {
+        let p = subtaskPrompt(text: "t", steps: [])
+        assert(p.contains("BODY OF IMPLEMENTATION WORK"),
+               "the ask defines every micro-task as a body of implementation work")
+        assert(!p.contains("very small piece of work"),
+               "the ask never calls the task 'very small' — small in scope, real in substance")
+        assert(p.contains("NEVER only a run, a verification or a chore"),
+               "the ask forbids a run/verify/chore as the whole task")
+        assert(p.contains("commit that code") && p.contains("run tests and verify"),
+               "the ask names the two chore shapes weak models default to")
+        assert(p.contains("will the project's implementation be different afterwards"),
+               "the ask makes the agent self-test its candidate against the implementation bar")
+        assert(p.contains("not only what will be run, checked or committed"),
+               "the reply contract asks for WHAT is built, never only what is run")
+        assert(p.contains("high-level describes the wording only"),
+               "high-level wording never waters the implementation substance down")
+        print("OK. ISOLATED_RUN_IDEAS (executor) C59: every micro-task is a body of implementation work — never a bare run, check or chore.")
+    }
+
     private static func checkDonePrompt() {
         let p = donePrompt(text: "nightly dark-mode", totalSteps: 7,
                            steps: [Step(text: "did this", outcome: .minimized("done: wired the toggle"))])
@@ -96,6 +135,23 @@ extension IdeaExecutor {
                "done-check prompt: one letter, and the doubt defaults to N")
         assert(p.contains("Judge the IDEA, not the notes"), "done-check prompt: the notes are not proof")
         print("OK. ISOLATED_RUN_IDEAS (executor) C25: done-check prompt.")
+    }
+
+    /// The done check judges implementation pieces — a chore never keeps an idea open, and all pieces in place is DONE.
+    private static func checkDonePromptSkipsChores() {
+        let p = donePrompt(text: "nightly dark-mode", totalSteps: 1,
+                           steps: [Step(text: "did this", outcome: .minimized("done: wired the toggle"))])
+        assert(p.contains("Chores are not implementation pieces"),
+               "done-check prompt: a chore is not an implementation piece")
+        assert(p.contains("a run, a check, a commit, a push, a report or a plan update"),
+               "done-check prompt: the chore shapes are named — runs, checks, commits, pushes, reports, plan updates")
+        assert(p.contains("never keeps an idea open"),
+               "done-check prompt: a chore never keeps an idea open")
+        assert(p.contains("If every implementation piece the idea asks for is in place, the answer is Y"),
+               "done-check prompt: all implementation pieces in place is DONE")
+        assert(p.contains("all implementation pieces in place"),
+               "done-check prompt: the Y line names the implementation bar")
+        print("OK. ISOLATED_RUN_IDEAS (executor) C60: the done check ignores chores — all implementation pieces in place is DONE.")
     }
 
     // MARK: the minimize prompt — the note the NEXT micro-task reads as its only history
@@ -118,6 +174,8 @@ extension IdeaExecutor {
                "minimize prompt: the handoff sources are named — the heading, TODOs, owner-tagged items")
         assert(p.contains("ONE handoff sentence") && p.contains("why it matters"),
                "minimize prompt: one sentence carrying the owner, the next unit and the why")
+        assert(p.contains("unit of implementation work") && p.contains("never hand off a bare run, a check or a commit"),
+               "minimize prompt: the handoff carries implementation work — a chore is never the next unit")
         checkHandoffOutranksDone(p)
         print("OK. ISOLATED_RUN_IDEAS (executor) C38: minimize prompt handoff rule.")
     }
@@ -473,9 +531,54 @@ private func executorFixtureInfo(_ dir: String, logger: Logger) async throws -> 
     try await IdeaHandler().collectIdeas(at: dir, logger: logger)
 }
 
+private func headOf(_ dir: String, logger: Logger) async throws -> IdeaInfo {
+    try IdeaHandler().queueOrder(await executorFixtureInfo(dir, logger: logger)).first!
+}
+
+private func ideaPath(_ dir: String, _ id: String) -> FilePath {
+    FilePath(dir).appending(".openloop/ideas/\(id).\(json)")
+}
+
+private func claimInfo(
+    _ id: String, at instance: String, state: IdeaState = .idle,
+    by claimedBy: String? = nil, last: Int64? = nil, created: Int64 = 1
+) -> IdeaInfo {
+    IdeaInfo(id: id, text: "t", workflowId: "wf", workflowName: nil, createdAt: created,
+             instanceId: instance, state: state, lastExecutedAt: last, doneAt: nil,
+             steps: 0, miniSubtasks: nil, claimedBy: claimedBy)
+}
+
 // assert() autoclosures cannot await — sanity checks hop through this instead.
 private func aassert(_ cond: Bool, _ msg: String) {
     assert(cond, msg)
+}
+
+private struct FlagSnapshot: Equatable {
+    let bytes: Data
+    let mtime: Date
+}
+
+private func backdatedFlagSnapshot(_ path: String) throws -> FlagSnapshot {
+    assert(PathIO.isFileExistent(atPath: path), "backdating assumes a flag that exists: \(path)")
+    let past = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down) - flagBackdateSeconds)
+    try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: path)
+    return try flagSnapshot(path)
+}
+
+private func flagSnapshot(_ path: String) throws -> FlagSnapshot {
+    assert(PathIO.isFileExistent(atPath: path), "snapshotting assumes a flag that exists: \(path)")
+    guard let mtime = PathIO.modificationDate(atPath: path) else {
+        throw IdeaRotateError("no modification date for a flag that must exist: \(path)")
+    }
+    return FlagSnapshot(bytes: try Data(contentsOf: URL(fileURLWithPath: path)), mtime: mtime)
+}
+
+private func assertRepeatTouchesNothing(at path: String, _ what: String,
+                                        _ lever: () async throws -> Void) async throws {
+    let before = try backdatedFlagSnapshot(path)
+    assert(before.mtime < Date.now, "the mtime is backdated first — a same-tick repeat write must not pass vacuously")
+    try await lever()
+    aassert(try flagSnapshot(path) == before, what)
 }
 
 private extension IdeaExecutor {
@@ -684,10 +787,6 @@ private extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C7: rotation gates (share, gone, scheduled).")
     }
 
-    private static func headOf(_ dir: String, logger: Logger) async throws -> IdeaInfo {
-        try IdeaHandler().queueOrder(await executorFixtureInfo(dir, logger: logger)).first!
-    }
-
     private static func assertRotatesWithoutWorking(
         _ idea: IdeaInfo, because reason: String, logger: Logger
     ) async throws {
@@ -728,27 +827,34 @@ private extension IdeaExecutor {
                                  "a timed-out ask still releases + rotates — no micro-task, nothing to stamp")
     }
 
-    private static func checkPauseMidRun(logger: Logger) async throws {
+    private static func checkAPauseIssuedMidStepKeepsTheFinishingMachine(logger: Logger) async throws {
         let dir = try await seedExecutorFixture(ideas: ["pausable"])
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let head = try await headOf(dir, logger: logger)
-        let fp = FilePath(dir).appending(".openloop/ideas/\(head.id).\(json)")
+        let fp = ideaPath(dir, head.id)
         await processOne(head, logger: logger,
                          ask: { _, _ in "the step" },
-                         run: { _, _ in
-                             var mid = try await FileLoader.loadIdeaAtPath(fp)
-                             mid.state = .paused
-                             mid.claimedBy = nil // the lever clears the owner with the state
-                             try await FileLoader.saveIdea(mid, at: fp)
-                             return "did the step"
-                         },
+                         run: { _, _ in try await pauseThroughTheLever(fp); return "did the step" },
                          minimize: { _, _, _ in "the step is done" },
                          doneCheck: { _, _ in "Y" })
-        try await assertIdeaFile(dir: dir, id: head.id,
-                                 { $0.state == .paused && $0.doneAt == nil && $0.claimedBy == nil
-                                     && oneLandedStep($0, task: "the step", result: .ok, note: "the step is done") },
-                                 "release keeps a pause written mid-run — the user's word outranks even a Y answer")
-        print("OK. ISOLATED_RUN_IDEAS (executor) C9: mid-run pause sticks (and beats the done check).")
+        try await assertTheStepsEndClearsTheFinishingMachine(dir: dir, id: head.id)
+    }
+
+    private static func pauseThroughTheLever(_ fp: FilePath) async throws {
+        var mid = try await FileLoader.loadIdeaAtPath(fp)
+        try await IdeaHandler().applyLever(.paused, to: &mid, at: fp)
+        let paused = try await FileLoader.loadIdeaAtPath(fp)
+        aassert(paused.state == .paused && paused.claimedBy == IdeaExecutor.machineId && paused.isFinishing,
+                "mid-step: the lever's pause keeps the machine still finishing the step — got \(String(describing: paused.claimedBy))")
+        print("OK. ISOLATED_RUN_IDEAS (executor) C48: a pause issued mid-step keeps the finishing machine (paused + claimed_by, written through the lever).")
+    }
+
+    private static func assertTheStepsEndClearsTheFinishingMachine(dir: String, id: String) async throws {
+        try await assertIdeaFile(dir: dir, id: id, {
+            $0.state == .paused && $0.claimedBy == nil && $0.doneAt == nil
+                && oneLandedStep($0, task: "the step", result: .ok, note: "the step is done")
+        }, "the step's end clears the finishing machine and keeps the pause — the step's own ok verdict and note still land, and the pause still beats a Y")
+        print("OK. ISOLATED_RUN_IDEAS (executor) C49: the step's end clears the finishing machine (state stays paused, owner gone, no done stamp).")
     }
 
     private static func checkClaimValidity() {
@@ -798,15 +904,6 @@ private extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C46: machine-owned claims (seat, project exclusivity, takeover, lost seat).")
     }
 
-    private static func claimInfo(
-        _ id: String, at instance: String, state: IdeaState = .idle,
-        by claimedBy: String? = nil, last: Int64? = nil, created: Int64 = 1
-    ) -> IdeaInfo {
-        IdeaInfo(id: id, text: "t", workflowId: "wf", workflowName: nil, createdAt: created,
-                 instanceId: instance, state: state, lastExecutedAt: last, doneAt: nil,
-                 steps: 0, miniSubtasks: nil, claimedBy: claimedBy)
-    }
-
     /// The claim writes state + stamp + owner in ONE save, and the release clears the owner with the state.
     private static func checkClaimWritesOwner(logger: Logger) async throws {
         let dir = try await seedExecutorFixture(ideas: ["owned"])
@@ -828,12 +925,15 @@ private extension IdeaExecutor {
                                  "a released claim clears its owner — no idle idea carries an owner")
     }
 
-    /// The sharp edge: a reboot must release THIS machine's dead turns and nobody else's.
+    /// The sharp edge: a reboot must release THIS machine's dead turns and nobody else's — running turns AND parked finishing markers alike
+    /// (the process is gone, so nothing of its is finishing any more); a foreign marker survives, because that computer may still be working.
     private static func checkBootSweepOwnership(logger: Logger) async throws {
-        let dir = try await seedExecutorFixture(ideas: ["mine", "theirs", "untouched"])
+        let dir = try await seedExecutorFixture(ideas: ["mine", "theirs", "untouched", "mine-parked", "theirs-parked"])
         defer { try? FileManager.default.removeItem(atPath: dir) }
         try await seedClaim(ideaPath(dir, "idea0"), by: IdeaExecutor.machineId)
         try await seedClaim(ideaPath(dir, "idea1"), by: "other-machine")
+        try await seedClaim(ideaPath(dir, "idea3"), by: IdeaExecutor.machineId, state: .paused)
+        try await seedClaim(ideaPath(dir, "idea4"), by: "other-machine", state: .paused)
         await sweepStaleClaimsAtBoot(logger: logger, paths: { [dir] })
         try await assertIdeaFile(dir: dir, id: "idea0", { $0.state == .idle && $0.claimedBy == nil },
                                  "my own dead claim is released at boot")
@@ -842,6 +942,10 @@ private extension IdeaExecutor {
                                  "a FOREIGN claim survives the reboot — that computer is still working")
         try await assertIdeaFile(dir: dir, id: "idea2", { $0.state == .idle && $0.claimedBy == nil },
                                  "a non-running idea carries no owner and the boot sweep leaves it alone")
+        try await assertIdeaFile(dir: dir, id: "idea3", { $0.state == .paused && $0.claimedBy == nil },
+                                 "my own finishing marker is cleared at boot — the machine comes back reading plain paused, never finishing forever")
+        try await assertIdeaFile(dir: dir, id: "idea4", { $0.state == .paused && $0.claimedBy == "other-machine" },
+                                 "a FOREIGN finishing marker survives the reboot — that computer may genuinely still be working")
     }
 
     /// The 16 h stale clock is the only takeover: a foreign dead claim is reclaimed and rewritten to this machine.
@@ -882,14 +986,10 @@ private extension IdeaExecutor {
         }, "a hijacked turn stamps no verdict, writes no note, retires nothing, releases nothing")
     }
 
-    private static func ideaPath(_ dir: String, _ id: String) -> FilePath {
-        FilePath(dir).appending(".openloop/ideas/\(id).\(json)")
-    }
-
-    /// A `running` idea with an owner — the shape every ownership fixture starts from.
-    private static func seedClaim(_ fp: FilePath, by machine: String) async throws {
+    /// A `running` idea with an owner — the shape every ownership fixture starts from; `.paused` makes a finishing marker instead.
+    private static func seedClaim(_ fp: FilePath, by machine: String, state: IdeaState = .running) async throws {
         var idea = try await FileLoader.loadIdeaAtPath(fp)
-        idea.state = .running
+        idea.state = state
         idea.lastExecutedAt = 0
         idea.claimedBy = machine
         try await FileLoader.saveIdea(idea, at: fp)
@@ -915,17 +1015,34 @@ private extension IdeaExecutor {
         await tick(logger: logger, scan: { _ in await scans.bumpAndEnd() })
         aassert(await scans.count == 0, "a paused engine never scans — no claim, ever")
 
+        try await assertRepeatTouchesNothing(at: engineStateFile.string, "a repeat engine pause rewrites nothing") {
+            try await setEnginePaused(true)
+        }
+
         try await setEnginePaused(false)
         await tick(logger: logger, scan: { _ in await scans.bumpAndEnd() })
         aassert(await scans.count == 1, "an unpaused engine scans — the head is claimed next tick")
+
+        try await assertRepeatTouchesNothing(at: engineStateFile.string, "a repeat engine resume rewrites nothing") {
+            try await setEnginePaused(false)
+        }
 
         try await checkEnginePauseMidRun(logger: logger)
         await tick(logger: logger, scan: { _ in await scans.bumpAndEnd() })
         aassert(await scans.count == 1, "the mid-run engine pause stuck — the gate is closed again")
 
-        try "{ not json5".write(toFile: engineStateFile.string, atomically: true, encoding: .utf8)
+        try garbageFlag.write(toFile: engineStateFile.string, atomically: true, encoding: .utf8)
         aassert(await !enginePaused(), "an unreadable state file fails open")
-        print("OK. ISOLATED_RUN_IDEAS (executor) C11: engine pause gate (provision, fail-open, mid-run).")
+        try await setEnginePaused(false)
+        aassert(try flagSnapshot(engineStateFile.string).bytes == Data(garbageFlag.utf8),
+                "a resume over garbage repairs nothing — the next real pause is what rewrites the flag")
+
+        try handWrittenPausedFlag.write(toFile: engineStateFile.string, atomically: true, encoding: .utf8)
+        try await assertRepeatTouchesNothing(
+            at: engineStateFile.string,
+            "a repeat pause over a hand-written flag rewrites nothing — gate 2 alone would re-encode it"
+        ) { try await setEnginePaused(true) }
+        print("OK. ISOLATED_RUN_IDEAS (executor) C11: engine pause gate (provision, no-op repeat, fail-open, mid-run).")
     }
 
     private static func checkEnginePauseMidRun(logger: Logger) async throws {
@@ -955,7 +1072,7 @@ private extension IdeaExecutor {
         let fresh = await collectRotationPool(paths: [dirA, dirB], logger: logger)
         aassert(fresh.count == 2, "fresh projects — both ideas pool, got \(fresh.count)")
 
-        try "{paused: true}".write(toFile: flagA.string, atomically: true, encoding: .utf8)
+        try handWrittenPausedFlag.write(toFile: flagA.string, atomically: true, encoding: .utf8)
         let held = await collectRotationPool(paths: [dirA, dirB], logger: logger)
         aassert(held.count == 1 && held[0].instanceId == dirB,
                 "a held project's ideas never join the pool — B rotates alone, got \(held.map(\.instanceId))")
@@ -969,15 +1086,27 @@ private extension IdeaExecutor {
         aassert(PathIO.isFileExistent(atPath: flagC.string),
                 "the write provisions the folder and lands the flag file")
         aassert(await projectIdeasPaused(at: dirC), "the read reads back the write")
+        try await assertRepeatTouchesNothing(at: flagC.string, "a repeat project pause rewrites nothing") {
+            try await setProjectIdeasPaused(true, at: dirC)
+        }
         try await setProjectIdeasPaused(false, at: dirA)
         aassert(await !projectIdeasPaused(at: dirA), "resume clears the hold")
+        try await assertRepeatTouchesNothing(at: flagA.string, "a repeat project resume rewrites nothing") {
+            try await setProjectIdeasPaused(false, at: dirA)
+        }
 
-        try "{ not json5".write(toFile: flagA.string, atomically: true, encoding: .utf8)
+        try garbageFlag.write(toFile: flagA.string, atomically: true, encoding: .utf8)
         let failedOpen = await collectRotationPool(paths: [dirA, dirB], logger: logger)
         aassert(failedOpen.count == 2, "an unreadable project flag fails open, got \(failedOpen.count)")
 
         try await checkProjectPauseMidRun(logger: logger)
-        print("OK. ISOLATED_RUN_IDEAS (executor) C12: project pause gate (hold, fail-open, mid-run).")
+
+        try handWrittenPausedFlag.write(toFile: flagA.string, atomically: true, encoding: .utf8)
+        try await assertRepeatTouchesNothing(
+            at: flagA.string,
+            "a repeat project pause over a hand-written flag rewrites nothing — gate 2 alone would re-encode it"
+        ) { try await setProjectIdeasPaused(true, at: dirA) }
+        print("OK. ISOLATED_RUN_IDEAS (executor) C12: project pause gate (hold, no-op repeat, fail-open, mid-run).")
     }
 
     private static func checkProjectPauseMidRun(logger: Logger) async throws {
@@ -1171,6 +1300,180 @@ private extension IdeaExecutor {
         aassert(order.first == "ask", "a failed run's settle never minimizes — got \(order)")
         print("OK. ISOLATED_RUN_IDEAS (executor) C24: a failed run settles from its row's flag and never minimizes.")
     }
+}
+
+private func checkMidStepPauseProjectExclusivityKeepsLockedProjectsClosedToOtherComputersUntilTheStepEndsOrExpiresWhileFreeProjectsRunInParallel(logger: Logger) async throws {
+    checkAForeignFreshFinishingPauseLocksItsProjectInTheQueueHeadSoTwoComputersNeverWorkInTheSameProjectAtOnce(now: exclusivityTestNowRefDate)
+    checkUnrelatedProjectsStayFreeAndRunInParallelWhileAnotherComputerFinishesAPausedStep(now: exclusivityTestNowRefDate)
+    try await checkProjectReopensCleanlyForOtherComputersOnceTheFinishingStepEndsIncludingARealMidStepPauseAndRelease(logger: logger, now: exclusivityTestNowRefDate)
+    checkAnExpiredOrTimelessForeignFinishingClaimReopensItsProjectForSiblingsWhileNeverClaimingThePausedIdeaItself(now: exclusivityTestNowRefDate)
+    checkMidStepPauseEdgeCasesAndBoundaries(now: exclusivityTestNowRefDate)
+    print("OK. ISOLATED_RUN_IDEAS (executor) C52: mid-step pause project exclusivity (locks project, free projects parallel, step-end & expiry reopen, parked & own-tick & boundaries).")
+}
+
+private func checkMidStepPauseEdgeCasesAndBoundaries(now: Double) {
+    checkAPlainParkedIdeaWithARecentTimestampLocksNothingAndNeverFreezesThisMachinesQueue(now: now)
+    checkThisMachinesOwnFreshFinishingClaimHoldsItsOwnTickWithoutClosingTheProjectAsForeign(now: now)
+    checkStaleRunningSiblingAndMixedFinishingClaimsKeepProjectLocked(now: now)
+    checkExactSixteenHourCutoffLocksAtBoundaryAndReopensPastIt(now: now)
+}
+
+private func checkAForeignFreshFinishingPauseLocksItsProjectInTheQueueHeadSoTwoComputersNeverWorkInTheSameProjectAtOnce(now: Double) {
+    let marker = pausedIdea(at: now, by: foreignMachineId)
+    aassert(IdeaExecutor.isLive(marker, now: now) && marker.isFinishing && IdeaExecutor.freshClaimHolder(marker, now: now) == foreignMachineId, "a fresh finishing marker is live on its holder")
+    let finishing = claimInfo("finishing", at: lockedProjectPath, state: .paused, by: foreignMachineId, last: now.refToUnixMs)
+    let sibling = claimInfo("sibling", at: lockedProjectPath, created: newerQueuedCreatedMs)
+    aassert(IdeaExecutor.isLive(finishing, now: now) && IdeaExecutor.isForeignLiveClaim(finishing, now: now) && !IdeaExecutor.isMyLiveClaim(finishing, now: now), "wire-level foreign finishing is a foreign live claim")
+    aassert(IdeaExecutor.foreignClaimedProjects([finishing, sibling], now: now) == [lockedProjectPath], "foreign finishing closes its project")
+    aassert(IdeaExecutor.queueHead([finishing, sibling], now: now) == nil && IdeaExecutor.queueHead([finishing], now: now) == nil, "no sibling or finishing idea heads while another computer finishes in /p1")
+}
+
+private func checkUnrelatedProjectsStayFreeAndRunInParallelWhileAnotherComputerFinishesAPausedStep(now: Double) {
+    let finishing = claimInfo("finishing", at: lockedProjectPath, state: .paused, by: foreignMachineId, last: now.refToUnixMs)
+    let olderSibling = claimInfo("older-sibling", at: lockedProjectPath, created: olderQueuedCreatedMs)
+    let newerElsewhere = claimInfo("newer-elsewhere", at: parallelProjectPath, created: newerQueuedCreatedMs)
+    aassert(IdeaExecutor.foreignClaimedProjects([finishing, olderSibling, newerElsewhere], now: now) == [lockedProjectPath], "only the finishing project is closed")
+    aassert(IdeaExecutor.queueHead([finishing, olderSibling, newerElsewhere], now: now)?.id == "newer-elsewhere", "unrelated project Q runs in parallel even when locked project P has an older idle sibling")
+}
+
+private func checkProjectReopensCleanlyForOtherComputersOnceTheFinishingStepEndsIncludingARealMidStepPauseAndRelease(
+    logger: Logger, now: Double
+) async throws {
+    let ended = claimInfo("ended", at: lockedProjectPath, state: .paused, by: nil, last: now.refToUnixMs)
+    let sibling = claimInfo("sibling", at: lockedProjectPath, created: olderQueuedCreatedMs)
+    aassert(!IdeaExecutor.isLive(ended, now: now) && IdeaExecutor.foreignClaimedProjects([ended, sibling], now: now).isEmpty, "clearing claimed_by ends liveness and unlocks /p1")
+    aassert(IdeaExecutor.queueHead([ended, sibling], now: now)?.id == "sibling" && IdeaExecutor.queueHead([ended], now: now) == nil, "sibling heads once step ends while the paused idea stays unclaimable")
+    try await checkRealMidStepPauseLocksProjectForAnotherComputerAndReleaseReopensIt(logger: logger)
+}
+
+private func checkRealMidStepPauseLocksProjectForAnotherComputerAndReleaseReopensIt(logger: Logger) async throws {
+    let dirP = try await seedExecutorFixture(ideas: ["pausable", "sibling"])
+    let dirQ = try await seedExecutorFixture(ideas: ["parallel"])
+    aassert(dirP != dirQ, "fixture directories must be distinct projects")
+    defer { removeFixtures([dirP, dirQ]) }
+    let head = try await headOf(dirP, logger: logger)
+    await runPausedMidStepTurn(head, dirP: dirP, dirQ: dirQ, logger: logger)
+    try await assertReleasedMidStepPauseReopensDirPForSibling(dirP: dirP, pausedId: head.id, logger: logger)
+}
+
+private func runPausedMidStepTurn(_ head: IdeaInfo, dirP: String, dirQ: String, logger: Logger) async {
+    await IdeaExecutor.processOne(
+        head, logger: logger, ask: { _, _ in "step" },
+        run: { _, _ in try await pauseMidStepAndAssertDirPLockedWhileDirQFree(dirP: dirP, dirQ: dirQ, headId: head.id, logger: logger) },
+        minimize: { _, _, _ in "done" }, doneCheck: { _, _ in "Y" }
+    )
+}
+
+private func pauseIdeaViaLever(dir: String, id: String) async throws {
+    let fp = ideaPath(dir, id)
+    var mid = try await FileLoader.loadIdeaAtPath(fp)
+    aassert(mid.state == .running && mid.claimedBy == IdeaExecutor.machineId,
+            "mid-step pause must target a running idea owned by this machine")
+    try await IdeaHandler().applyLever(.paused, to: &mid, at: fp)
+}
+
+private func pauseMidStepAndAssertDirPLockedWhileDirQFree(
+    dirP: String, dirQ: String, headId: String, logger: Logger
+) async throws -> String {
+    try await pauseIdeaViaLever(dir: dirP, id: headId)
+    let pool = try await executorFixtureInfo(dirP, logger: logger) + executorFixtureInfo(dirQ, logger: logger)
+    assertMidStepPoolLocksDirPWhileDirQStaysFree(pool, dirP: dirP, dirQ: dirQ, headId: headId)
+    return "ok"
+}
+
+private func assertMidStepPoolLocksDirPWhileDirQStaysFree(
+    _ pool: [IdeaInfo], dirP: String, dirQ: String, headId: String
+) {
+    let now = Date().timeIntervalSinceReferenceDate
+    aassert(IdeaExecutor.queueHead(pool, now: now) == nil, "this machine's own finishing pause holds its tick")
+    let foreignPool = pool.map { $0.id == headId ? withOwner($0, by: foreignMachineId) : $0 }
+    aassert(IdeaExecutor.foreignClaimedProjects(foreignPool, now: now) == [dirP], "another computer sees dirP locked mid-step")
+    aassert(IdeaExecutor.queueHead(foreignPool, now: now)?.instanceId == dirQ, "another computer skips dirP and runs dirQ in parallel")
+}
+
+private func assertReleasedMidStepPauseReopensDirPForSibling(
+    dirP: String, pausedId: String, logger: Logger
+) async throws {
+    let after = try await executorFixtureInfo(dirP, logger: logger)
+    let now = Date().timeIntervalSinceReferenceDate
+    guard let paused = after.first(where: { $0.id == pausedId }) else {
+        return assertionFailure("paused idea `\(pausedId)` missing after release")
+    }
+    assertReleasedPausedIdeaIsParkedAndSiblingHeads(paused, in: after, dirP: dirP, now: now)
+}
+
+private func assertReleasedPausedIdeaIsParkedAndSiblingHeads(
+    _ paused: IdeaInfo, in after: [IdeaInfo], dirP: String, now: Double
+) {
+    aassert(paused.state == .paused && paused.claimedBy == nil && paused.lastExecutedAt != nil,
+            "release clears claimed_by and preserves paused + recent stamp")
+    aassert(IdeaExecutor.foreignClaimedProjects(after, now: now).isEmpty, "released project leaves foreignClaimedProjects")
+    let head = IdeaExecutor.queueHead(after, now: now)
+    aassert(head?.id != paused.id && head?.instanceId == dirP, "sibling in dirP heads cleanly after release")
+    aassert(IdeaExecutor.queueHead([paused], now: now) == nil, "the paused idea itself remains unclaimable")
+}
+
+private func removeFixtures(_ paths: [String]) {
+    for path in paths { try? FileManager.default.removeItem(atPath: path) }
+}
+
+private func pausedIdea(at stamp: Double?, by owner: String?) -> Idea {
+    Idea(text: fixtureIdeaText, workflowId: fixtureWorkflowId, createdAt: fixtureIdeaCreatedAtRefDate,
+         state: .paused, lastExecutedAt: stamp, claimedBy: owner)
+}
+
+private func withOwner(_ idea: IdeaInfo, by owner: String?) -> IdeaInfo {
+    if let owner { assert(owner.notEmpty, "owner override must be nil or non-empty") }
+    var copy = idea
+    copy.claimedBy = owner
+    return copy
+}
+
+private func checkAnExpiredOrTimelessForeignFinishingClaimReopensItsProjectForSiblingsWhileNeverClaimingThePausedIdeaItself(now: Double) {
+    let dead = pausedIdea(at: now - staleClaimSecs, by: foreignMachineId)
+    aassert(dead.isFinishing && !IdeaExecutor.isLive(dead, now: now) && IdeaExecutor.freshClaimHolder(dead, now: now) == nil, "a 17 h-old finishing marker is no longer live")
+    let expired = claimInfo("expired", at: lockedProjectPath, state: .paused, by: foreignMachineId, last: (now - staleClaimSecs).refToUnixMs)
+    let timeless = claimInfo("timeless", at: lockedProjectPath, state: .paused, by: foreignMachineId, last: nil)
+    let sibling = claimInfo("sibling", at: lockedProjectPath, created: newerQueuedCreatedMs)
+    aassert(IdeaExecutor.foreignClaimedProjects([expired, timeless, sibling], now: now).isEmpty, "expired or nil-stamp foreign finishing unlocks /p1")
+    aassert(IdeaExecutor.queueHead([expired, sibling], now: now)?.id == "sibling" && IdeaExecutor.queueHead([timeless, sibling], now: now)?.id == "sibling", "sibling heads once foreign finishing expires")
+    aassert(IdeaExecutor.queueHead([expired], now: now) == nil && IdeaExecutor.queueHead([timeless], now: now) == nil, "an expired paused idea itself is NEVER claimed — unlike an expired running claim")
+}
+
+private func checkAPlainParkedIdeaWithARecentTimestampLocksNothingAndNeverFreezesThisMachinesQueue(now: Double) {
+    let parked = pausedIdea(at: now, by: nil)
+    aassert(!parked.isFinishing && !IdeaExecutor.isLive(parked, now: now), "plain paused without owner is never live even with a fresh timestamp")
+    let info = claimInfo("parked", at: lockedProjectPath, state: .paused, by: nil, last: now.refToUnixMs)
+    let sibling = claimInfo("sibling", at: lockedProjectPath, created: newerQueuedCreatedMs)
+    aassert(!IdeaExecutor.isMyLiveClaim(info, now: now) && !IdeaExecutor.isForeignLiveClaim(info, now: now), "isMine(nil) must never turn a plain parked idea into a live claim")
+    aassert(IdeaExecutor.queueHead([info, sibling], now: now)?.id == "sibling", "sibling in /p1 heads immediately beside a recently executed plain parked idea")
+}
+
+private func checkThisMachinesOwnFreshFinishingClaimHoldsItsOwnTickWithoutClosingTheProjectAsForeign(now: Double) {
+    let mine = claimInfo("my-finishing", at: lockedProjectPath, state: .paused, by: IdeaExecutor.machineId, last: now.refToUnixMs)
+    let sibling = claimInfo("sibling", at: lockedProjectPath, created: olderQueuedCreatedMs)
+    let elsewhere = claimInfo("elsewhere", at: parallelProjectPath, created: parallelQueuedCreatedMs)
+    aassert(IdeaExecutor.isLive(mine, now: now) && IdeaExecutor.isMyLiveClaim(mine, now: now) && !IdeaExecutor.isForeignLiveClaim(mine, now: now), "own fresh finishing holds this machine's tick, not foreign")
+    aassert(IdeaExecutor.foreignClaimedProjects([mine, sibling, elsewhere], now: now).isEmpty, "own fresh finishing is never in foreignClaimedProjects")
+    aassert(IdeaExecutor.queueHead([mine, sibling, elsewhere], now: now) == nil, "own fresh finishing holds this machine's entire tick until step end or boot sweep")
+}
+
+private func checkStaleRunningSiblingAndMixedFinishingClaimsKeepProjectLocked(now: Double) {
+    let fresh = claimInfo("fresh-fin", at: lockedProjectPath, state: .paused, by: foreignMachineId, last: now.refToUnixMs)
+    let staleRun = claimInfo("stale-run", at: lockedProjectPath, state: .running, by: foreignMachineId, last: (now - staleClaimSecs).refToUnixMs)
+    aassert(IdeaExecutor.queueHead([fresh, staleRun], now: now) == nil, "a stale foreign running sibling is NOT reclaimed while another computer finishes a paused step in /p1")
+    let expiredFin = claimInfo("exp-fin", at: lockedProjectPath, state: .paused, by: foreignMachineId, last: (now - staleClaimSecs).refToUnixMs)
+    let sibling = claimInfo("sibling", at: lockedProjectPath, created: olderQueuedCreatedMs)
+    aassert(IdeaExecutor.foreignClaimedProjects([expiredFin, fresh, sibling], now: now) == [lockedProjectPath] && IdeaExecutor.queueHead([expiredFin, fresh, sibling], now: now) == nil, "mixed expired + fresh foreign finishing keeps /p1 locked")
+}
+
+private func checkExactSixteenHourCutoffLocksAtBoundaryAndReopensPastIt(now: Double) {
+    aassert(pastCutoffDeltaSecs > 0, "past-cutoff delta must be strictly positive")
+    let sibling = claimInfo("sibling", at: lockedProjectPath, created: olderQueuedCreatedMs)
+    let atCutoff = claimInfo("at-16h", at: lockedProjectPath, state: .paused, by: foreignMachineId, last: (now - IdeaExecutor.claimValiditySecs).refToUnixMs)
+    let pastCutoff = claimInfo("past-16h", at: lockedProjectPath, state: .paused, by: foreignMachineId, last: (now - IdeaExecutor.claimValiditySecs - pastCutoffDeltaSecs).refToUnixMs)
+    aassert(IdeaExecutor.isLive(atCutoff, now: now) && IdeaExecutor.queueHead([atCutoff, sibling], now: now) == nil, "exact 16 h cutoff (stamp == now - claimValiditySecs) stays locked")
+    aassert(!IdeaExecutor.isLive(pastCutoff, now: now) && IdeaExecutor.queueHead([pastCutoff, sibling], now: now)?.id == "sibling", "strictly past 16 h cutoff reopens /p1")
 }
 
 private final class ReadCounter: @unchecked Sendable {

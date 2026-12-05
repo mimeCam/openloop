@@ -23,6 +23,7 @@
                 --field-border: rgba(0, 0, 0, 0.1);
                 --field-border-hover: rgba(0, 0, 0, 0.18);
                 --field-accent: var(--accent-primary);
+                --field-saved-ink: #166534;
             }
             .files-page {
                 background: var(--bg-primary);
@@ -207,9 +208,9 @@
                 height: 8px;
                 border-radius: 50%;
                 background: #f59e0b;
-                animation: savePulse 2s ease infinite;
+                animation: save-pulse 2s ease infinite;
             }
-            @keyframes savePulse {
+            @keyframes save-pulse {
                 0%, 100% { opacity: 1; }
                 50% { opacity: 0.4; }
             }
