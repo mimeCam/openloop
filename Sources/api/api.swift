@@ -28,10 +28,41 @@ struct api {
 #if ISOLATED_RUN
         Foundation.exit(0) // sanity check done — never start the server
 #else
-        try await Launcher.registerAPI(
-            binaryPath: Paths.bin.appending("openloop-api"),
-            port: apiPort
-        )
+        // BuildInfo.current is a lazy static — this line is what forces it to compute, eagerly,
+        // before any serving/registering, so the reported hash/mtime come from THIS process's
+        // running file — not from a path re-resolved after an install's atomic binary swap
+        // (see BuildInfo).
+        let buildInfo = BuildInfo.current
+
+        let cliArguments = CommandLine.arguments.dropFirst()
+        if cliArguments.first == "register" {
+            let registerArguments = cliArguments.dropFirst()
+            if let unknown = registerArguments.first(where: { $0 != "--print-service" }) {
+                FileHandle.standardError.write(Data((
+                    "openloop-api register: unknown argument '\(unknown)'\n"
+                    + "Usage: openloop-api register [--print-service]\n"
+                ).utf8))
+                Foundation.exit(64)
+            }
+            if registerArguments.contains("--print-service") {
+                printRegisterServiceCommand()
+            } else {
+                await runRegisterCommand()
+            }
+            return
+        }
+
+        // Create-only (see Launcher.registerAPI): a missing unit is written, an
+        // existing one is the user's config and stays untouched. Never starts a
+        // second copy of itself — bouncing a running api is the installer's job.
+        do {
+            try await Launcher.registerAPI(
+                binaryPath: apiBinaryPath(),
+                port: apiPort
+            )
+        } catch {
+            print("openloop-api: service registration failed (continuing serve): \(error)")
+        }
 
         var env = try Environment.detect()
         try LoggingSystem.bootstrap(from: &env)
@@ -40,6 +71,7 @@ struct api {
 
         do {
             try await configure(app)
+            app.logger.info(identityLogLine(buildInfo))
             try await app.execute()
         } catch {
             app.logger.report(error: error)
@@ -63,6 +95,10 @@ private func configure(_ app: Application) async throws {
 
     let api = app.grouped("api")
     let instances = api.grouped("instances")
+
+    api.get("health") { req async throws in
+        HealthHandler().get(req: req)
+    }
 
     // Instances endpoints
     instances.get { req async throws in
@@ -304,6 +340,66 @@ private func configure(_ app: Application) async throws {
     bootSweepInterruptedRuns(logger: app.logger)
     bootIdeaExecutor(logger: app.logger)
 }
+
+// MARK: - Register subcommand (installer's hook — create the unit if missing, then exit)
+
+private func apiBinaryPath() -> FilePath {
+    Paths.bin.appending("openloop-api")
+}
+
+/// `register --print-service`: the exact service file a FRESH install would
+/// write, on stdout, with no side effects. Same flag as `openloop
+/// --print-service`. The installer diffs it against the on-disk file and warns
+/// about drift — an existing file is the user's config and is never rewritten
+/// (see `Launcher.registerAPI`).
+private func printRegisterServiceCommand() {
+    print(Launcher.apiServiceFileContents(binaryPath: apiBinaryPath(), port: apiPort))
+}
+
+/// Throws nothing: a failure writes the message to stderr and exits 1, handled by the installer.
+private func runRegisterCommand() async {
+    do {
+        try await Launcher.registerAPI(
+            binaryPath: apiBinaryPath(),
+            port: apiPort
+        )
+    } catch {
+        #if os(macOS)
+        let hint = "launchctl print gui/\(getuid())/openloop.api"
+        #else
+        let hint = """
+        systemctl --user status openloop-api.service --no-pager -l
+        journalctl --user -u openloop-api.service -n 80 --no-pager
+        """
+        #endif
+        let message = """
+        openloop-api register failed: \(error)
+        The api could not write its service unit (or enable a freshly created one).
+        An EXISTING unit is never rewritten — if yours is fine, this failure is about the service manager:
+          \(hint)
+        Then re-run ./install.sh.
+        """
+        FileHandle.standardError.write(Data((message + "\n").utf8))
+        Foundation.exit(1)
+    }
+}
+
+// MARK: - Identity line
+
+#if !ISOLATED_RUN
+// The serving identity line. The installer verifies the serving build from the
+// health endpoint, so the fields it keys on are validated here — never silently
+// defaulted. startedAtUnixMs is legitimately absent on macOS (BuildInfo reports nil)
+// and renders as unavailable, not as a fabricated number.
+private func identityLogLine(_ buildInfo: BuildInfo.Snapshot) -> Logger.Message {
+    guard let sha256 = buildInfo.sha256,
+          let builtAtUnixMs = buildInfo.builtAtUnixMs else {
+        fatalError("openloop-api: build identity unavailable — refusing to serve an unverifiable build (pid \(buildInfo.pid))")
+    }
+    let started = buildInfo.startedAtUnixMs.map { "\($0)ms" } ?? "unavailable (this platform reports none)"
+    return "openloop-api serving on port \(apiPort) — pid \(buildInfo.pid), build \(String(sha256.prefix(12))), started \(started), built \(builtAtUnixMs)ms"
+}
+#endif
 
 // MARK: - Home page (the bare address is the front door)
 

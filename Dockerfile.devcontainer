@@ -54,6 +54,11 @@ RUN SNIPPET="export PROMPT_COMMAND='history -a' && export HISTFILE=/commandhisto
 # Set `DEVCONTAINER` environment variable to help with orientation
 ENV DEVCONTAINER=true
 
+# We always run inside a docker container (root or not), so acknowledge the
+# sandboxed environment. This lets claude-code accept --dangerously-skip-permissions
+# when running as root (anthropics/claude-code#58150); harmless for non-root variants.
+ENV IS_SANDBOX=1
+
 # Create workspace and config directories and set permissions
 RUN mkdir -p /workspace /home/node/.claude && \
   chown -R node:node /workspace /home/node/.claude
@@ -163,7 +168,7 @@ USER node
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 RUN /home/node/.cargo/bin/rustup component add rust-analyzer
 
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+RUN curl -LsSf -o /tmp/uv-install.sh https://astral.sh/uv/install.sh && sh /tmp/uv-install.sh && rm -f /tmp/uv-install.sh
 
 RUN echo 'export PATH=$HOME/.cargo/bin:$PATH' >> ~/.profile
 RUN echo 'export PATH=$HOME/.cargo/bin:$PATH' >> ~/.bashrc

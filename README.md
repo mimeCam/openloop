@@ -42,19 +42,21 @@ Clone, run:
 source install.sh
 ```
 
-Optional flags select which AI agents get baked into the `yolo_devcontainer` docker image:
+Optional flags select which AI agents get baked into the `yolo_devcontainer` docker image and which optional docker image variants get built:
 
-| Flag | Agent | Notes |
+| Flag | Target | Notes |
 |---|---|---|
 | `--with-claude-code` | claude-code | used by default when no flags are given |
 | `--with-opencode` | opencode | opt-in |
 | `--with-mistral-vibe` | mistral-vibe | opt-in |
+| `--with-swift` | `yolo_devcontainer:swift` | default: ON |
+| `--with-swiftbridge` | `yolo_devcontainer:swiftbridge` | opt-in, default: OFF |
 
-Zero flags = claude-code only. Passing any flag selects exactly the agents listed, e.g.:
+Zero flags = `--with-claude-code --with-swift`. Passing any flag selects exactly what is listed (base `yolo_devcontainer` and `yolo_devcontainer:root` are always built), e.g.:
 ```bash
 source install.sh --with-claude-code --with-mistral-vibe
 ```
-enables claude-code + mistral-vibe, and nothing else. Launch scripts of excluded agents are pruned from `~/.local/bin` on install. Note a bare `./_build_and_install_local.sh` (dev rebuild) re-delivers all scripts.
+enables claude-code + mistral-vibe without `swift`/`swiftbridge`; add `--with-swift` and/or `--with-swiftbridge` to include them. Launch scripts of excluded agents and docker variants are pruned from `~/.local/bin` on install. Note a bare `./_build_and_install_local.sh` (dev rebuild) re-delivers all scripts.
 
 
 

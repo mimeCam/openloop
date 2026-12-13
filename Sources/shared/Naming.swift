@@ -14,6 +14,8 @@ public extension Naming {
     static let apiServiceName = "openloop-api"
     #endif
 
+    static let agentBinaryPrefix = "openloop_"
+
     static func instanceWorkerLabel(for path: String) -> String {
         guard let md5 = path.md5 else {
             assertionFailure("Failed to generate MD5 for path: \(path)")

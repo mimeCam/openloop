@@ -3,6 +3,14 @@ set -o errexit
 set -o nounset
 set -o pipefail
 
+cd "$(dirname "${BASH_SOURCE[0]:-$0}")"
+
+. ./_log.sh
+init_install_log "system checks"
+trap 'on_install_exit' EXIT
+
+INSTALL_STEP="system checks"
+
 SYSTEM_PACKAGES=(
     binutils
     unzip
@@ -16,7 +24,7 @@ SYSTEM_PACKAGES=(
     zlib1g-dev
 )
 
-log() { echo "system-check: $*" >&2; }
+log() { ilog_detail "system-check: $*"; }
 
 # Is the package (exact name or glob, e.g. 'libstdc++-*-dev') installed?
 # Notes:
@@ -34,7 +42,7 @@ pkg_installed() {
 # script sees it, so a disagreement between the check and reality (or between
 # this box and another one) is visible right in the output.
 log_pkg_status() {
-    local pkg=$1 out=""
+    local pkg="$1" out=""
     out=$(dpkg-query -W -f='${Package}=${db:Status-Abbrev}\n' "$pkg" 2>/dev/null) || true
     out="${out//$'\n'/, }"
     out="${out% }"
@@ -48,15 +56,10 @@ log_pkg_status() {
 }
 
 root_dir_help() {
-    echo "Docker containers use a non-root 'node' (uid 1000) user that cannot write files owned by root, or traverse /root." >&2
-    echo "Run as a different (non-root) user." >&2
-    echo "" >&2
-    echo "To create new user with 'node' username (different is OK):" >&2
-    echo "useradd -m -s /bin/bash node" >&2
-    echo "usermod -aG docker node" >&2
-    echo "passwd node" >&2
-    echo "su - node" >&2
-    echo "" >&2
+    ilog_detail "Docker containers use a non-root 'node' (uid 1000) user that cannot write files owned by root, or traverse /root."
+    ilog_detail "Run as a different (non-root) user."
+    ilog_detail "To create new user with 'node' username (different is OK):"
+    ilog_detail "  useradd -m -s /bin/bash node && usermod -aG docker node && passwd node && su - node"
 }
 
 if [[ "$OSTYPE" != "linux-gnu"* ]]; then
@@ -102,7 +105,7 @@ for d in /usr/include/c++/*; do
 done
 cxx_versions="${cxx_versions% }"
 if [[ -n "$cxx_versions" ]]; then
-    log "/usr/include/c++/ has headers for gcc versions: ${cxx_versions% }"
+    log "/usr/include/c++/ has headers for gcc versions: $cxx_versions"
 else
     log "/usr/include/c++/ is empty - no C++ standard-library headers on disk"
 fi
@@ -144,61 +147,45 @@ log "#include <memory> probe: $cxx_probe"
 
 # --- Never install - just print the one command to run as root. ---------------
 print_install_cmd() {
-    echo "    sudo apt-get update && sudo apt-get install -y $*" >&2
+    ilog_detail "    sudo apt-get update && sudo apt-get install -y $*"
 }
 
 if [ "$(id -u)" -eq 0 ] || [[ "$PWD" == /root/* ]]; then
-    echo "Error: Running as root or under /root/ is not supported." >&2
-    echo "This script does not install system packages itself." >&2
+    ilog_detail "Error: Running as root or under /root/ is not supported."
     root_dir_help
+    fail_lines="FAIL: system-check — running as root or under /root/ is not supported"
     if [[ ${#missing[@]} -gt 0 ]]; then
-        echo "Also, these system packages are missing: ${missing[*]}" >&2
-        echo "Run this one command as root to install them:" >&2
         print_install_cmd "${missing[@]}"
+        fail_lines+=$'\n'"FAIL: system-check — missing packages: ${missing[*]} (run: sudo apt-get update && sudo apt-get install -y ${missing[*]})"
     fi
-    exit 1
+    ifail "system checks" "$fail_lines"
 fi
 
-failed=0
+fail_lines=""
 if [[ ${#missing[@]} -gt 0 ]]; then
-    echo "Error: required system packages are missing:" >&2
-    printf '  - %s\n' "${missing[@]}" >&2
-    echo "" >&2
-    echo "Run this one command as root to install them, then re-run './install.sh' as your regular user:" >&2
-    echo "" >&2
+    ilog_detail "Error: required system packages are missing: ${missing[*]}"
     print_install_cmd "${missing[@]}"
-    echo "" >&2
-    failed=1
+    fail_lines+="FAIL: system-check — missing packages: ${missing[*]} (run: sudo apt-get update && sudo apt-get install -y ${missing[*]})"$'\n'
 fi
 
 if [[ $cxx_probe_failed -eq 1 ]]; then
-    echo "Error: the C++ compiler on PATH cannot resolve '#include <memory>' - the Swift" >&2
-    echo "build WILL fail in BoringSSL (swift-crypto / swift-nio-ssl) later, exactly there." >&2
-    echo "" >&2
+    ilog_detail "Error: the C++ compiler on PATH cannot resolve '#include <memory>'"
     if [[ -n "$cxx_fix" ]]; then
-        echo "Diagnosis (read from the compiler, not guessed): it committed to gcc $cxx_sel_major" >&2
-        echo "because libgcc-$cxx_sel_major-dev is installed, but the C++ headers for that" >&2
-        echo "version are missing - /usr/include/c++/ only has: ${cxx_versions:-none}." >&2
-        echo "Clang always picks the newest installed gcc and never falls back, so the" >&2
-        echo "libstdc++ headers you DO have are invisible to it. Install the matching pair:" >&2
-        echo "" >&2
+        ilog_detail "Diagnosis: compiler committed to gcc $cxx_sel_major, /usr/include/c++/$cxx_sel_major missing (on disk: ${cxx_versions:-none})"
         print_install_cmd "$cxx_fix"
-        echo "    rm -rf .build && ./install.sh" >&2
+        fail_lines+="FAIL: system-check — C++ headers missing for gcc $cxx_sel_major (run: sudo apt-get update && sudo apt-get install -y $cxx_fix && rm -rf .build)"$'\n'
     else
-        echo "Package status and the probe disagree (see the 'system-check:' lines above):" >&2
-        echo "this is a compiler/toolchain mismatch - e.g. swiftly's clang expects a gcc/" >&2
-        echo "libstdc++ major version other than the one installed. Try the full toolchain," >&2
-        echo "then rebuild from scratch:" >&2
-        echo "" >&2
+        ilog_detail "Diagnosis: compiler/toolchain mismatch — try installing build-essential and rebuilding"
         print_install_cmd build-essential
-        echo "    rm -rf .build && ./install.sh" >&2
+        fail_lines+="FAIL: system-check — C++ compiler cannot resolve '#include <memory>' (run: sudo apt-get update && sudo apt-get install -y build-essential && rm -rf .build)"$'\n'
     fi
-    echo "" >&2
-    failed=1
 fi
 
-if [[ $failed -eq 1 ]]; then
-    exit 1
+if [[ -n "$fail_lines" ]]; then
+    fail_lines="${fail_lines%$'\n'}"
+    ifail "system checks" "$fail_lines"
 fi
+
+ilog_detail "SUCCESS: system checks passed (all required packages installed, C++ probe OK)"
 
 exit 0

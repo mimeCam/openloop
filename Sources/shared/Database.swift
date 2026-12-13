@@ -346,6 +346,24 @@ public struct LogManager {
         return try assembleRunLogs(logRows: stmt.compactMap(mapLogRow), on: db)
     }
 
+    /// The newest workflow-level row (persona_id IS NULL) of ONE run, keyed on (session, workflow_id).
+    public static func fetchLatestWorkflowRunLog(
+        session: String,
+        workflowId: String,
+        at instancePath: String
+    ) throws -> RunLog? {
+        let db = try getConnection(try logsDbPath(at: instancePath))
+        let query = """
+        SELECT \(logRowColumns)
+        FROM logs l JOIN messages m ON l.message_id = m.id
+        WHERE l.session = ? AND l.persona_id IS NULL AND l.workflow_id = ?
+        ORDER BY l.started_at DESC, l.created_at DESC
+        LIMIT 1;
+        """
+        let stmt = try db.prepare(query, session, workflowId)
+        return try assembleRunLogs(logRows: stmt.compactMap(mapLogRow), on: db).first
+    }
+
     public static func insertRunEnd(_ end: RunEnd, at instancePath: String) throws {
         let db = try getConnection(try logsDbPath(at: instancePath))
         try db.run(

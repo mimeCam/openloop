@@ -46,10 +46,6 @@ struct InstanceHandler: Sendable {
             )
             let dbSize = LogManager.dbFilesSize(at: path)
 
-            // A worker registered AT the share IS the global instance — it
-            // carries the flag (other projects' home-page views render it as
-            // the "Global (system-wide)" section; its own cell renders like
-            // any other project) instead of the dropped synthetic row.
             let isGlobalShare = FilePath(path) == Paths.globalShareRoot
 
             instances.append(InstanceInfo(
@@ -85,17 +81,11 @@ struct InstanceHandler: Sendable {
 
     func launch(req: Request) async throws -> Response {
         let id = try extractValidatedId(req: req)
-        try await Launcher.launchWorker(workingDirectory: id)
+        try await serviceCall { try await Launcher.launchWorker(workingDirectory: id) }
         return Response(status: .ok)
     }
 
-    /// The home page's create cell (shown when no worker sits at the share):
-    /// makes the machine-wide share a real project. The api only creates the
-    /// empty share folder (service configs refuse a missing working
-    /// directory) and registers + starts the worker — the `openloop` binary
-    /// the service manager starts, exactly like the launch route's Start
-    /// button, does the provisioning itself: the `.openloop` skeleton, then
-    /// the worker loop. Nothing else ever manufactures the share.
+    /// Home page's create cell — makes the machine-wide share a real project.
     func createGlobalShare(req: Request) async throws -> Response {
         let workers = try await Launcher.listWorkers()
         let alreadyRegistered = workers.contains { FilePath($0) == Paths.globalShareRoot }
@@ -103,9 +93,6 @@ struct InstanceHandler: Sendable {
             throw Abort(.conflict, reason: "Global share worker is already registered")
         }
 
-        // A pre-rename leftover makes the worker exit at boot with migration
-        // steps nobody would ever see (its stderr log cannot even exist yet)
-        // — surface it here instead.
         let legacy = Paths.globalShareRoot.appending(Paths.legacyDataFolderName)
         let modern = Paths.globalShareRoot.appending(Paths.dataFolderName)
         if PathIO.isDirectoryExistent(atPath: legacy.string),
@@ -122,37 +109,59 @@ struct InstanceHandler: Sendable {
             throw Abort(.internalServerError, reason: "Could not create \(Paths.globalShareRoot.string)")
         }
 
-        try await Launcher.registerWorker(
-            workingDirectory: Paths.globalShareRoot,
-            binaryPath: binary
-        )
-        try await Launcher.launchWorker(workingDirectory: Paths.globalShareRoot.string)
+        try await serviceCall {
+            try await Launcher.registerWorker(
+                workingDirectory: Paths.globalShareRoot,
+                binaryPath: binary
+            )
+            try await Launcher.launchWorker(workingDirectory: Paths.globalShareRoot.string)
+        }
         return Response(status: .ok)
     }
 
     func unload(req: Request) async throws -> Response {
         let id = try extractValidatedId(req: req)
-        try await Launcher.stopWorker(workingDirectory: id)
+        try await serviceCall { try await Launcher.stopWorker(workingDirectory: id) }
         return Response(status: .ok)
     }
 
     func disable(req: Request) async throws -> Response {
         let id = try extractValidatedId(req: req)
-        try await Launcher.disableWorker(workingDirectory: id)
+        try await serviceCall { try await Launcher.disableWorker(workingDirectory: id) }
         return Response(status: .ok)
     }
 
     func stop(req: Request) async throws -> Response {
         let id = try extractValidatedId(req: req)
         let state = try await FileLoader.loadInstanceState(at: id)
-        guard let state else { throw Abort(.conflict) }
-        try verifyAndKillProcess(pid: state.pid)
+        try await serviceCall { try await Launcher.stopWorker(workingDirectory: id) }
+        if let state {
+            if state.pid > 0, let pid = Int32(exactly: state.pid) {
+                // `bootout`/`stop` returns before the process is gone — a worker that
+                // IS exiting must not be reported as unmanaged. `pid > 0`: a corrupt 0
+                // would signal the whole process group.
+                for _ in 0..<stopWaitAttempts {
+                    if kill(pid, 0) != 0 { break }
+                    try await Task.sleep(for: .milliseconds(stopWaitStepMs))
+                }
+                if kill(pid, 0) == 0 {
+                    throw Abort(.conflict, reason: "worker pid \(state.pid) is still running and has no service unit — stop it by hand")
+                }
+            }
+            try? FileManager.default.removeItem(
+                atPath: FileLoader.instanceStatePath(at: id).string
+            )
+        }
         return Response(status: .ok)
     }
 
     func delete(req: Request) async throws -> Response {
         let id = try extractValidatedId(req: req)
-        try await Launcher.deleteWorker(workingDirectory: id)
+        try await serviceCall { try await Launcher.deleteWorker(workingDirectory: id) }
+        // Drop the heartbeat too, so re-registering later does not sit out the grace window.
+        try? FileManager.default.removeItem(
+            atPath: FileLoader.instanceStatePath(at: id).string
+        )
         return Response(status: .ok)
     }
 
@@ -177,10 +186,14 @@ struct InstanceHandler: Sendable {
         return id
     }
 
-    private func verifyAndKillProcess(pid: Int) throws {
-        let p = pid_t(pid)
-        guard kill(p, 0) == 0 else { throw Abort(.gone) }
-        kill(p, SIGTERM)
+    private func serviceCall(_ op: () async throws -> Void) async throws {
+        do {
+            try await op()
+        } catch let error as ServiceManagerError {
+            throw Abort(.internalServerError, reason: error.description)
+        } catch let error as LauncherError {
+            throw Abort(.internalServerError, reason: error.description)
+        }
     }
 }
 
@@ -216,6 +229,11 @@ private struct ServiceStatus: Sendable {
 }
 
 private let workerHeartbeatStaleSeconds = 120.0
+
+/// Stop waits this long (attempts × step) for a managed worker's exit before
+/// reporting it as still running.
+private let stopWaitAttempts = 20
+private let stopWaitStepMs = 250
 
 private func computeServiceStatus(
     workingDirectory: String,

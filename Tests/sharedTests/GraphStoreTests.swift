@@ -398,24 +398,27 @@ final class GraphStoreTests: XCTestCase {
         XCTAssertEqual(chain.map(\.id), ["r1", "r2", "r3"])
     }
 
-    func testRunSummariesSkipsUnsummarized() throws {
+    func testRunTurnsSkipsUnsummarized() throws {
         let chain = [
-            GraphRunLog(id: "r1", nodeId: "a", prompt: "p", status: "success", output: "o", took: 1, createdAt: 1, completedAt: nil, summary: "s1"),
-            GraphRunLog(id: "r2", nodeId: "a", prompt: "p", status: "answered", output: "o", took: 1, createdAt: 2, completedAt: nil),
-            GraphRunLog(id: "r3", nodeId: "a", prompt: "p", status: "success", output: "o", took: 1, createdAt: 3, completedAt: nil, summary: "s3")
+            GraphRunLog(id: "r1", nodeId: "a", prompt: "q1", status: "success", output: "o", took: 1, createdAt: 1, completedAt: nil, summary: "s1"),
+            GraphRunLog(id: "r2", nodeId: "a", prompt: "q2", status: "answered", output: "o", took: 1, createdAt: 2, completedAt: nil),
+            GraphRunLog(id: "r3", nodeId: "a", prompt: "q3", status: "success", output: "o", took: 1, createdAt: 3, completedAt: nil, summary: "s3")
         ]
-        XCTAssertEqual(GraphStore.runSummaries(chain), "s1\n\n---\n\ns3")
+        XCTAssertEqual(GraphStore.runTurns(chain), "Question: q1\n\nAnswer: s1\n\n---\n\nQuestion: q3\n\nAnswer: s3")
     }
 
     func testFollowupConvoContextIncludesParentSummary() throws {
         try insert(node("a", nil))
-        try GraphStore.insertRunLog(GraphRunLog(id: "r1", nodeId: "a", prompt: "p", status: "success", output: "o", took: 1, createdAt: 1, completedAt: nil), at: path)
-        try GraphStore.insertRunLog(GraphRunLog(id: "r2", nodeId: "a", prompt: "p", status: "success", output: "o", took: 1, createdAt: 2, completedAt: nil, parentRunId: "r1"), at: path)
+        try GraphStore.insertRunLog(GraphRunLog(id: "r1", nodeId: "a", prompt: "q1", status: "success", output: "o", took: 1, createdAt: 1, completedAt: nil), at: path)
+        try GraphStore.insertRunLog(GraphRunLog(id: "r2", nodeId: "a", prompt: "q2", status: "success", output: "o", took: 1, createdAt: 2, completedAt: nil, parentRunId: "r1"), at: path)
         try GraphStore.finishRunSummary(id: "r1", summary: "s1", at: path)
         try GraphStore.finishRunSummary(id: "r2", summary: "s2", at: path)
         let logs = try GraphStore.fetchRunLogs(nodeId: "a", at: path)
         let parent = try XCTUnwrap(logs.first { $0.id == "r2" })
-        XCTAssertEqual(GraphStore.runSummaries(GraphStore.runChain(of: parent, in: logs)), "s1\n\n---\n\ns2")
+        XCTAssertEqual(
+            GraphStore.runTurns(GraphStore.runChain(of: parent, in: logs)),
+            "Question: q1\n\nAnswer: s1\n\n---\n\nQuestion: q2\n\nAnswer: s2"
+        )
     }
 
     func testFinishRunSummaryRoundTrip() throws {
@@ -577,8 +580,8 @@ final class GraphStoreTests: XCTestCase {
         let r4 = try XCTUnwrap(fresh.first { $0.id == "r4" })
         XCTAssertEqual(r4.parentRunId, block.id, "a child of a deleted row bridges to the new tail")
         XCTAssertEqual(
-            GraphStore.runSummaries(GraphStore.runChain(of: r4, in: fresh)),
-            "s-r1\(GraphStore.summaryFence)block\(GraphStore.summaryFence)s-r4",
+            GraphStore.runTurns(GraphStore.runChain(of: r4, in: fresh)),
+            "Question: p\n\nAnswer: s-r1\(GraphStore.summaryFence)Question: p\n\nAnswer: block\(GraphStore.summaryFence)Question: p\n\nAnswer: s-r4",
             "the chain reads as one conversation across the splice"
         )
     }

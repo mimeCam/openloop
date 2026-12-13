@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#
+# openloop_cc_docker-root-z — z.ai provider, root image.
+# Config (API_KEY, API_ENDPOINT, model overrides) is read from
+# openloop_cc_docker-root-z.env next to this script. See scripts/yolo/README.md.
+
+IMAGE="yolo_devcontainer:root"
+_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+. "$_dir/load-env-file"
+
+"$_dir/openloop_cc_docker-base" "$IMAGE" "-z" "$@"

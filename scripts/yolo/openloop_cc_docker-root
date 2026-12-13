@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#
+# openloop_cc_docker-root — root image, provider of your choice.
+#
+# Pick the default provider by editing PROVIDER below, or override per-run with:
+#     OPENLOOP_PROVIDER=z openloop_cc_docker-root ...
+#
+# Valid providers:
+#   "a"  anthropic subscription/key   (-> openloop_cc_docker-root-a)
+#   "z"  z.ai                         (-> openloop_cc_docker-root-z)
+#
+# Default: "z".
+
+_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+PROVIDER="${OPENLOOP_PROVIDER:-z}"
+
+exec "$_dir/openloop_cc_docker-root-$PROVIDER" "$@"

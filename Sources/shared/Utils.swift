@@ -188,6 +188,14 @@ public struct Paths {
         dirsToHome(from: curDir)
     }
 
+    /// The topmost instance folder owning this start — the shallowest ladder entry with a `.openloop`
+    /// folder. Callers treat `nil` as "not an instance" (assert or report).
+    public static func topInstanceDir(from start: FilePath) -> FilePath? {
+        dirsToHome(from: start).last { dir in
+            PathIO.isDirectoryExistent(atPath: dir.appending(dataFolderName).string)
+        }
+    }
+
     /// Walks the project ladder: the start folder, then each parent folder,
     /// stopping SHORT of the user's home folder. Home is a trust boundary,
     /// not a project — nothing above it is project input, and `~/.openloop`

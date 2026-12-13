@@ -21,6 +21,7 @@
 # 20. one home for the sheet's focus return: header.js's setOpen is the only place a closed .hdr-ext hands focus back (the seat, never the page) — never a wearer's close handler — and notifications.js's SANITY_CHECKS names checkSheetFocusReturn, because a dropped check leaves the door green while proving nothing. Behaviour (a real Escape inside the open sheet, at 500px and on the docked pose) is the door's job, never this pin's.
 # 21. one home for the width reveal: ideas.js calls bindWidthResizeReveal() exactly ONCE and ABOVE the `if (sanityDoorOpen)` split — a second call below the split ships green and kills the live page, because the door returns before the live wiring runs — owns exactly ONE resize listener (a raw twin beside the guarded one arms two timers per turn), keeps the guard sentence that refuses a second bind, and names checkResizeReveal in SANITY_CHECKS. Behaviour (the guard's throw, one timer per width change) is the door's job, never this pin's.
 # 22. the bare address is the front door: the home page's file name is never an address (no page and no script under Sources/api/Public wears index.html as an attribute value or a quoted literal — the only reason to write it is to navigate to it), the home page writes no URL (none of the scripts index.html loads — the list is read from the page, never hand-copied — assigns location / location.href / location.pathname or calls location.replace/assign or history.pushState/replaceState: graph.js and notifications.js legitimately do, index.html loads neither, and a blanket pin is born red and gets weakened instead of obeyed), and the road home is ONE spelling — viewswitch.js's HOME_HREF is the href the Projects seat wears on all three wearers (the seat contract compares hrefs to hrefOf at runtime, where no gate reads a console.assert). The address bar itself — the HTTP front door, the click, the round trip — is scripts/agent/_check_address.sh's job, never this pin's.
+# 23. notifications type bar: notifications.js calls bindTypeBar() exactly once above the `if (sanityDoorOpen)` split, keeps its re-bind guard, names all 9 type-filter checks in SANITY_CHECKS, and notifications.css carries zero .ntf-type-btn / .ntf-types button skin rules (button.css owns every face property).
 # Legacy bodies stay guarded at runtime (instanceof fail-loud), not typed - do not bulk-migrate here.
 set -o errexit
 set -o nounset
@@ -1568,6 +1569,80 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - the bare address is the fr
 
     const wounds = [...fileAddressWounds(), ...urlWriteWounds(), ...roadHomeWounds()];
     if (wounds.length > 0) { console.error(wounds.join('\n')); process.exit(1); }
+})();
+JS
+
+node - "$public" <<'JS' || { echo "check-js: FAILED - notifications type bar pin: bindTypeBar() once above sanity split, all 9 type checks in SANITY_CHECKS, zero page-local button skin in notifications.css (drift above)" >&2; fail=1; }
+(() => {
+    'use strict';
+    const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+    const FILE_ENCODING = 'utf8';
+    const FAILURE_EXIT_CODE = 1;
+    const EXPECTED_BIND_SITES = 1;
+    const SCRIPT = 'notifications.js', SHEET = 'notifications.css';
+    const COMMENTS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+    const IDENT_TOKEN = /\w+/g;
+    const SPLIT = 'if (sanityDoorOpen)';
+    const BIND_CALL = /^[ \t]*bindTypeBar\(\);[ \t]*$/gm;
+    const GUARD_LINE = "if (typeBarBound) throw new Error('bindTypeBar: must bind exactly once');";
+    const SANITY_LIST = /const SANITY_CHECKS = \[([\s\S]*?)\];/;
+    const TYPE_BTN_RULE = /\.ntf-type-btn\b|\.ntf-types\s+button\b/;
+    const CHECKS = Object.freeze([
+        'checkTypePredicates', 'checkTypeBarContract', 'checkTypeSelectionFlow',
+        'checkTypeZeroMatchActions', 'checkTypeFilterStatus', 'checkTypeZeroMatchAndAnnounce',
+        'checkTypeUrlState', 'checkTypeBarFaceParity', 'checkTypeBarGeometry',
+    ]);
+    const [, , dir] = process.argv;
+    assert(typeof dir === 'string' && dir.length > 0, 'the pin reads a directory - pass Sources/api/Public');
+    const dirStat = fs.statSync(dir, { throwIfNoEntry: false });
+    assert(dirStat !== undefined && dirStat.isDirectory(), `pin directory must exist and be a directory: ${dir}`);
+    assert(BIND_CALL.global && CHECKS.length > 0, 'the pin requires a global BIND_CALL pattern and non-empty CHECKS');
+
+    /** @param {string} file @returns {string} */
+    function readClean(file) {
+        assert(file.length > 0, 'readClean: expects non-empty file name');
+        const full = path.join(dir, file);
+        const fileStat = fs.statSync(full, { throwIfNoEntry: false });
+        assert(fileStat !== undefined && fileStat.isFile(), `${file} is missing or not a file`);
+        const text = fs.readFileSync(full, FILE_ENCODING);
+        assert(text.length > 0, `${file} is empty — the type-bar pin has no source to read`);
+        return text.replace(COMMENTS, '');
+    }
+
+    /** @param {string} js @returns {string[]} */
+    function bindWounds(js) {
+        assert(js.length > 0, `${SCRIPT}: cleaned source must be non-empty`);
+        const matches = [...js.matchAll(BIND_CALL)], split = js.indexOf(SPLIT);
+        assert(split >= 0, `${SCRIPT}: missing ${SPLIT}`);
+        const out = [];
+        if (matches.length !== EXPECTED_BIND_SITES) out.push(`${SCRIPT}: bindTypeBar() is called ${matches.length} times — expected ${EXPECTED_BIND_SITES}`);
+        if (matches.some(m => m.index !== undefined && m.index >= split)) out.push(`${SCRIPT}: bindTypeBar() must sit above ${SPLIT}`);
+        if (!js.includes(GUARD_LINE)) out.push(`${SCRIPT}: bindTypeBar() lost its re-bind guard`);
+        return out;
+    }
+
+    /** @param {string} js @returns {string[]} */
+    function doorWounds(js) {
+        assert(js.length > 0, `${SCRIPT}: cleaned source must be non-empty`);
+        const list = js.match(SANITY_LIST);
+        if (list === null) return [`${SCRIPT}: declares no SANITY_CHECKS list`];
+        const rawNames = list[1].match(IDENT_TOKEN);
+        const names = new Set(rawNames === null ? [] : rawNames);
+        const missing = CHECKS.filter(name => !names.has(name));
+        return missing.length > 0 ? [`${SCRIPT}: SANITY_CHECKS missing ${missing.join(', ')}`] : [];
+    }
+
+    /** @param {string} css @returns {string[]} */
+    function cssWounds(css) {
+        assert(css.length > 0, `${SHEET}: cleaned source must be non-empty`);
+        return TYPE_BTN_RULE.test(css)
+            ? [`${SHEET}: declares a .ntf-type-btn or .ntf-types button rule — button.css owns every face property`]
+            : [];
+    }
+
+    const js = readClean(SCRIPT), css = readClean(SHEET);
+    const wounds = [...bindWounds(js), ...doorWounds(js), ...cssWounds(css)];
+    if (wounds.length > 0) { console.error(wounds.join('\n')); process.exit(FAILURE_EXIT_CODE); }
 })();
 JS
 

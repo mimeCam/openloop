@@ -12,10 +12,10 @@ import LLMGraph
 
 private let log = PrintLog(module: "runner")
 
-private let agentBinaryPrefix = "openloop_"
-private let bottomItemId = "_bottom_"
+private let agentBinaryPrefix = Naming.agentBinaryPrefix
 private let headItemId = "_head_"
-private let rwPersonaIdSuffix = ":rw"
+private let readChunkSize = 10 * 1024
+private let uniqueSuffixRange = 1...100
 
 /// `ValidationError.localizedDescription` bridges to a useless NSError message — the reason lives in `.message`.
 private func errorMessage(_ error: Error) -> String {
@@ -35,6 +35,9 @@ struct runner: ParsableCommand {
     @Argument(help: "Ask (override) in case user overrides an ask during manual run")
     var ask: String?
 
+    @Option(name: .long, help: "Resume a died run: reuse this session and skip the persona steps that already finished")
+    var resumeFrom: String?
+
     func run() throws {
         Paths.exitIfOutsideHome()
         Paths.exitIfLegacyDataFolderExists()
@@ -47,12 +50,27 @@ struct runner: ParsableCommand {
             do {
                 try LogManager.createTables(at: Paths.curDir.string)
 
+                // One runner invocation = one session; resume reuses the died run's.
+                let session = resumeFrom ?? UUID().uuidString
+
+                var runAsk = ask
+                if let resumeFrom, (runAsk ?? "").isEmpty {
+                    runAsk = (try? LogManager.fetchLatestWorkflowRunLog(
+                        session: resumeFrom, workflowId: workflow, at: Paths.curDir.string
+                    ))?.msg.input
+                }
+
+                let resumeSkip = await buildResumeSkip(
+                    workflowId: workflow, session: session, resuming: resumeFrom != nil
+                )
+
                 _ = try await start(
-                    workflow, ask: ask,
+                    workflow, ask: runAsk,
                     context: try readPipedStdin(),
                     contextParents: [],
-                    session: UUID().uuidString,
-                    isTop: true
+                    session: session,
+                    isTop: true,
+                    resumeSkip: resumeSkip
                 )
             } catch {
                 let msg = errorMessage(error)
@@ -70,8 +88,6 @@ struct runner: ParsableCommand {
 }
 
 private func readPipedStdin() throws -> String? {
-    let readChunkSize = 10 * 1024
-
     let isPiped = isatty(FileDescriptor.standardInput.rawValue) == 0
 
     guard isPiped else {
@@ -100,7 +116,8 @@ private func start(
     context: String?, contextParents: [RunLog.Message.Parent],
     session: String,
     levelOffset: Int = 0,
-    isTop: Bool = false
+    isTop: Bool = false,
+    resumeSkip: ResumeSkip? = nil
 ) async throws -> String {
     let w = try await FileLoader.loadWorkflowById(workflow)
     guard let w else {
@@ -118,7 +135,6 @@ private func start(
 
     let tb = TimedBenchmark()
 
-    // Only the top-level row pairs with a micro-task — nested workflows run inside its turn, not beside it.
     let taskId = isTop ? ProcessInfo.processInfo.environment[microtaskIdEnv] : nil
 
     func saveLog(
@@ -126,6 +142,13 @@ private func start(
         success: Bool
     ) async throws {
         let elapsed = tb.intervalSinceInitialized
+
+        // Kill-window guard: a resumed session may already carry this run's row — never write a second copy.
+        if isTop, (try? LogManager.fetchLatestWorkflowRunLog(
+            session: session, workflowId: workflow, at: Paths.curDir.string
+        )) != nil {
+            return
+        }
 
         let log = WorkflowRunLog(
             success: success,
@@ -153,10 +176,11 @@ private func start(
             ask: validAsk,
             context: context,
             session: session,
-            levelOffset: levelOffset
+            levelOffset: levelOffset,
+            resumeSkip: resumeSkip
         )
 
-        print(res) // MUST print to stdout so that openloop captures as a result.
+        print(res)
 
         try await saveLog(
             WorkflowRunLog.Message(
@@ -168,8 +192,6 @@ private func start(
             success: true
         )
 
-        // Top-level run ended in success — a notification write must never
-        // block the run (matches the `try?` tone of the error path below).
         if isTop {
             try? LogManager.insertRunEnd(
                 runEnd(session: session, workflow: workflow, success: res.notEmpty, tb: tb),
@@ -218,12 +240,35 @@ private func runEnd(
     )
 }
 
+// MARK: - Resume (`--resume-from <session>`)
+
+private func buildResumeSkip(
+    workflowId: String, session: String, resuming: Bool
+) async -> ResumeSkip? {
+    guard resuming else { return nil }
+
+    do {
+        guard let w = try await FileLoader.loadWorkflowById(workflowId) else {
+            return ResumeSkip.none
+        }
+        let logs = try LogManager.fetchLogsBySession(
+            instancePath: Paths.curDir.string, session: session
+        )
+        return try await Resume.buildSkip(levels: w.levels, rootId: workflowId, logs: logs)
+    } catch {
+        // A resume that cannot read its own history still runs — honestly, without skips.
+        log.warn("Resume: could not read session \(session) — running without skips: \(error)")
+        return ResumeSkip.none
+    }
+}
+
 // MARK: -
 
 private func runWorkflow(
     _ workflowId: String, ask: String,
     context: String?, session: String,
-    levelOffset: Int = 0
+    levelOffset: Int = 0,
+    resumeSkip: ResumeSkip? = nil
 ) async throws -> String {
     let validationErrors = await WorkflowValidator.validate(
         workflowId: workflowId,
@@ -267,16 +312,10 @@ private func runWorkflow(
 //        cleanUpTempFolders(for: preparedPersonas)
 //    }
 
+    // Mirrors the resume pre-pass's rule, so runtime and walk agree.
+    assert(preparedPersonas.allSatisfy { $0.notEmpty }, "fetchLevels drops empty levels — none may reach here")
     var runPersonas = preparedPersonas
-    let addSingleBottomCompletion: Bool
-    if preparedPersonas.isEmpty {
-        addSingleBottomCompletion = true
-    } else {
-        assert(preparedPersonas.notEmpty)
-        let lastLevel = preparedPersonas.last!
-        assert(lastLevel.notEmpty)
-        addSingleBottomCompletion = lastLevel.count > 1
-    }
+    let addSingleBottomCompletion = needsSyntheticBottom(levels: runPersonas)
     if addSingleBottomCompletion {
         let bottom = PreparedRunItem(
             id: UUID().uuidString, realId: bottomItemId,
@@ -301,7 +340,8 @@ private func runWorkflow(
         levels: runPersonas,
         outerContext: context,
         session: session,
-        levelOffset: levelOffset
+        levelOffset: levelOffset,
+        resumeSkip: resumeSkip
     )
     guard res.notEmpty else {
         throw ValidationError("Empty response from the llm-graph. LLM agent failed.")
@@ -375,20 +415,7 @@ private func fetchLevels(_ ids: [[String]]) async throws -> [[LevelRunItemAndId]
     return res
 }
 
-private struct PersonaRef: Sendable {
-    let id: String
-    let isRW: Bool
-}
-
-private func parsePersonaRef(_ input: String) -> PersonaRef {
-    if input.hasPrefix(":") {
-        return PersonaRef(id: input, isRW: false)
-    }
-    if input.hasSuffix(rwPersonaIdSuffix) && input.count > rwPersonaIdSuffix.count {
-        return PersonaRef(id: String(input.dropLast(rwPersonaIdSuffix.count)), isRW: true)
-    }
-    return PersonaRef(id: input, isRW: false)
-}
+// MARK: -
 
 
 //private func cleanUpTempFolders(for levels: [[PreparedPersona]]) {
@@ -488,12 +515,6 @@ private enum AgentSource {
     case projectBin(name: String, path: FilePath)
     case userLocalBin(name: String, path: FilePath)
     case workflowFallback(name: String, path: FilePath)
-}
-
-private func findTopOpenloopInstanceDir() -> FilePath? {
-    Paths.dirsToHome().last(where: { dir in
-        PathIO.isDirectoryExistent(atPath: dir.appending(Paths.dataFolderName).string)
-    })
 }
 
 private struct PersonaRunContext {
@@ -601,12 +622,13 @@ private func runGraph(
     levels: [[PreparedRunItem]],
     outerContext: String?,
     session: String,
-    levelOffset: Int = 0
+    levelOffset: Int = 0,
+    resumeSkip: ResumeSkip? = nil
 ) async throws -> String {
     assert(levels.notEmpty)
     for level in levels { assert(level.notEmpty) }
 
-    let foundRoot = findTopOpenloopInstanceDir()
+    let foundRoot = Paths.topInstanceDir(from: Paths.curDir)
     assert(foundRoot != nil, "Valid runs always execute inside an openloop instance, so the top instance dir must exist")
     let rootDir = foundRoot!
     assert(rootDir.string.utf8.count <= Paths.curDir.string.utf8.count)
@@ -614,6 +636,7 @@ private func runGraph(
 
     let tops: Set<PreparedRunItem>
     if levels.count > 1 {
+        assert(levels[0].notEmpty)
         tops = Set(levels.first!)
     } else {
         tops = []
@@ -643,9 +666,23 @@ private func runGraph(
         for p in pair.element { res[p.id] = pair.offset + levelOffset }
     }
     @Sendable func runItemById(_ id: String) -> PreparedRunItem {
-        assert(ps[id] != nil)
-        return ps[id]!
+        guard let p = ps[id] else { preconditionFailure("unknown item \(id)") }
+        return p
     }
+
+    // Same ordinal table the pre-pass walks — runtime and walk agree by construction.
+    let occurrenceByItemId: [String: Int] = {
+        guard resumeSkip != nil else { return [:] }
+        var cursor = ResumeOrdinalCursor()
+        var res: [String: Int] = [:]
+        for (levelIndex, level) in levels.enumerated() {
+            let absoluteLevel = levelIndex + levelOffset
+            for item in level {
+                res[item.id] = cursor.assign(level: absoluteLevel, realId: item.realId)
+            }
+        }
+        return res
+    }()
 
     let g = Graph<String>.withLevels(
         "openloop",
@@ -660,6 +697,20 @@ private func runGraph(
             fatalError("Not implemented. Should not be called in Graph.short mode. For now use `.short` mode only.")
         }
         let from = runItemById(talk.from.id)
+
+        if let resumeSkip,
+           let level = levelByPersonaId[from.id] {
+            guard let ordinal = occurrenceByItemId[from.id] else {
+                throw ValidationError(
+                    "Resume: occurrence table missing item \(from.id) — nothing to skip honestly"
+                )
+            }
+            if let cached = resumeSkip.cachedOutput(
+                level: level, realId: from.realId, ordinal: ordinal
+            ) {
+                return cached
+            }
+        }
 
         let parents: [PreparedRunItem: String] = talk.responsesFromParent.reduce(
             into: [:]
@@ -682,7 +733,7 @@ private func runGraph(
         } else {
             context = try await contextFromParents(parents, reportsDir: reportsDir)
         }
-        let hasContext = context?.notEmpty ?? false
+        let hasContext = context?.notEmpty == true
 
         let res: String
         let tb = TimedBenchmark()
@@ -690,9 +741,6 @@ private func runGraph(
         if from.realId.hasPrefix(":") {
             assert(from.workflow != nil)
             let innerWorkflowId = String(from.realId.trimmingPrefix(":"))
-            //
-            // This is another workflow (nested inside this workflow)
-            //
             assert(levelByPersonaId[from.id] != nil)
             res = try await start(
                 innerWorkflowId, ask: ask,
@@ -704,7 +752,8 @@ private func runGraph(
                 },
                 session: session,
                 levelOffset: levelByPersonaId[from.id]!,
-                isTop: false // nested endings are part of the top-level run, not their own
+                isTop: false, // nested endings are part of the top-level run, not their own
+                resumeSkip: resumeSkip // same session, same map — inner items re-check it
             )
             let success = res.notEmpty
 
@@ -712,9 +761,6 @@ private func runGraph(
                 throw ValidationError("Inner workflow (\(talk.from.id)) step failed")
             }
         } else {
-            //
-            // Persona
-            //
             assert(from.persona != nil)
             let persona = from.persona!
 
@@ -735,10 +781,6 @@ private func runGraph(
             let fakeBottom = from.realId == bottomItemId
 
             let runCtx = try personaRunContext(personaId: from.realId, runId: runId, runDir: ctxRunDir)
-            // Reports travel ALONE: a level sees only the level above, in a `_reports` folder that is
-            // written for that turn and deleted with it — so a report that points at a teammate's file
-            // is a dead reference one level down. The last rule makes every report self-sufficient
-            // (the workflow twin of the graph summary's rule): the substance rides in, never a pointer.
             let prompt = """
 \(runCtx.prefix)# Task (your scope)
 \(coreTask)
@@ -763,15 +805,7 @@ private func runGraph(
 )
 """
 
-            let mode: String?
-
-            if bottoms.contains(from) {
-                mode = nil // "auto" // "build"
-            } else if from.forceRW {
-                mode = nil
-            } else {
-                mode = "plan"
-            }
+            let mode: String? = bottoms.contains(from) || from.forceRW ? nil : "plan"
 
             let systemPrompt = persona.about
 
@@ -859,8 +893,6 @@ private func contextFromParents(
     _ all: [PreparedRunItem: String],
     reportsDir: FilePath
 ) async throws -> String? {
-    let uniqueSuffixRange = 1...100
-
     guard all.notEmpty else { return nil }
 
     for pair in all {

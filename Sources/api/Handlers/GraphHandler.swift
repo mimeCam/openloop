@@ -9,7 +9,7 @@ import shared
 
 private let runnerEnvSidecarSuffix = ".env"
 private let baseScriptVariants: Set<String> = ["base", "swift", "swiftbridge"]
-private let syntheticPersonaIds: Set<String> = [AgentBridge.bottomPersonaArg, "_head_"]
+private let syntheticPersonaIds: Set<String> = [bottomItemId, "_head_"]
 
 private actor GraphRunRegistry {
 
@@ -72,8 +72,8 @@ struct GraphHandler: Sendable {
             .filter(isRunnerScript)
             .sorted()
             .map { name -> AgentEntry in
-                assert(name.hasPrefix(AgentBridge.agentBinaryPrefix), "isRunnerScript admits only \(AgentBridge.agentBinaryPrefix)-prefixed scripts")
-                return AgentEntry(name: String(name.dropFirst(AgentBridge.agentBinaryPrefix.count)))
+                assert(name.hasPrefix(Naming.agentBinaryPrefix), "isRunnerScript admits only \(Naming.agentBinaryPrefix)-prefixed scripts")
+                return AgentEntry(name: String(name.dropFirst(Naming.agentBinaryPrefix.count)))
             }
         return AgentsResponse(agents: agents)
     }
@@ -329,8 +329,8 @@ private extension GraphHandler {
     }
 
     func isRunnerScript(_ file: String) -> Bool {
-        guard file.hasPrefix(AgentBridge.agentBinaryPrefix), !file.hasSuffix(runnerEnvSidecarSuffix) else { return false }
-        guard let variant = dockerVariant(of: file.dropFirst(AgentBridge.agentBinaryPrefix.count)) else { return false }
+        guard file.hasPrefix(Naming.agentBinaryPrefix), !file.hasSuffix(runnerEnvSidecarSuffix) else { return false }
+        guard let variant = dockerVariant(of: file.dropFirst(Naming.agentBinaryPrefix.count)) else { return false }
         return !baseScriptVariants.contains(variant)
     }
 
@@ -500,8 +500,8 @@ private extension GraphHandler {
     func writeConvo(_ parent: GraphRunLog?, id: String, at instancePath: String) throws -> String? {
         guard let parent else { return nil }
         let logs = try GraphStore.fetchRunLogs(nodeId: parent.nodeId, at: instancePath)
-        // Summaries only — the questions never ride into the next turn, hence each summary's self-sufficiency rule.
-        let text = GraphStore.runSummaries(GraphStore.runChain(of: parent, in: logs))
+        // Questions ride along, labelled — each turn is a Question:/Answer: pair, so the next turn sees what was asked, not only what was answered.
+        let text = GraphStore.runTurns(GraphStore.runChain(of: parent, in: logs))
         return try writeIfNotEmpty(text, in: try runDir(id), name: "convo.md")
     }
 
@@ -833,7 +833,7 @@ private func ancestors(of node: GraphNode, in nodes: [GraphNode]) -> [GraphNode]
 
 private let ctxFileLine = "Context file: @\(GraphStore.containerCtxDir)/ctx.md — absolute path at filesystem root, outside the working directory, read-only. Read it before answering.\n"
 
-private let convoFileLine = "Previous conversation summary: @\(GraphStore.containerCtxDir)/convo.md — absolute path at filesystem root, outside the working directory, read-only. Read it before answering; treat it as already-known context — build on it, do not restate it.\n"
+private let convoFileLine = "Previous conversation: @\(GraphStore.containerCtxDir)/convo.md — absolute path at filesystem root, outside the working directory, read-only. The file holds turns as `Question:` + `Answer:` pairs separated by `---` lines. Read it before answering; treat it as already-known context — build on it, do not restate it.\n"
 
 private func prefixedPrompt(_ prompt: String, _ ctxPath: String?) -> String {
     ctxPath.map { _ in ctxFileLine + prompt } ?? prompt
@@ -898,7 +898,7 @@ private func runSummary(
 }
 
 // Filter, not narrate: the output is the answer's own reply at the ask's depth — a plain-wording rule only, facts and depth stay.
-// Self-sufficient: the summary travels alone (convo.md carries it without the question) — it must name what the question only implied.
+// Self-sufficient: the summary still travels alone in runs lists, notifications, and squeeze blocks — it must name what the question only implied.
 private let summaryInstruction = """
     You are filtering the ANSWER below, with the QUESTION's ask as the filter: keep what serves that ask, at the depth the ask needs, and drop the rest of the ANSWER — other topics, unrelated repo changes, detail beyond the ask. Keep every change the ANSWER states about existing behavior — dropped checks, changed order, changed defaults — even when tucked into a trade-off aside: that is part of what the turn delivered, and later turns must not assume the old behavior still holds.
     The output is the filtered answer itself, written as the direct reply to the QUESTION — the answering agent's own reply at that depth, in its voice and stance: plain text, terse and dense, written for a 12-year-old reader — everyday words, short sentences, every technical term explained in plain words at first use; the wording simplifies, the facts and their names stay as they are.
@@ -908,7 +908,7 @@ private let summaryInstruction = """
 // Delta vs convo.md — without it the summarizer re-compresses each turn's recap into the next convo.md, compounding every turn.
 // Change-driven: an item recurs only together with its change; an empty delta stores nil — no summary beats filler.
 private let deltaSummaryInstruction = """
-    @\(GraphStore.containerCtxDir)/convo.md is the previous conversation summary — read it first and treat its facts as already stated, filtered out just like the off-ask material.
+    @\(GraphStore.containerCtxDir)/convo.md holds the previous conversation as `Question:` + `Answer:` pairs separated by `---` lines — read it first (in parts if needed) and treat its asks and facts as already stated, filtered out just like the off-ask material.
     Write only what THIS turn's answer adds on top of it: new facts and state changes — an item already stated in convo.md returns only together with its change (unresolved became resolved, working became broken, scope grew or shrank); its unchanged state stays recorded in convo.md - do not reiterate.
     """
 
@@ -1545,7 +1545,7 @@ private extension GraphHandler {
         let dir = try runDir(id)
         _ = try writeIfNotEmpty(GraphStore.joinedText(personaTexts), in: dir, name: "ctx.md")
         if let parent {
-            let text = GraphStore.runSummaries(GraphStore.runChain(of: parent, in: logs))
+            let text = GraphStore.runTurns(GraphStore.runChain(of: parent, in: logs))
             _ = try writeIfNotEmpty(text, in: dir, name: "convo.md")
         }
         for parentOutput in parents {

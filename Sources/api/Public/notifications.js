@@ -11,7 +11,7 @@
     const sanityDoorOpen = ISOLATED_RUN || new URLSearchParams(location.search).has('sanity');
     /** @typedef {{ key: 'running' | 'pass' | 'fail', title: string, chipTitle: string }} DoorState */
     /** @typedef {(() => void | Promise<void>)[]} CheckList */
-    /** @typedef {{ mode: () => 'phone' | 'desktop', MOBILE_BP: number, door: (spec: { seat: string, rest: (state: DoorState) => void, stub: () => typeof fetch, checks: CheckList, settle?: () => void | Promise<void> }) => Promise<void>, mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, roomProbe: (props: string[], render: (host: HTMLElement) => Element[]) => RoomFaces, assertRoomSplit: (faces: RoomFaces, ink: string[], what: string) => void, assertCardReads: (faces: RoomFaces, what: string) => void, assertLightPinTwin: (kitClass: string, props: string[], what: string) => void, FACE_KEBABS: string[], FACE_PROPS: string[], ROOMS: Room[] }} SanityKit */
+    /** @typedef {{ mode: () => 'phone' | 'desktop', MOBILE_BP: number, door: (spec: { seat: string, rest: (state: DoorState) => void, stub: () => typeof fetch, checks: CheckList, settle?: () => void | Promise<void> }) => Promise<void>, faceProps: (rule: CSSStyleRule) => string[], mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, roomProbe: (props: string[], render: (host: HTMLElement) => Element[]) => RoomFaces, assertRoomSplit: (faces: RoomFaces, ink: string[], what: string) => void, assertCardReads: (faces: RoomFaces, what: string) => void, assertLightPinTwin: (kitClass: string, props: string[], what: string) => void, FACE_KEBABS: string[], FACE_PROPS: string[], ROOMS: Room[] }} SanityKit */
     /** @typedef {'light' | 'dark'} Room */
     /** @typedef {Record<string, string>} Readings */
     /** @typedef {{ canvas: string, nodes: Readings[] }} RoomFace */
@@ -42,6 +42,13 @@
     if (!headerKit) throw new Error('notifications: header.js failed to load — the extension row is required wiring, not an optional skin');
     console.assert(typeof headerKit.stacked === 'function' && Number.isFinite(headerKit.STACK_BP) && headerKit.STACK_BP > 0,
         'notifications: OpenLoopHeader must expose stacked() and positive STACK_BP');
+    // MARK: esc seam
+    /** @typedef {{ esc: (s: unknown) => string, hl: (text: string, tokens: string[]) => string }} EscKit */
+    const escKit = /** @type {Window & Partial<EscKit>} */ (/** @type {unknown} */ (window));
+    if (typeof escKit.esc !== 'function' || typeof escKit.hl !== 'function') {
+        throw new Error('notifications: esc.js must load first — escaping and highlighting ride esc() / hl()');
+    }
+    const { esc, hl } = /** @type {EscKit} */ (escKit);
     const chipTitle = `Refresh now · auto-refreshes every ${POLL_SECONDS}s`;
     const chipFailTitle = `Couldn't refresh — retrying every ${POLL_SECONDS}s`;
     /** @type {ChipClock} */ let countdownChip;
@@ -50,19 +57,86 @@
     // TODO: server-side search — the client only ever sees FETCH_LIMIT newest per instance
     const FETCH_LIMIT = 100;
     const ANNOUNCE_DELAY_MS = 400;
+    const NO_TIMER = 0;
+    const PHONE = 'phone';
+    const DESKTOP = 'desktop';
+    const ALL_TYPES = '';
+    const URL_PARAM = Object.freeze({ QUERY: 'q', TYPE: 'type', INSTANCE: 'instance' });
+    const SCOPE = Object.freeze({ NONE: 'none', TYPE: 'type', QUERY: 'query', BOTH: 'both' });
+    const NO_MATCH = Object.freeze({ TYPE_ONLY: 'type-only', QUERY_ONLY: 'query-only', ELSEWHERE: 'elsewhere', NOWHERE: 'nowhere' });
+    const TRANSITION = Object.freeze({ FADE_ON_CLEAR: 'fade-on-clear', INSTANT: 'instant' });
+    const ICON_PAINT = Object.freeze({ STROKED: 'stroked', FILLED: 'filled' });
+    const OK_WORD = Object.freeze({ SUCCEEDED: 'succeeded', FINISHED: 'finished' });
+    const FILTER_STATUS_SELECTOR = '#filter-status';
+    const FILTER_STATUS_LABEL = 'filter status';
+    const FILTER_LIVE_SELECTOR = '#filter-live';
+    const FILTER_LIVE_LABEL = 'live announcer';
+    const FILTER_X_SELECTOR = '#filter-x';
+    const FILTER_X_LABEL = 'filter clear seat';
+    const MARK_ALL_SELECTOR = '#mark-all';
+    const MARK_ALL_LABEL = 'mark all read';
+    const MARK_READ_BTN_SELECTOR = '.mark-read-btn';
+    const OPEN_LINK_SELECTOR = '.notif-open, .notif-title-link';
+    const NOTIF_MORE_SELECTOR = '.notif-more';
+    const EMPTY_POSE = 'empty';
+    const LIST_FADE_CLASS = 'fade-in';
+    const FILTER_CLEAR_CLASS = 'filter-clear';
+    const FILTER_SHOW_ALL_CLASS = 'filter-show-all';
+    const ACTION_SHOW_ALL = 'Show all';
+    const ACTION_SHOW_IN_ALL = 'Show in All';
+    const ACTION_CLEAR_FILTER = 'Clear filter';
+    const QUERY_HINT_LEAD = 'Every word must appear in the workflow or node name, the project path, or your ask.';
+    const CAP_HINT_TYPE_ONLY = `Only the newest ${FETCH_LIMIT} items per instance are loaded.`;
+    const CAP_HINT_SEARCH = `Only the newest ${FETCH_LIMIT} items per instance are loaded — older items aren't searched.`;
+    const ICON_VIEWBOX = '0 0 24 24';
+    const ROW_ICON_PX = 15;
+    const ROW_STROKE_W = 2;
+    const PLACEHOLDER_STROKE_W = 1.5;
+    /** @typedef {typeof ALL_TYPES} AllTypes */
+    /** @typedef {Kind | AllTypes} TypeFilter */
+    /** @typedef {typeof TRANSITION.FADE_ON_CLEAR | typeof TRANSITION.INSTANT} ListTransition */
+    /** @typedef {typeof ICON_PAINT.STROKED | typeof ICON_PAINT.FILLED} IconPaint */
     let query = '';
+    /** @type {TypeFilter} */ let selectedType = ALL_TYPES;
     let fetchCapReached = false;
-    let announceTimer = 0;
+    let announceTimer = NO_TIMER;
 
-    // ── ?q= URL state — replaceState only: typing must not stack history entries ──
-    const readFilterState = url => ({ q: new URLSearchParams(url.search).get('q') || '' });
+    // ── ?q= & ?type= URL state — replaceState only: filtering must not stack history entries ──
+    /** @param {URLSearchParams} params @returns {string} */
+    function readQueryParam(params) {
+        console.assert(params instanceof URLSearchParams, 'readQueryParam: expects URLSearchParams');
+        const raw = params.get(URL_PARAM.QUERY);
+        console.assert(raw === null || typeof raw === 'string', 'readQueryParam: URLSearchParams.get returns string or null');
+        return raw === null ? '' : raw;
+    }
 
-    function writeFilterState(q) {
+    /** @param {{ search: string }} url @returns {{ q: string, type: TypeFilter }} */
+    function readFilterState(url) {
+        console.assert(url !== null && typeof url === 'object' && typeof url.search === 'string',
+            'readFilterState: expects URL-like object with string search');
+        const params = new URLSearchParams(url.search);
+        const type = normalizeType(params.get(URL_PARAM.TYPE));
+        console.assert(isTypeFilter(type), 'readFilterState: normalized type must be ALL_TYPES or a closed Kind');
+        return { q: readQueryParam(params), type };
+    }
+
+    /** @param {URLSearchParams} params @param {string} key @param {string | null} value */
+    function setOrDeleteParam(params, key, value) {
+        console.assert(params instanceof URLSearchParams && key.length > 0, 'setOrDeleteParam: expects URLSearchParams and non-empty key');
+        console.assert(value === null || typeof value === 'string', 'setOrDeleteParam: value must be string or null');
+        if (value !== null && value.length > 0) params.set(key, value);
+        else params.delete(key);
+    }
+
+    /** @param {string} q @param {TypeFilter} [type=selectedType] */
+    function writeFilterState(q, type = selectedType) {
+        console.assert(typeof q === 'string', 'writeFilterState: q must be a string');
+        const expectedType = typeUrlParam(type), expectedQuery = q.length > 0 ? q : null;
         const url = new URL(location.href);
-        const scope = url.searchParams.get('instance');
-        if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
-        console.assert(url.searchParams.get('instance') === scope,
-            'writeFilterState: ?instance= (page scope) is never touched');
+        const scope = url.searchParams.get(URL_PARAM.INSTANCE);
+        setOrDeleteParam(url.searchParams, URL_PARAM.QUERY, expectedQuery);
+        setOrDeleteParam(url.searchParams, URL_PARAM.TYPE, expectedType);
+        console.assert(url.searchParams.get(URL_PARAM.INSTANCE) === scope && url.searchParams.get(URL_PARAM.QUERY) === expectedQuery && url.searchParams.get(URL_PARAM.TYPE) === expectedType, 'writeFilterState: preserves ?instance= and writes ?q= / ?type=');
         history.replaceState(null, '', url);
     }
 
@@ -253,34 +327,93 @@
     function render() {
         renderHeader();
         const tokens = queryTokens(query);
-        const visible = tokens.length ? items.filter(n => matches(n, tokens)) : items;
+        const visible = visibleItems(items, tokens, selectedType);
         renderFilterChrome(visible, tokens);
-        $('list').innerHTML = listHtml(visible, tokens);
+        listSeat().innerHTML = listHtml(visible, tokens);
         bindRows();
     }
 
+    /** @param {any[]} visible @param {string[]} tokens */
     function listHtml(visible, tokens) {
-        if (!items.length) return emptyHtml();
-        if (!visible.length) return noMatchHtml(tokens);
+        console.assert(Array.isArray(visible) && Array.isArray(tokens), 'listHtml: expects visible and token arrays');
+        console.assert(visible.length <= items.length, 'listHtml: visible cannot exceed items');
+        if (items.length === 0) return emptyHtml();
+        if (visible.length === 0) return noMatchHtml(tokens, selectedType);
         return visible.map(rowHtml).join('');
     }
 
+    /** @param {any[]} visible @param {string[]} tokens */
     function renderFilterChrome(visible, tokens) {
-        $('filter-input').disabled = !items.length && !tokens.length;
-        $('filter-status').hidden = !tokens.length || !visible.length; // no-match card owns recovery
-        $('filter-status').innerHTML = statusHtml(visible);
+        console.assert(Array.isArray(visible) && Array.isArray(tokens), 'renderFilterChrome: expects visible and token arrays');
+        const status = sanityKit.mustFind(document, FILTER_STATUS_SELECTOR, FILTER_STATUS_LABEL);
+        filterInput().disabled = items.length === 0 && tokens.length === 0;
+        syncTypeBar();
+        const showStatus = isFilterActive(tokens, selectedType) && visible.length > 0;
+        status.hidden = !showStatus; // no-match card owns recovery
+        status.innerHTML = statusHtml(visible);
         announceFilter(visible, tokens);
     }
 
-    function announceFilter(visible, tokens) {
+    function clearPendingAnnounce() {
         clearTimeout(announceTimer);
-        announceTimer = setTimeout(announce, ANNOUNCE_DELAY_MS, visible, tokens);
+        announceTimer = NO_TIMER;
     }
 
-    function announce(visible, tokens) {
-        const q = tokens.join(' ');
-        $('filter-live').textContent = !tokens.length ? '' :
-            visible.length ? `${visible.length} results for “${q}”` : `No results for “${q}”`;
+    /** @param {any[]} visible @param {string[]} tokens */
+    function announceFilter(visible, tokens) {
+        console.assert(Array.isArray(visible) && Array.isArray(tokens), 'announceFilter: expects visible and token arrays');
+        clearPendingAnnounce();
+        announceTimer = setTimeout(announce, ANNOUNCE_DELAY_MS, visible, tokens, selectedType);
+    }
+
+    /** @param {number} n @param {string} one @param {string} many @returns {string} */
+    function plural(n, one, many) {
+        console.assert(Number.isInteger(n) && n >= 0, `plural: count must be non-negative integer, got ${n}`);
+        console.assert(one.length > 0 && many.length > 0, 'plural: singular and plural forms must be non-empty');
+        return n === 1 ? one : many;
+    }
+
+    /** @param {number} count @param {Kind} type @returns {string} */
+    function announceTypeText(count, type) {
+        console.assert(Number.isInteger(count) && count >= 0, `announceTypeText: count must be non-negative integer, got ${count}`);
+        const noun = typeNoun(type);
+        return count > 0
+            ? `Showing ${count} ${noun} ${plural(count, 'notification', 'notifications')}`
+            : `No ${noun} notifications`;
+    }
+
+    /** @param {number} count @param {Kind} type @param {string} q @returns {string} */
+    function announceCombinedText(count, type, q) {
+        console.assert(Number.isInteger(count) && count >= 0 && q.length > 0, 'announceCombinedText: expects non-negative count and non-empty query');
+        const noun = typeNoun(type);
+        return count > 0
+            ? `${count} ${noun} ${plural(count, 'result', 'results')} for “${q}”`
+            : `No ${noun} results for “${q}”`;
+    }
+
+    /** @param {number} count @param {FilterScope} scope @returns {string} */
+    function announceScopeText(count, scope) {
+        console.assert(Number.isInteger(count) && count >= 0, `announceScopeText: count must be non-negative integer, got ${count}`);
+        switch (scope.kind) {
+            case SCOPE.NONE: return '';
+            case SCOPE.TYPE: return announceTypeText(count, scope.type);
+            case SCOPE.QUERY: return count > 0 ? `${count} results for “${scope.q}”` : `No results for “${scope.q}”`;
+            case SCOPE.BOTH: return announceCombinedText(count, scope.type, scope.q);
+        }
+        return unhandledFilter(scope);
+    }
+
+    /** @param {number} count @param {string[]} tokens @param {TypeFilter} type @returns {string} */
+    function announceText(count, tokens, type) {
+        console.assert(Number.isInteger(count) && count >= 0, `announceText: count must be non-negative integer, got ${count}`);
+        console.assert(Array.isArray(tokens), 'announceText: tokens must be an array');
+        return announceScopeText(count, filterScope(tokens, type));
+    }
+
+    /** @param {any[]} visible @param {string[]} tokens @param {TypeFilter} type */
+    function announce(visible, tokens, type) {
+        console.assert(Array.isArray(visible) && Array.isArray(tokens), 'announce: expects visible and token arrays');
+        sanityKit.mustFind(document, FILTER_LIVE_SELECTOR, FILTER_LIVE_LABEL).textContent = announceText(visible.length, tokens, type);
     }
 
     function emptyHtml() {
@@ -288,7 +421,7 @@
             pose: 'empty',
             icon: bellIcon(),
             title: 'All caught up',
-            hints: ['Finished workflows, follow-ups and node runs land here.'],
+            hints: ['Finished ideas, workflows, follow-ups and graphs land here.'],
             cadence: `Updates every ${POLL_SECONDS} s.`
         });
     }
@@ -302,24 +435,109 @@
         return `Showing ${visible.length} of ${items.length}${hiddenNote} · <button class="filter-clear" type="button">clear</button>`;
     }
 
-    // the query rides the title raw — the kit escapes it once (escape-once contract)
-    function noMatchHtml(tokens) {
-        console.assert(tokens.length, 'noMatchHtml: the no-match card only exists for an active filter');
+    /** @param {never} state @returns {never} */
+    function unhandledNoMatch(state) { throw new Error(`noMatch: unhandled no-match state — ${JSON.stringify(state)}`); }
+
+    /** @param {string[]} tokens @returns {number} */
+    function otherTypeMatchCount(tokens) {
+        console.assert(tokens.length > 0 && tokens.every(t => t.length > 0), 'otherTypeMatchCount: requires non-empty query tokens');
+        return items.filter(n => matches(n, tokens)).length;
+    }
+
+    /** @param {Kind} type @param {string} q @param {string[]} tokens @returns {NoMatchState} */
+    function resolveCombinedNoMatch(type, q, tokens) {
+        const otherCount = otherTypeMatchCount(tokens);
+        return otherCount > 0
+            ? { kind: NO_MATCH.ELSEWHERE, type, q, otherCount }
+            : { kind: NO_MATCH.NOWHERE, type, q };
+    }
+
+    /** @param {ActiveFilterScope} scope @returns {NoMatchState} */
+    function resolveNoMatch(scope) {
+        switch (scope.kind) {
+            case SCOPE.TYPE: return { kind: NO_MATCH.TYPE_ONLY, type: scope.type };
+            case SCOPE.QUERY: return { kind: NO_MATCH.QUERY_ONLY, q: scope.q };
+            case SCOPE.BOTH: return resolveCombinedNoMatch(scope.type, scope.q, scope.tokens);
+        }
+        return unhandledFilter(scope);
+    }
+
+    /** @param {NoMatchState} state @returns {string} */
+    function noMatchTitle(state) {
+        switch (state.kind) {
+            case NO_MATCH.TYPE_ONLY: return `No ${typeNoun(state.type)} notifications`;
+            case NO_MATCH.QUERY_ONLY: return `No matches for “${state.q}”`;
+            case NO_MATCH.ELSEWHERE: case NO_MATCH.NOWHERE: return `No ${typeNoun(state.type)} matches for “${state.q}”`;
+        }
+        return unhandledNoMatch(state);
+    }
+
+    /** @param {NoMatchState} state @returns {string} */
+    function noMatchLeadHint(state) {
+        switch (state.kind) {
+            case NO_MATCH.TYPE_ONLY: return `${items.length} ${plural(items.length, 'notification', 'notifications')} in other types.`;
+            case NO_MATCH.QUERY_ONLY: return QUERY_HINT_LEAD;
+            case NO_MATCH.ELSEWHERE: return `${state.otherCount} ${plural(state.otherCount, 'match', 'matches')} in other types.`;
+            case NO_MATCH.NOWHERE: return `Nothing matches “${esc(state.q)}” in any type.`;
+        }
+        return unhandledNoMatch(state);
+    }
+
+    /** @param {NoMatchState} state @returns {string} */
+    function capHint(state) {
+        switch (state.kind) {
+            case NO_MATCH.TYPE_ONLY: return CAP_HINT_TYPE_ONLY;
+            case NO_MATCH.QUERY_ONLY: case NO_MATCH.ELSEWHERE: case NO_MATCH.NOWHERE: return CAP_HINT_SEARCH;
+        }
+        return unhandledNoMatch(state);
+    }
+
+    /** @param {NoMatchState} state @returns {string[]} */
+    function noMatchHints(state) {
+        console.assert(items.length > 0, 'noMatchHints: requires non-empty dataset');
+        const hints = [noMatchLeadHint(state)];
+        const unread = items.filter(n => !n.read).length;
+        if (unread > 0) hints.push(`${unread} unread hidden by this filter.`);
+        if (fetchCapReached) hints.push(capHint(state));
+        console.assert(hints.length > 0, 'noMatchHints: always yields at least one hint');
+        return hints;
+    }
+
+    /** @param {NoMatchState} state @returns {string} */
+    function noMatchIcon(state) {
+        switch (state.kind) {
+            case NO_MATCH.TYPE_ONLY: return kindEntry(state.type).emptyIcon;
+            case NO_MATCH.QUERY_ONLY: case NO_MATCH.ELSEWHERE: case NO_MATCH.NOWHERE: return searchXIcon();
+        }
+        return unhandledNoMatch(state);
+    }
+
+    /** @param {NoMatchState} state @returns {{ label: string, cls: string }} */
+    function noMatchAction(state) {
+        switch (state.kind) {
+            case NO_MATCH.TYPE_ONLY: return { label: ACTION_SHOW_ALL, cls: FILTER_CLEAR_CLASS };
+            case NO_MATCH.ELSEWHERE: return { label: ACTION_SHOW_IN_ALL, cls: FILTER_SHOW_ALL_CLASS };
+            case NO_MATCH.QUERY_ONLY: case NO_MATCH.NOWHERE: return { label: ACTION_CLEAR_FILTER, cls: FILTER_CLEAR_CLASS };
+        }
+        return unhandledNoMatch(state);
+    }
+
+    /** @param {NoMatchState} state @returns {string} */
+    function noMatchCard(state) {
         return placeholderModule.html({
-            pose: 'empty',
-            icon: searchXIcon(),
-            title: `No matches for “${tokens.join(' ')}”`,
-            hints: noMatchHints(),
-            action: { label: 'Clear filter', cls: 'filter-clear' }
+            pose: EMPTY_POSE, icon: noMatchIcon(state), title: noMatchTitle(state),
+            hints: noMatchHints(state), action: noMatchAction(state),
         });
     }
 
-    function noMatchHints() {
-        const hints = ['Every word must appear in the workflow or node name, the project path, or your ask.'];
-        if (fetchCapReached) hints.push(`Only the newest ${FETCH_LIMIT} items per instance are loaded — older items aren't searched.`);
-        const unread = items.filter(n => !n.read).length;
-        if (unread) hints.push(`${unread} unread hidden by this filter.`);
-        return hints;
+    // the query rides the title raw — the kit escapes it once (escape-once contract)
+    /** @param {string[]} tokens @param {TypeFilter} [type=selectedType] */
+    function noMatchHtml(tokens, type = selectedType) {
+        console.assert(Array.isArray(tokens), 'noMatchHtml: expects token array');
+        const scope = filterScope(tokens, type);
+        if (scope.kind === SCOPE.NONE) throw new Error('noMatchHtml: the no-match card only exists for an active filter');
+        console.assert(items.length > 0, 'noMatchHtml: empty dataset renders emptyHtml, not noMatchHtml');
+        return noMatchCard(resolveNoMatch(scope));
     }
 
     // viewBox-only, like every kit glyph — .placeholder-icon svg pins the one icon size (placeholder.css)
@@ -366,8 +584,9 @@
     }
 
     // A run succeeded; an idea FINISHED — the status word belongs to the kind, never to a global ternary.
+    /** @param {KindedRow} n @returns {string} */
     function okWord(n) {
-        return kindOf(n).okWord ?? 'succeeded';
+        return kindOf(n).okWord;
     }
 
     // kind/ref/inst — the mark payload every consuming gesture carries: "open ↗", the title deep link, "show more" and the mark button all speak it.
@@ -397,13 +616,45 @@
             <button class="notif-more" data-key="${esc(expandKey(n))}" ${openPayload(n)}>show more</button>`;
     }
 
+    /** @param {never} paint @returns {never} */
+    function unhandledIconPaint(paint) { throw new Error(`icon: unhandled icon paint — ${JSON.stringify(paint)}`); }
+
+    /** @param {IconPaint} paint @param {number} strokeWidth @returns {string} */
+    function iconPaintAttrs(paint, strokeWidth) {
+        console.assert(Number.isFinite(strokeWidth) && strokeWidth > 0, `iconPaintAttrs: strokeWidth must be positive, got ${strokeWidth}`);
+        switch (paint) {
+            case ICON_PAINT.FILLED: return ' fill="currentColor"';
+            case ICON_PAINT.STROKED: return ` fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"`;
+        }
+        return unhandledIconPaint(paint);
+    }
+
+    /** @param {string} body @param {IconPaint} paint @param {number | null} size @param {number} strokeWidth @returns {string} */
+    function iconSvg(body, paint, size, strokeWidth) {
+        console.assert(typeof body === 'string' && body.length > 0, 'iconSvg: expects non-empty SVG body');
+        console.assert(size === null || (Number.isFinite(size) && size > 0), `iconSvg: size must be null or positive, got ${size}`);
+        const dims = size === null ? '' : ` width="${size}" height="${size}"`;
+        return `<svg viewBox="${ICON_VIEWBOX}"${dims}${iconPaintAttrs(paint, strokeWidth)} aria-hidden="true">${body}</svg>`;
+    }
+
+    /** @param {string} body @param {IconPaint} [paint=ICON_PAINT.STROKED] */
+    function kindIcons(body, paint = ICON_PAINT.STROKED) {
+        return {
+            icon: iconSvg(body, paint, ROW_ICON_PX, ROW_STROKE_W),
+            emptyIcon: iconSvg(body, paint, null, PLACEHOLDER_STROKE_W),
+        };
+    }
+
     // the wire's closed kind set — one table feeds label, icon, status word and deep link; an unknown kind renders as a node run.
     // workflow → workflow-log.html?session=<uuid> · session_run → +&run=<run id> (the follow-up thread) · node_run → graph.html?node=<id>&run=<run id> — n.id IS the run id (NotificationHandler refId = graph_run_log id).
     // idea_done → /ideas.html?instance=<path> (n.id = the idea id; the finished shelf on the queue page)
-    const KINDS = {
+    const KINDS = Object.freeze({
         workflow: {
             label: 'workflow',
-            icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+            filterLabel: 'Workflows',
+            noun: 'workflow',
+            okWord: OK_WORD.SUCCEEDED,
+            ...kindIcons('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>', ICON_PAINT.STROKED),
             link: n => {
                 const inst = encodeURIComponent(n.instance_path);
                 return `/workflow-log.html?instance=${inst}&session=${encodeURIComponent(n.session || n.id)}`;
@@ -411,7 +662,10 @@
         },
         session_run: {
             label: 'follow-up',
-            icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-9 8.4 8.5 8.5 0 0 1-3.4-.7L3 21l1.8-5.6a8.38 8.38 0 0 1-.8-3.9 8.5 8.5 0 0 1 8.5-8.5 8.38 8.38 0 0 1 8.5 8.5z"/></svg>',
+            filterLabel: 'Workflows: follow-ups',
+            noun: 'follow-up',
+            okWord: OK_WORD.SUCCEEDED,
+            ...kindIcons('<path d="M21 11.5a8.38 8.38 0 0 1-9 8.4 8.5 8.5 0 0 1-3.4-.7L3 21l1.8-5.6a8.38 8.38 0 0 1-.8-3.9 8.5 8.5 0 0 1 8.5-8.5 8.38 8.38 0 0 1 8.5 8.5z"/>', ICON_PAINT.STROKED),
             link: n => {
                 const inst = encodeURIComponent(n.instance_path);
                 return `/workflow-log.html?instance=${inst}` +
@@ -421,7 +675,10 @@
         },
         node_run: {
             label: 'node run',
-            icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="5"/></svg>',
+            filterLabel: 'Graphs',
+            noun: 'graph',
+            okWord: OK_WORD.SUCCEEDED,
+            ...kindIcons('<circle cx="12" cy="12" r="5"/>', ICON_PAINT.FILLED),
             link: n => {
                 const inst = encodeURIComponent(n.instance_path);
                 return `/graph.html?instance=${inst}&node=${encodeURIComponent(n.node_id || '')}` +
@@ -430,15 +687,134 @@
         },
         idea_done: {
             label: 'idea',
-            okWord: 'finished',
+            filterLabel: 'Ideas',
+            noun: 'idea',
+            okWord: OK_WORD.FINISHED,
             // TODO(frontend): n.id is "<idea id>@<done_at unix ms>" (one receipt per RETIREMENT, so a re-done idea
             // re-dings). When this link grows the planned &idea=<id> deep link, split on '@' and take [0] — the
             // bare idea id. Today the row links by instance only, so nothing here depends on the id's shape.
-            icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg>',
+            ...kindIcons('<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/>', ICON_PAINT.STROKED),
             link: n => `/ideas.html?instance=${encodeURIComponent(n.instance_path)}`
         }
-    };
-    const kindOf = n => Object.hasOwn(KINDS, n.kind) ? KINDS[n.kind] : KINDS.node_run;
+    });
+    /** @typedef {keyof typeof KINDS} Kind */
+    /** @typedef {{ label: string, filterLabel: string, noun: string, okWord: string, icon: string, emptyIcon: string, link: (n: any) => string }} KindMeta */
+    /** @typedef {{ kind: string }} KindedRow */
+    /** @typedef {{ kind: typeof SCOPE.NONE } | { kind: typeof SCOPE.TYPE, type: Kind } | { kind: typeof SCOPE.QUERY, q: string, tokens: string[] } | { kind: typeof SCOPE.BOTH, type: Kind, q: string, tokens: string[] }} FilterScope */
+    /** @typedef {Exclude<FilterScope, { kind: typeof SCOPE.NONE }>} ActiveFilterScope */
+    /** @typedef {{ kind: typeof NO_MATCH.TYPE_ONLY, type: Kind } | { kind: typeof NO_MATCH.QUERY_ONLY, q: string } | { kind: typeof NO_MATCH.ELSEWHERE, type: Kind, q: string, otherCount: number } | { kind: typeof NO_MATCH.NOWHERE, type: Kind, q: string }} NoMatchState */
+    const KIND = Object.freeze({
+        WORKFLOW: 'workflow',
+        SESSION_RUN: 'session_run',
+        NODE_RUN: 'node_run',
+        IDEA_DONE: 'idea_done',
+    });
+    const DEFAULT_KIND = KIND.NODE_RUN;
+    /** @param {unknown} raw @returns {raw is Kind} */
+    function isKind(raw) { return typeof raw === 'string' && Object.hasOwn(KINDS, raw); }
+    /** @param {unknown} raw @returns {raw is TypeFilter} */
+    function isTypeFilter(raw) { return raw === ALL_TYPES || isKind(raw); }
+    /** @returns {Kind[]} */
+    function allKinds() {
+        const kinds = /** @type {Kind[]} */ (Object.keys(KINDS));
+        console.assert(kinds.length > 0, 'allKinds: KINDS table must be non-empty');
+        return kinds;
+    }
+    console.assert(Object.values(KIND).length === allKinds().length && Object.values(KIND).every(isKind),
+        'KIND: enum values must match KINDS table 1-to-1');
+    console.assert(allKinds().every(k => KINDS[k].label.length > 0 && KINDS[k].filterLabel.length > 0 && KINDS[k].noun.length > 0 && KINDS[k].okWord.length > 0 && KINDS[k].icon.length > 0 && KINDS[k].emptyIcon.length > 0),
+        'KINDS: every kind must declare non-empty label, filterLabel, noun, okWord, icon, and emptyIcon');
+    /** @param {never} kind @returns {never} */
+    function unhandledKind(kind) { throw new Error(`kind: unhandled notification kind — ${JSON.stringify(kind)}`); }
+    /** @param {never} type @returns {never} */
+    function unhandledTypeFilter(type) { throw new Error(`type: unhandled type filter — ${JSON.stringify(type)}`); }
+    /** @param {never} scope @returns {never} */
+    function unhandledFilter(scope) { throw new Error(`filter: unhandled filter scope — ${JSON.stringify(scope)}`); }
+    /** @param {never} transition @returns {never} */
+    function unhandledTransition(transition) { throw new Error(`filter: unhandled list transition — ${JSON.stringify(transition)}`); }
+    /** @param {unknown} raw @returns {TypeFilter} */
+    function normalizeType(raw) { return isKind(raw) ? raw : ALL_TYPES; }
+    /** @param {TypeFilter} type @param {string} caller */
+    function assertTypeValue(type, caller) {
+        console.assert(typeof caller === 'string' && caller.length > 0, 'assertTypeValue: expects non-empty caller label');
+        if (!isTypeFilter(type)) throw new Error(`${caller}: expected a closed Kind or "", read ${JSON.stringify(type)}`);
+    }
+    /** @param {TypeFilter} type @returns {Kind | null} */
+    function typeUrlParam(type) {
+        switch (type) {
+            case ALL_TYPES: return null;
+            case KIND.WORKFLOW: case KIND.SESSION_RUN: case KIND.NODE_RUN: case KIND.IDEA_DONE: return type;
+        }
+        return unhandledTypeFilter(type);
+    }
+    /** @param {KindedRow} n @returns {Kind} */
+    function kindKey(n) {
+        console.assert(n !== null && typeof n === 'object', 'kindKey: expects a notification row object');
+        const key = isKind(n.kind) ? n.kind : DEFAULT_KIND;
+        console.assert(isKind(key), 'kindKey: resolved key must belong to closed KINDS');
+        return key;
+    }
+    /** @param {Kind} kind @returns {KindMeta} */
+    function kindEntry(kind) {
+        switch (kind) {
+            case KIND.WORKFLOW: return KINDS.workflow;
+            case KIND.SESSION_RUN: return KINDS.session_run;
+            case KIND.NODE_RUN: return KINDS.node_run;
+            case KIND.IDEA_DONE: return KINDS.idea_done;
+        }
+        return unhandledKind(kind);
+    }
+    /** @param {Kind} kind @returns {string} */
+    function typeLabel(kind) { return kindEntry(kind).filterLabel; }
+    /** @param {Kind} kind @returns {string} */
+    function typeNoun(kind) { return kindEntry(kind).noun; }
+    /** @param {string[]} tokens @param {TypeFilter} type @returns {FilterScope} */
+    function filterScope(tokens, type) {
+        console.assert(Array.isArray(tokens) && tokens.every(t => typeof t === 'string' && t.length > 0), 'filterScope: expects array of non-empty tokens');
+        const kind = typeUrlParam(type);
+        const q = tokens.join(' ');
+        if (q.length > 0 && kind !== null) return { kind: SCOPE.BOTH, type: kind, q, tokens };
+        if (kind !== null) return { kind: SCOPE.TYPE, type: kind };
+        if (q.length > 0) return { kind: SCOPE.QUERY, q, tokens };
+        return { kind: SCOPE.NONE };
+    }
+    /** @param {KindedRow} n @param {TypeFilter} type @returns {boolean} */
+    function matchesType(n, type) {
+        console.assert(n !== null && typeof n === 'object', 'matchesType: expects a notification row object');
+        switch (type) {
+            case ALL_TYPES: return true;
+            case KIND.WORKFLOW: case KIND.SESSION_RUN: case KIND.NODE_RUN: case KIND.IDEA_DONE: return kindKey(n) === type;
+        }
+        return unhandledTypeFilter(type);
+    }
+    /** @param {string[]} tokens @param {TypeFilter} type @returns {boolean} */
+    function isFilterActive(tokens, type) {
+        const scope = filterScope(tokens, type);
+        switch (scope.kind) {
+            case SCOPE.NONE: return false;
+            case SCOPE.TYPE: case SCOPE.QUERY: case SCOPE.BOTH: return true;
+        }
+        return unhandledFilter(scope);
+    }
+    /** @param {KindedRow[]} list @param {FilterScope} scope @returns {KindedRow[]} */
+    function filterByScope(list, scope) {
+        switch (scope.kind) {
+            case SCOPE.NONE: return list;
+            case SCOPE.TYPE: return list.filter(n => matchesType(n, scope.type));
+            case SCOPE.QUERY: return list.filter(n => matches(n, scope.tokens));
+            case SCOPE.BOTH: return list.filter(n => matchesType(n, scope.type) && matches(n, scope.tokens));
+        }
+        return unhandledFilter(scope);
+    }
+    /** @param {KindedRow[]} list @param {string[]} tokens @param {TypeFilter} type @returns {KindedRow[]} */
+    function visibleItems(list, tokens, type) {
+        console.assert(Array.isArray(list) && Array.isArray(tokens), 'visibleItems: expects list and token arrays');
+        const out = filterByScope(list, filterScope(tokens, type));
+        console.assert(out.length <= list.length, 'visibleItems: filtered subset cannot exceed source list');
+        return out;
+    }
+    /** @param {KindedRow} n @returns {KindMeta} */
+    const kindOf = n => kindEntry(kindKey(n));
     const kindLabel = n => kindOf(n).label;
     const kindIcon = n => kindOf(n).icon;
     const deepLink = n => kindOf(n).link(n);
@@ -455,19 +831,39 @@
         el.title = instanceParam || '';
     }
 
+    /** @param {ParentNode} root @param {string} selector @returns {HTMLElement[]} */
+    function htmlMatches(root, selector) {
+        console.assert(root !== null && typeof selector === 'string' && selector.length > 0, 'htmlMatches: expects root and non-empty selector');
+        return [...root.querySelectorAll(selector)].map(el => {
+            if (!(el instanceof HTMLElement)) throw new Error(`notifications: expected HTMLElement for ${selector}, read <${el.tagName}>`);
+            return el;
+        });
+    }
+
+    /** @param {HTMLElement} root */
+    function bindPlaceholderActions(root) {
+        console.assert(root instanceof HTMLElement, 'bindPlaceholderActions: expects root HTMLElement');
+        root.querySelectorAll(`.${FILTER_CLEAR_CLASS}`).forEach(btn => btn.addEventListener('click', clearFilter));
+        root.querySelectorAll(`.${FILTER_SHOW_ALL_CLASS}`).forEach(btn => btn.addEventListener('click', showInAll));
+    }
+
+    /** @param {HTMLElement} btn */
+    function onShowMoreClick(btn) {
+        console.assert(btn instanceof HTMLElement, 'onShowMoreClick: expects an HTMLElement');
+        expandPrompt(btn); // first — markRead's render() rebuilds the row this button lives in
+        markIfUnread(btn.dataset); // a shown ask is a seen ask
+    }
+
+    /** @returns {HTMLElement} */
+    function markAllBtn() { return sanityKit.mustFind(document, MARK_ALL_SELECTOR, MARK_ALL_LABEL); }
+
     function bindRows() {
-        const root = $('list');
-        root.querySelectorAll('.mark-read-btn').forEach(btn =>
-            btn.addEventListener('click', () => markRead(btn.dataset)));
-        root.querySelectorAll('.notif-open, .notif-title-link').forEach(bindOpenMarksRead);
-        root.querySelectorAll('.notif-more').forEach(btn =>
-            btn.addEventListener('click', () => {
-                expandPrompt(btn); // first — markRead's render() rebuilds the row this button lives in
-                markIfUnread(btn.dataset); // a shown ask is a seen ask
-            }));
-        root.querySelectorAll('.filter-clear').forEach(btn =>
-            btn.addEventListener('click', clearFilter));
-        $('mark-all').onclick = markAllRead;
+        const root = listSeat();
+        htmlMatches(root, MARK_READ_BTN_SELECTOR).forEach(btn => btn.addEventListener('click', () => markRead(btn.dataset)));
+        root.querySelectorAll(OPEN_LINK_SELECTOR).forEach(bindOpenMarksRead);
+        htmlMatches(root, NOTIF_MORE_SELECTOR).forEach(btn => btn.addEventListener('click', () => onShowMoreClick(btn)));
+        bindPlaceholderActions(root);
+        markAllBtn().onclick = markAllRead;
     }
 
     // Every consuming gesture doubles as the read receipt. One tap: open + seen.
@@ -549,37 +945,186 @@
 
     extRow().addEventListener(EXT_EVENT, onExtToggle);
 
-    function bindFilter() {
-        const input = $('filter-input');
-        // FETCH_LIMIT owns the cap — the tooltip must never hardcode it
-        input.title = `Searches loaded notifications — newest ${FETCH_LIMIT} per instance.
+    // MARK: type bar
+    const LIST_SELECTOR = '#list';
+    const LIST_CHECK = 'the list';
+    const TYPE_BAR = Object.freeze({
+        SELECTOR: '#type-bar',
+        CHECK: 'type bar',
+        BTN_SELECTOR: '.ntf-type-btn',
+        BTN_CHECK: 'type btn',
+        DATA_ATTR: 'data-type',
+        ARIA_PRESSED: 'aria-pressed',
+        ARIA_TRUE: 'true',
+        EXPECTED_PRESSED: 1,
+    });
+    let typeBarBound = false;
+
+    /** @returns {HTMLElement} */
+    function listSeat() {
+        const seat = sanityKit.mustFind(document, LIST_SELECTOR, LIST_CHECK);
+        console.assert(seat.isConnected, `listSeat: ${LIST_SELECTOR} must be connected to the document`);
+        return seat;
+    }
+
+    /** @returns {HTMLElement} */
+    function typeBar() {
+        const bar = sanityKit.mustFind(document, TYPE_BAR.SELECTOR, TYPE_BAR.CHECK);
+        console.assert(bar.isConnected, `typeBar: ${TYPE_BAR.SELECTOR} must be connected to the document`);
+        return bar;
+    }
+
+    /** @returns {HTMLButtonElement[]} */
+    function typeButtons() {
+        const nodes = [...typeBar().querySelectorAll(TYPE_BAR.BTN_SELECTOR)];
+        if (nodes.length === 0) throw new Error(`type bar: no ${TYPE_BAR.BTN_SELECTOR} seats found`);
+        return nodes.map(node => {
+            if (!(node instanceof HTMLButtonElement)) throw new Error(`type bar: expected <button>, read <${node.tagName}>`);
+            return node;
+        });
+    }
+
+    /** @param {HTMLElement} btn @returns {boolean} */
+    function isSeatPressed(btn) { return btn.getAttribute(TYPE_BAR.ARIA_PRESSED) === TYPE_BAR.ARIA_TRUE; }
+
+    /** @param {HTMLButtonElement} btn @returns {TypeFilter} */
+    function seatType(btn) {
+        console.assert(btn instanceof HTMLButtonElement, 'seatType: expects an HTMLButtonElement');
+        const raw = btn.dataset.type;
+        if (raw === undefined) throw new Error(`type bar: seat is missing ${TYPE_BAR.DATA_ATTR} — every ${TYPE_BAR.BTN_SELECTOR} names its kind or ""`);
+        if (isTypeFilter(raw)) return raw;
+        throw new Error(`type bar: unknown ${TYPE_BAR.DATA_ATTR} "${raw}" — must be a closed Kind or ""`);
+    }
+
+    /** @param {TypeFilter} type @returns {HTMLButtonElement} */
+    function typeBtn(type) {
+        assertTypeValue(type, 'typeBtn');
+        const el = sanityKit.mustFind(typeBar(), `${TYPE_BAR.BTN_SELECTOR}[${TYPE_BAR.DATA_ATTR}="${type}"]`, TYPE_BAR.BTN_CHECK);
+        if (!(el instanceof HTMLButtonElement)) throw new Error(`type btn: expected <button>, read <${el.tagName}>`);
+        console.assert(el.isConnected, 'typeBtn: button must be connected to the document');
+        return el;
+    }
+
+    /** @param {HTMLButtonElement} btn @param {boolean} disabled */
+    function syncTypeSeat(btn, disabled) {
+        console.assert(btn instanceof HTMLButtonElement && typeof disabled === 'boolean', 'syncTypeSeat: expects button and boolean disabled');
+        btn.setAttribute(TYPE_BAR.ARIA_PRESSED, String(seatType(btn) === selectedType));
+        btn.disabled = disabled;
+    }
+
+    function syncTypeBar() {
+        assertTypeValue(selectedType, 'syncTypeBar');
+        const btns = typeButtons();
+        const disabled = items.length === 0 && selectedType === ALL_TYPES;
+        for (const btn of btns) syncTypeSeat(btn, disabled);
+        const pressedCount = btns.filter(isSeatPressed).length;
+        console.assert(pressedCount === TYPE_BAR.EXPECTED_PRESSED,
+            `syncTypeBar: expected ${TYPE_BAR.EXPECTED_PRESSED} pressed seat, got ${pressedCount}`);
+    }
+
+    /** @param {MouseEvent} e */
+    function onTypeBarClick(e) {
+        console.assert(e instanceof Event, 'onTypeBarClick: expects a DOM Event');
+        const hit = e.target instanceof Element ? e.target.closest(TYPE_BAR.BTN_SELECTOR) : null;
+        if (hit === null) return;
+        if (!(hit instanceof HTMLButtonElement)) throw new Error(`type bar: clicked seat is <${hit.tagName}>, expected <button>`);
+        if (hit.disabled) return;
+        applyType(seatType(hit));
+    }
+
+    function bindTypeBar() {
+        if (typeBarBound) throw new Error('bindTypeBar: must bind exactly once');
+        typeBarBound = true;
+        typeBar().addEventListener('click', onTypeBarClick);
+        syncTypeBar();
+    }
+
+    bindTypeBar();
+
+    // FETCH_LIMIT owns the cap — the tooltip must never hardcode it
+    const FILTER_TOOLTIP = `Searches loaded notifications — newest ${FETCH_LIMIT} per instance.
 Multiple words: every word must match somewhere.
 Press / to focus · Esc to clear`;
+
+    function bindFilter() {
+        const input = filterInput();
+        input.title = FILTER_TOOLTIP;
         input.addEventListener('input', () => { applyQuery(input.value); trimFilter(input); });
         input.addEventListener('keydown', onFilterKey);
-        $('filter-x').addEventListener('click', clearFilter);
-        $('filter-status').addEventListener('click', onStatusClick);
+        filterXBtn().addEventListener('click', onFilterXClick);
+        sanityKit.mustFind(document, FILTER_STATUS_SELECTOR, FILTER_STATUS_LABEL).addEventListener('click', onStatusClick);
         document.addEventListener('keydown', onGlobalKey);
         window.addEventListener('popstate', syncFilterFromUrl);
     }
 
-    const onStatusClick = e => {
-        if (e.target.closest('.filter-clear')) clearFilter();
-    };
+    /** @param {MouseEvent} e */
+    function onStatusClick(e) {
+        console.assert(e instanceof Event, 'onStatusClick: expects a DOM Event');
+        if (e.target instanceof Element && e.target.closest(`.${FILTER_CLEAR_CLASS}`) !== null) clearFilter();
+    }
 
+    /** @param {boolean} wasActive @param {boolean} isActive @param {ListTransition} transition @returns {boolean} */
+    function shouldFadeOnClear(wasActive, isActive, transition) {
+        console.assert(typeof wasActive === 'boolean' && typeof isActive === 'boolean', 'shouldFadeOnClear: expects boolean activity flags');
+        switch (transition) {
+            case TRANSITION.FADE_ON_CLEAR: return wasActive && !isActive;
+            case TRANSITION.INSTANT: return false;
+        }
+        return unhandledTransition(transition);
+    }
+
+    /** @param {{ wasActive: boolean, isActive: boolean, transition: ListTransition }} change */
+    function commitFilterTransition({ wasActive, isActive, transition }) {
+        console.assert(typeof wasActive === 'boolean' && typeof isActive === 'boolean', 'commitFilterTransition: expects boolean activity flags');
+        writeFilterState(query, selectedType);
+        if (!wasActive && isActive) scrollTop();
+        listSeat().classList.toggle(LIST_FADE_CLASS, shouldFadeOnClear(wasActive, isActive, transition));
+        render();
+    }
+
+    /** @param {string} q */
     function applyQuery(q) {
         console.assert(typeof q === 'string', 'applyQuery: raw input string — "" is filter off');
         if (q === query) return;
-        const was = queryTokens(query).length > 0, now = queryTokens(q).length > 0;
+        const wasActive = isFilterActive(queryTokens(query), selectedType);
         query = q;
-        writeFilterState(q);
-        if (!was && now) scrollTop();
-        $('list').classList.toggle('fade-in', was && !now);
-        render();
+        commitFilterTransition({ wasActive, isActive: isFilterActive(queryTokens(q), selectedType), transition: TRANSITION.FADE_ON_CLEAR });
+    }
+
+    /** @param {TypeFilter} next */
+    function applyType(next) {
+        assertTypeValue(next, 'applyType');
+        if (next === selectedType) return;
+        const tokens = queryTokens(query);
+        const wasActive = isFilterActive(tokens, selectedType);
+        adoptType(next);
+        commitFilterTransition({ wasActive, isActive: isFilterActive(tokens, next), transition: TRANSITION.INSTANT });
     }
 
     function trimFilter(input) {
         input.closest('.filter-wrap').classList.toggle('armed', input.value !== '');
+    }
+
+    /** @returns {HTMLElement} */
+    function filterXBtn() { return sanityKit.mustFind(extRow(), FILTER_X_SELECTOR, FILTER_X_LABEL); }
+
+    function resetFilterInput() {
+        const input = filterInput();
+        const x = filterXBtn();
+        input.value = '';
+        trimFilter(input);
+        if (document.activeElement === x) x.blur();
+        console.assert(input.value === '', 'resetFilterInput: input must be empty after reset');
+    }
+
+    /** @returns {boolean} */
+    function canFocusFilterInput() {
+        const mode = sanityKit.mode();
+        switch (mode) {
+            case DESKTOP: return true;
+            case PHONE: return headerKit.isOpen(extRow());
+        }
+        return unhandledMode(mode);
     }
 
     function onFilterKey(e) {
@@ -591,15 +1136,38 @@ Press / to focus · Esc to clear`;
     }
 
     const clearQuery = () => {
-        const input = $('filter-input');
-        input.value = '';
+        resetFilterInput();
         applyQuery('');
-        trimFilter(input);
     };
 
-    function clearFilter() {
+    function onFilterXClick() {
         clearQuery();
-        $('filter-input').focus();
+        console.assert(query === '', 'onFilterXClick: query must be cleared');
+        filterInput().focus();
+    }
+
+    /** @param {boolean} hadQuery */
+    function focusAfterClear(hadQuery) {
+        console.assert(typeof hadQuery === 'boolean', 'focusAfterClear: expects boolean hadQuery');
+        if (hadQuery && canFocusFilterInput()) filterInput().focus();
+        else typeBtn(ALL_TYPES).focus();
+    }
+
+    function showInAll() {
+        applyType(ALL_TYPES);
+        console.assert(selectedType === ALL_TYPES, 'showInAll: selectedType must be ALL_TYPES');
+        typeBtn(ALL_TYPES).focus();
+    }
+
+    function clearFilter() {
+        const tokens = queryTokens(query);
+        const hadQuery = tokens.length > 0;
+        const wasActive = isFilterActive(tokens, selectedType);
+        query = '';
+        resetFilterInput();
+        adoptType(ALL_TYPES);
+        commitFilterTransition({ wasActive, isActive: false, transition: TRANSITION.FADE_ON_CLEAR });
+        focusAfterClear(hadQuery);
     }
 
     // MARK: filter keyboard shortcut
@@ -657,14 +1225,25 @@ Press / to focus · Esc to clear`;
         if (q) openRow();
     }
 
+    /** @param {TypeFilter} type */
+    function adoptType(type) {
+        assertTypeValue(type, 'adoptType');
+        selectedType = type;
+        syncTypeBar();
+        console.assert(selectedType === type, 'adoptType: selectedType must match adopted value');
+    }
+
     function seedFilterFromUrl() {
-        adoptQuery(readFilterState(location).q);
+        const { q, type } = readFilterState(location);
+        adoptQuery(q);
+        adoptType(type);
     }
 
     function syncFilterFromUrl() {
-        const q = readFilterState(location).q;
-        if (q === query) return;
+        const { q, type } = readFilterState(location);
+        if (q === query && type === selectedType) return;
         adoptQuery(q);
+        adoptType(type);
         render();
     }
 
@@ -1111,8 +1690,6 @@ Press / to focus · Esc to clear`;
     const PLACEHOLDER_SHEET = 'placeholder.css';
     const RAIL_SCRIPT = 'header.js';
     const SWITCH_SCRIPT = 'viewswitch.js';
-    const PHONE = 'phone';
-    const DESKTOP = 'desktop';
     const DOCKED_CLAIM = 'docked under the rail, its seat hidden';
     const SUMMONED_CLAIM = 'summoned and closed at rest';
 
@@ -1473,7 +2050,7 @@ Press / to focus · Esc to clear`;
             `rail: the rail's pose follows its one number — stacked ${isStacked} at ${window.innerWidth}px (STACK_BP ${headerKit.STACK_BP})`);
     }
 
-    /** the never arm every exhaustive mode switch falls to — a third width is a compiler-visible hole, not a silent pose @param {never} mode */
+    /** the never arm every exhaustive mode switch falls to — a third width is a compiler-visible hole, not a silent pose @param {never} mode @returns {never} */
     function unhandledMode(mode) { throw new Error(`rail: no branch for this width — ${JSON.stringify(mode)}`); }
 
     /** @param {HTMLElement} rail @param {HTMLElement} centre @param {boolean} isStacked @returns {string} */
@@ -1729,8 +2306,7 @@ Press / to focus · Esc to clear`;
 
     // MARK: the sheet's focus return — a close lands focus on the seat, never on the page
     const ESCAPE_KEY = 'Escape';
-    const FILTER_CLEAR = '.filter-clear';
-    const LIST_FADE_CLASS = 'fade-in';
+    const FILTER_CLEAR = `.${FILTER_CLEAR_CLASS}`;
     const SHEET_TRANSITION_SUSPENDED = 'none';
     const FILTER_FIXTURE = {
         kind: 'node_run', node_id: 'n1', success: true, took: 1, ended_at: 1, read: false,
@@ -1741,22 +2317,32 @@ Press / to focus · Esc to clear`;
     // the door's clock advances timers, never a css transition — the probe reads the sheet's settled pose
     /** @param {HTMLElement} row @param {() => void} probe */
     function withSheetTransitionSuspended(row, probe) {
-        const live = row.style.transition;
+        console.assert(row instanceof HTMLElement && typeof probe === 'function', 'withSheetTransitionSuspended: expects row element and probe callback');
+        const clear = filterXBtn();
+        const liveRow = row.style.transition, liveClear = clear.style.transition;
         row.style.transition = SHEET_TRANSITION_SUSPENDED;
-        try { probe(); } finally { row.style.transition = live; }
+        clear.style.transition = SHEET_TRANSITION_SUSPENDED;
+        try { probe(); } finally { row.style.transition = liveRow; clear.style.transition = liveClear; }
     }
 
-    /** @param {HTMLElement} row @returns {HTMLElement} */
-    function clearSeatOf(row) { return sanityKit.mustFind(row, FILTER_CLEAR, DECK_CHECK); }
+    /** @param {string} val */
+    function syncInputValue(val) {
+        console.assert(typeof val === 'string', 'syncInputValue: expects a string value');
+        const input = filterInput();
+        input.value = val;
+        trimFilter(input);
+        console.assert(input.value === val, 'syncInputValue: input value must match synced string');
+    }
 
     /** @param {HTMLElement} target */
     function pressEscapeOn(target) { target.dispatchEvent(new KeyboardEvent(KEYDOWN_EVENT, { key: ESCAPE_KEY, bubbles: true, cancelable: true })); }
 
     function paintFilterFixture() {
         console.assert(FILTER_FIXTURE.title.includes(FILTER_FIXTURE_QUERY),
-            'deck: the fixture answers its own query — the sheet paints no .filter-clear for an unmatched filter');
+            'deck: the fixture answers its own query — the sheet paints an armed #filter-x');
         items = [{ ...FILTER_FIXTURE }];
         query = FILTER_FIXTURE_QUERY;
+        syncInputValue(FILTER_FIXTURE_QUERY);
         render();
     }
 
@@ -1764,16 +2350,20 @@ Press / to focus · Esc to clear`;
         const row = extRow(), seat = extSeat();
         console.assert(!headerKit.isOpen(row),
             'deck: the focus probe starts from a closed sheet — an open one turns setOpen(true) into a no-op and the claim vacuous');
-        const saved = { items, query };
+        const saved = { items, query, selectedType };
         withSheetTransitionSuspended(row, () => {
             try { assertFocusPerPose(row, seat); } finally { restoreDeck(saved); }
         });
         console.log('OK: checkSheetFocusReturn');
     }
 
-    /** @param {{ items: object[], query: string }} saved */
+    /** @param {{ items: object[], query: string, selectedType: TypeFilter }} saved */
     function restoreDeck(saved) {
-        items = saved.items; query = saved.query;
+        assertTypeValue(saved.selectedType, 'restoreDeck');
+        clearPendingAnnounce();
+        ({ items, query, selectedType } = saved);
+        syncInputValue(saved.query);
+        syncTypeBar();
         render();
         clearListFade();
         closeRow();
@@ -1797,10 +2387,10 @@ Press / to focus · Esc to clear`;
     function escapeFromClearSeat(row) {
         paintFilterFixture();
         headerKit.setOpen(row, true);
-        const clear = clearSeatOf(row);
+        const clear = filterXBtn();
         clear.focus();
         console.assert(document.activeElement === clear,
-            'deck: .filter-clear holds focus in the open sheet — the probe is focusable, so the claim below proves something');
+            'deck: #filter-x holds focus in the open sheet — the probe is focusable, so the claim below proves something');
         pressEscapeOn(clear);
     }
 
@@ -1818,6 +2408,713 @@ Press / to focus · Esc to clear`;
             'deck: the docked pose hides the seat and leaves no focus inside the closed sheet');
     }
 
+    // MARK: type filter sanity
+    const TYPE_FIXTURE_INSTANCE = '/tmp/demo';
+    const FIXTURE_IDS = Object.freeze({ IDEA: 't1', WORKFLOW: 't2', FOLLOW_UP: 't3', GRAPH: 't4', UNKNOWN: 't5' });
+    const UNKNOWN_WIRE_KIND = 'future_kind';
+    const INVALID_TYPE_BOGUS = 'bogus';
+    const INVALID_TYPE_PROTO = '__proto__';
+    const TYPE_BAR_ROLE = 'group';
+    const ROLE_ATTR = 'role';
+    const ARIA_LABEL_ATTR = 'aria-label';
+    const ARIA_HIDDEN_ATTR = 'aria-hidden';
+    const SVG_WIDTH_ATTR = 'width';
+    const SVG_HEIGHT_ATTR = 'height';
+    const TYPE_BTN_SIZE = 'sm';
+    const ALL_TYPES_LABEL = 'All';
+    const ARIA_SELECTED = 'aria-selected';
+    const NOTIF_ROW_SELECTOR = '.notif';
+    const TEMPLATE_TAG = 'template';
+    const SVG_TAG = 'svg';
+    const BTN_TAG = 'button';
+    const BTN_TYPE = 'button';
+    const BTN_CLASS = 'btn';
+    const VISIBLE_CLASS = 'visible';
+    const VISIBILITY_VISIBLE = 'visible';
+    const FULL_OPACITY = '1';
+    const FLEX_WRAP_VALUE = 'wrap';
+    const AFTER_PSEUDO = '::after';
+    const BOTH_SIDES_FACTOR = 2;
+    const DESKTOP_SM_BTN_PX = 28;
+    const PHONE_TYPE_GAP_PX = 12;
+    const SINGLE_MATCH_COUNT = 1;
+    const DUAL_MATCH_COUNT = 2;
+    const ZERO_COUNT = 0;
+    const TYPE_QUERY_DEPLOY = 'deploy';
+    const TYPE_QUERY_FIX = 'fix';
+    const TYPE_QUERY_MISS = 'z';
+    const TYPE_QUERY_BUILD = 'build';
+    const TYPE_QUERY_BLANK = '   ';
+    const HOSTILE_QUERY = '<img/onerror=1>';
+    const ESCAPED_HOSTILE_QUERY = '&lt;img/onerror=1&gt;';
+    const DOUBLE_ESCAPED_FRAGMENT = '&amp;lt;';
+    const RAW_HOSTILE_FRAGMENT = '<img/onerror';
+    const EXPECTED_STATUS_SUMMARY = 'Showing 1 of 4';
+    const EXPECTED_STATUS_UNREAD = '1 unread hidden';
+    const EXPECTED_UNREAD_HINT = '1 unread hidden by this filter.';
+    const EXPECTED_ONE_IDEA_ANNOUNCE = 'Showing 1 idea notification';
+    const TEST_URL_ORIGIN = 'http://x/';
+    const PHONE_HIT_FLOOR_PX = 44;
+    const HIT_BLEED_TOLERANCE_PX = 0.5;
+    const SVG_GEO_ATTRS = ['d', 'points', 'cx', 'cy', 'r'];
+    const TYPE_BTN_FACE_RULE = /\.ntf-type-btn\b|\.ntf-types\s+button\b/;
+    /** @type {Set<Kind>} */ const WORKFLOW_ONLY_KINDS = new Set([KIND.WORKFLOW, KIND.SESSION_RUN]);
+
+    function makeTypeFixture() {
+        const base = { instance_path: TYPE_FIXTURE_INSTANCE, success: true, ended_at: Date.now() };
+        return [
+            { ...base, id: FIXTURE_IDS.IDEA, kind: KIND.IDEA_DONE, title: 'ship idea', read: false },
+            { ...base, id: FIXTURE_IDS.WORKFLOW, kind: KIND.WORKFLOW, title: 'deploy release', read: false },
+            { ...base, id: FIXTURE_IDS.FOLLOW_UP, kind: KIND.SESSION_RUN, title: 'deploy follow-up', read: true },
+            { ...base, id: FIXTURE_IDS.GRAPH, kind: KIND.NODE_RUN, title: 'build graph', read: true },
+        ];
+    }
+
+    function makeUnknownKindRow() {
+        return { id: FIXTURE_IDS.UNKNOWN, kind: UNKNOWN_WIRE_KIND, title: 'x', instance_path: TYPE_FIXTURE_INSTANCE, success: true, ended_at: Date.now(), read: true };
+    }
+
+    /** @returns {number} */
+    function rowCount() { return listSeat().querySelectorAll(NOTIF_ROW_SELECTOR).length; }
+
+    /** @param {() => void} fn @returns {boolean} */
+    function threw(fn) {
+        console.assert(typeof fn === 'function', 'threw: expects a callback function');
+        try {
+            fn();
+            return false;
+        } catch {
+            return true;
+        }
+    }
+
+    /** @param {HTMLElement} el @returns {string} */
+    function seatText(el) {
+        console.assert(el instanceof HTMLElement, 'seatText: expects an HTMLElement');
+        if (el.textContent === null) throw new Error('type bar: seat textContent is null');
+        return el.textContent.trim();
+    }
+
+    /** @param {{ items: object[], query: string, selectedType: TypeFilter, href: string }} saved */
+    function restoreSavedDeck(saved) {
+        history.replaceState(null, '', saved.href);
+        restoreDeck(saved);
+    }
+
+    /** @param {() => void} body */
+    function withSavedDeck(body) {
+        console.assert(typeof body === 'function', 'withSavedDeck: expects callback function');
+        const saved = { items, query, selectedType, href: location.href };
+        try { body(); } finally { restoreSavedDeck(saved); }
+    }
+
+    function checkTypePredicates() {
+        assertTypeValidation();
+        assertTypeFailLoud();
+        assertFilterScopeTruthTable();
+        assertWhitespaceQueryCanonical();
+        assertKindBucketsPartition();
+        assertTypeAndQueryCompose();
+        console.log('OK: type predicates');
+    }
+
+    function assertFilterScopeTruthTable() {
+        console.assert(filterScope([], ALL_TYPES).kind === SCOPE.NONE && filterScope([], KIND.WORKFLOW).kind === SCOPE.TYPE,
+            'type predicates: filterScope resolves none and type arms');
+        console.assert(filterScope([TYPE_QUERY_FIX], ALL_TYPES).kind === SCOPE.QUERY && filterScope([TYPE_QUERY_FIX], KIND.WORKFLOW).kind === SCOPE.BOTH,
+            'type predicates: filterScope resolves query and both arms');
+    }
+
+    function assertWhitespaceQueryCanonical() {
+        const blank = queryTokens(TYPE_QUERY_BLANK);
+        console.assert(blank.length === ZERO_COUNT && filterScope(blank, KIND.IDEA_DONE).kind === SCOPE.TYPE,
+            'type predicates: whitespace query canonicalizes to empty tokens and SCOPE.TYPE');
+        console.assert(visibleItems(makeTypeFixture(), blank, KIND.IDEA_DONE).length === SINGLE_MATCH_COUNT,
+            'type predicates: visibleItems ignores blank query tokens');
+    }
+
+    function assertTypeValidation() {
+        console.assert(normalizeType(KIND.IDEA_DONE) === KIND.IDEA_DONE && normalizeType(INVALID_TYPE_PROTO) === ALL_TYPES && normalizeType(INVALID_TYPE_BOGUS) === ALL_TYPES,
+            'type predicates: normalizeType accepts closed KINDS only');
+        console.assert(kindKey({ kind: UNKNOWN_WIRE_KIND }) === DEFAULT_KIND && typeLabel(KIND.SESSION_RUN) === KINDS.session_run.filterLabel,
+            'type predicates: unknown kind falls back to node_run and typeLabel reads KINDS');
+    }
+
+    function assertTypeFailLoud() {
+        const bad = /** @type {any} */ (INVALID_TYPE_BOGUS);
+        const empty = /** @type {any} */ (ALL_TYPES);
+        console.assert(threw(() => applyType(bad)) && threw(() => adoptType(bad)),
+            'type fail-loud: internal setters throw on non-Kind values instead of silently recovering');
+        console.assert(threw(() => typeNoun(empty)) && threw(() => typeLabel(bad)) && threw(() => typeUrlParam(bad)) && threw(() => matchesType(makeUnknownKindRow(), bad)),
+            'type fail-loud: exhaustive Kind and TypeFilter switches throw on invalid values');
+        console.assert(threw(() => noMatchHtml([], ALL_TYPES)) && threw(() => resolveNoMatch(bad)) && threw(() => noMatchAction(bad)) && threw(() => shouldFadeOnClear(true, false, bad)) && threw(() => kindIcons('<circle/>', bad)),
+            'type fail-loud: noMatch, transition, and icon paint switches throw on invalid inputs');
+    }
+
+    function assertKindBucketsPartition() {
+        const list = [...makeTypeFixture(), makeUnknownKindRow()];
+        const counts = allKinds().map(kind => list.filter(n => matchesType(n, kind)).length);
+        console.assert(counts.reduce((a, b) => a + b, ZERO_COUNT) === list.length,
+            'type predicates: 4 kind buckets partition the full list without orphans');
+    }
+
+    function assertTypeAndQueryCompose() {
+        const list = makeTypeFixture();
+        console.assert(visibleItems(list, [TYPE_QUERY_DEPLOY], KIND.WORKFLOW).length === SINGLE_MATCH_COUNT
+            && visibleItems(list, [TYPE_QUERY_DEPLOY], ALL_TYPES).length === DUAL_MATCH_COUNT,
+            'type predicates: visibleItems composes type AND query orthogonally');
+    }
+
+    function checkTypeBarContract() {
+        assertTypeBarMount(typeBar());
+        assertTypeBarSeats(typeButtons());
+        assertTypeBarIconParity();
+        assertSingleBindGuard();
+        console.log('OK: type bar contract');
+    }
+
+    /** @param {string} markup @returns {SVGElement} */
+    function parseSvgMarkup(markup) {
+        console.assert(typeof markup === 'string' && markup.length > 0, 'parseSvgMarkup: expects non-empty SVG markup');
+        const tpl = document.createElement(TEMPLATE_TAG);
+        tpl.innerHTML = markup;
+        const svg = tpl.content.querySelector(SVG_TAG);
+        if (!(svg instanceof SVGElement)) throw new Error('type bar: expected <svg> in KINDS icon markup');
+        return svg;
+    }
+
+    /** @param {Element} el @returns {string} */
+    function svgShapeKey(el) {
+        console.assert(el instanceof Element, 'svgShapeKey: expects a DOM Element');
+        const attrs = SVG_GEO_ATTRS.filter(a => el.hasAttribute(a)).map(a => `${a}=${el.getAttribute(a)}`);
+        return `${el.tagName.toLowerCase()}:${attrs.join(',')}`;
+    }
+
+    /** @param {SVGElement} svg @returns {string} */
+    function svgGeoSignature(svg) {
+        console.assert(svg instanceof SVGElement && svg.children.length > 0, 'svgGeoSignature: expects non-empty <svg>');
+        return [...svg.children].map(svgShapeKey).join('|');
+    }
+
+    /** @param {Kind} kind */
+    function assertKindIconParity(kind) {
+        const btnSvg = typeBtn(kind).querySelector(SVG_TAG);
+        const meta = kindEntry(kind);
+        const rowSvg = parseSvgMarkup(meta.icon), emptySvg = parseSvgMarkup(meta.emptyIcon);
+        console.assert(btnSvg instanceof SVGElement && btnSvg.getAttribute(ARIA_HIDDEN_ATTR) === TYPE_BAR.ARIA_TRUE && rowSvg.getAttribute(ARIA_HIDDEN_ATTR) === TYPE_BAR.ARIA_TRUE,
+            `type bar: ${kind} button and row icons carry aria-hidden="true"`);
+        console.assert(btnSvg instanceof SVGElement && svgGeoSignature(btnSvg) === svgGeoSignature(rowSvg) && svgGeoSignature(rowSvg) === svgGeoSignature(emptySvg),
+            `type bar: ${kind} SVG geometry matches across button, row, and empty state`);
+        console.assert(!emptySvg.hasAttribute(SVG_WIDTH_ATTR) && !emptySvg.hasAttribute(SVG_HEIGHT_ATTR), `type bar: ${kind} emptyIcon omits fixed dimensions`);
+    }
+
+    function assertTypeBarIconParity() {
+        allKinds().forEach(assertKindIconParity);
+    }
+
+    function assertSingleBindGuard() {
+        console.assert(typeBarBound && threw(bindTypeBar), 'type bar: bindTypeBar runs once and throws on re-bind');
+    }
+
+    /** @param {HTMLElement} bar */
+    function assertTypeBarMount(bar) {
+        console.assert(bar instanceof HTMLElement, 'assertTypeBarMount: expects bar HTMLElement');
+        console.assert(!extRow().contains(bar) && !listSeat().contains(bar),
+            'type bar: mounted outside #ntf-ext and #list');
+        const label = bar.getAttribute(ARIA_LABEL_ATTR);
+        console.assert(bar.getAttribute(ROLE_ATTR) === TYPE_BAR_ROLE && label !== null && label.length > 0,
+            'type bar: wears role="group" and aria-label');
+    }
+
+    /** @param {HTMLButtonElement[]} btns */
+    function assertTypeBarSeats(btns) {
+        console.assert(Array.isArray(btns) && btns.length > 0, 'assertTypeBarSeats: expects non-empty buttons array');
+        const typed = btns.map(seatType).filter(isKind);
+        console.assert(typed.length === allKinds().length && new Set(typed).size === typed.length,
+            'type bar: non-empty data-type seats match KINDS 1-to-1');
+        console.assert(btns.every(b => b.dataset.size === TYPE_BTN_SIZE && b.hasAttribute(TYPE_BAR.ARIA_PRESSED) && !b.hasAttribute(ARIA_SELECTED)),
+            'type bar: every seat is .btn[data-size="sm"] with aria-pressed');
+        console.assert(seatType(btns[0]) === ALL_TYPES && seatText(btns[0]) === ALL_TYPES_LABEL, 'type bar: first seat is All');
+        console.assert(typed.every(k => seatText(typeBtn(k)) === typeLabel(k)), 'type bar: seat labels match KINDS');
+    }
+
+    function assertTypeSwitchClicks() {
+        assertTypeClickFilters(KIND.IDEA_DONE, 'type flow: clicking Ideas filters to 1 idea row');
+        assertTypeClickFilters(KIND.WORKFLOW, 'type flow: clicking Workflows isolates workflow from session_run');
+        assertTypeClickFilters(KIND.NODE_RUN, 'type flow: clicking Graphs filters to 1 node_run row');
+        assertTypeClickFilters(KIND.SESSION_RUN, 'type flow: clicking Workflows: follow-ups isolates session_run');
+        typeBtn(KIND.SESSION_RUN).click();
+        console.assert(selectedType === KIND.SESSION_RUN, 'type flow: tapping active seat is idempotent');
+    }
+
+    /** @param {Kind} kind @param {string} what */
+    function assertTypeClickFilters(kind, what) {
+        typeBtn(kind).click();
+        console.assert(selectedType === kind && isSeatPressed(typeBtn(kind)) && rowCount() === SINGLE_MATCH_COUNT, what);
+    }
+
+    function assertFilterXKeepsType() {
+        applyType(KIND.WORKFLOW);
+        applyQuery(TYPE_QUERY_DEPLOY);
+        onFilterXClick();
+        console.assert(query === '' && selectedType === KIND.WORKFLOW && isSeatPressed(typeBtn(KIND.WORKFLOW)),
+            'type flow: #filter-x clears query while preserving selectedType');
+    }
+
+    function assertSheetCloseKeepsType() {
+        applyQuery(TYPE_QUERY_DEPLOY);
+        headerKit.setOpen(extRow(), true);
+        extSeat().click();
+        console.assert(query === '' && selectedType === KIND.WORKFLOW,
+            'type flow: closing phone sheet clears query while preserving selectedType');
+    }
+
+    function assertTypeClearBoundaries() {
+        assertFilterXKeepsType();
+        assertSheetCloseKeepsType();
+        clearFilter();
+        console.assert(query === '' && selectedType === ALL_TYPES && !extRow().contains(document.activeElement),
+            'type flow: clearFilter resets both and never traps focus in closed sheet');
+    }
+
+    function assertTypePollPreservesSelection() {
+        items = [...items];
+        render();
+        console.assert(selectedType === KIND.SESSION_RUN && rowCount() === SINGLE_MATCH_COUNT,
+            'type flow: 30s poll re-render preserves selectedType');
+    }
+
+    function assertEmptyDatasetTypeBar() {
+        items = [];
+        adoptType(ALL_TYPES);
+        render();
+        console.assert(typeButtons().every(b => b.disabled), 'type flow: empty dataset disables all 5 seats');
+        typeBtn(KIND.WORKFLOW).click();
+        console.assert(selectedType === ALL_TYPES && getComputedStyle(typeBtn(ALL_TYPES)).opacity === FULL_OPACITY
+            && getComputedStyle(typeBtn(KIND.IDEA_DONE)).opacity !== FULL_OPACITY, 'type flow: pressed All stays opaque, disabled seats ignore clicks');
+        assertEmptyDatasetEscapeHatch();
+    }
+
+    function assertEmptyDatasetEscapeHatch() {
+        adoptType(KIND.IDEA_DONE);
+        render();
+        console.assert(typeButtons().every(b => !b.disabled), 'type flow: empty dataset with active type keeps seats enabled');
+        typeBtn(ALL_TYPES).click();
+        console.assert(selectedType === ALL_TYPES && typeButtons().every(b => b.disabled),
+            'type flow: escaping empty active type to All disables all seats');
+    }
+
+    function assertEscapeKeepsType() {
+        const input = filterInput();
+        applyType(KIND.WORKFLOW);
+        syncInputValue(TYPE_QUERY_DEPLOY);
+        applyQuery(TYPE_QUERY_DEPLOY);
+        onFilterKey({ key: ESCAPE_KEY, target: input, preventDefault() {} });
+        console.assert(query === '' && selectedType === KIND.WORKFLOW, 'type flow: Escape clears query only');
+        assertEmptyEscapeClosesSheet(input);
+    }
+
+    /** @param {HTMLInputElement} input */
+    function assertEmptyEscapeClosesSheet(input) {
+        headerKit.setOpen(extRow(), true);
+        onFilterKey({ key: ESCAPE_KEY, target: input, preventDefault() {} });
+        console.assert(!headerKit.isOpen(extRow()) && selectedType === KIND.WORKFLOW, 'type flow: Escape on empty closes sheet, keeps type');
+    }
+
+    function assertMarkReadKeepsType() {
+        const realBeacon = navigator.sendBeacon;
+        navigator.sendBeacon = () => true;
+        try {
+            applyType(KIND.WORKFLOW);
+            markRead({ kind: KIND.WORKFLOW, ref: FIXTURE_IDS.WORKFLOW, inst: TYPE_FIXTURE_INSTANCE });
+            console.assert(selectedType === KIND.WORKFLOW && rowCount() === SINGLE_MATCH_COUNT && markAllBtn().classList.contains(VISIBLE_CLASS),
+                'type flow: markRead preserves selectedType and #mark-all reflects unread in hidden types');
+        } finally { navigator.sendBeacon = realBeacon; }
+    }
+
+    function runTypeSelectionSteps() {
+        items = makeTypeFixture();
+        render();
+        assertTypeSwitchClicks();
+        assertTypePollPreservesSelection();
+        assertTypeClearBoundaries();
+        assertEscapeKeepsType();
+        assertMarkReadKeepsType();
+        assertEmptyDatasetTypeBar();
+    }
+
+    function checkTypeSelectionFlow() {
+        withSavedDeck(runTypeSelectionSteps);
+        console.log('OK: type selection flow');
+    }
+
+    function assertTypeOnlyShowAllClick() {
+        applyType(KIND.IDEA_DONE);
+        sanityKit.mustFind(listSeat(), FILTER_CLEAR, TYPE_BAR.CHECK).click();
+        console.assert(selectedType === ALL_TYPES && query === '' && document.activeElement === typeBtn(ALL_TYPES),
+            'type actions: clicking Show all clears type and focuses All');
+    }
+
+    function assertCombinedShowInAllClick() {
+        applyType(KIND.IDEA_DONE);
+        applyQuery(TYPE_QUERY_DEPLOY);
+        const btn = sanityKit.mustFind(listSeat(), `.${FILTER_SHOW_ALL_CLASS}`, TYPE_BAR.CHECK);
+        console.assert(seatText(btn) === ACTION_SHOW_IN_ALL, 'type actions: combined empty with other matches offers Show in All');
+        btn.click();
+        console.assert(selectedType === ALL_TYPES && query === TYPE_QUERY_DEPLOY && rowCount() === DUAL_MATCH_COUNT
+            && document.activeElement === typeBtn(ALL_TYPES), 'type actions: Show in All preserves query, surfaces matches, focuses All');
+    }
+
+    function assertCombinedClearFocusMatrix() {
+        applyType(KIND.IDEA_DONE);
+        applyQuery(TYPE_QUERY_MISS);
+        closeRow();
+        sanityKit.mustFind(listSeat(), FILTER_CLEAR, TYPE_BAR.CHECK).click();
+        const wantFocus = canFocusFilterInput() ? filterInput() : typeBtn(ALL_TYPES);
+        console.assert(selectedType === ALL_TYPES && query === '' && document.activeElement === wantFocus,
+            'type actions: Clear filter focuses input when reachable, else falls back to All');
+    }
+
+    function assertWhitespaceClearFocus() {
+        query = TYPE_QUERY_BLANK;
+        adoptType(KIND.IDEA_DONE);
+        clearFilter();
+        console.assert(document.activeElement === typeBtn(ALL_TYPES),
+            'type actions: whitespace-only query clear agrees with SCOPE.TYPE and focuses All');
+    }
+
+    function runTypeZeroMatchActions() {
+        items = makeTypeFixture().filter(n => WORKFLOW_ONLY_KINDS.has(n.kind));
+        render();
+        assertTypeOnlyShowAllClick();
+        assertCombinedShowInAllClick();
+        assertCombinedClearFocusMatrix();
+        assertWhitespaceClearFocus();
+    }
+
+    function checkTypeZeroMatchActions() {
+        withSavedDeck(runTypeZeroMatchActions);
+        console.log('OK: type zero-match actions');
+    }
+
+    function assertStatusPlacementAndStability() {
+        const status = sanityKit.mustFind(document, FILTER_STATUS_SELECTOR, TYPE_BAR.CHECK);
+        console.assert(!extRow().contains(status) && !listSeat().contains(status)
+            && (typeBar().compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+            'type status: #filter-status sits outside #ntf-ext/#list and directly after #type-bar');
+        const y0 = typeBar().getBoundingClientRect().top;
+        typeBtn(KIND.WORKFLOW).click();
+        console.assert(Math.abs(typeBar().getBoundingClientRect().top - y0) <= MEASURE_TOLERANCE_PX,
+            'type status: toggling type causes zero vertical jump on #type-bar');
+    }
+
+    /** @param {HTMLElement} status */
+    function assertPhoneClearHeight(status) {
+        console.assert(sanityKit.mustFind(status, FILTER_CLEAR, TYPE_BAR.CHECK).offsetHeight >= PHONE_HIT_FLOOR_PX,
+            'type status: phone clear button clears 44px touch target');
+    }
+
+    /** @param {HTMLElement} status */
+    function assertStatusClearTarget(status) {
+        const mode = sanityKit.mode();
+        switch (mode) {
+            case DESKTOP: return;
+            case PHONE: return assertPhoneClearHeight(status);
+        }
+        unhandledMode(mode);
+    }
+
+    function assertStatusContentAndTouchTarget() {
+        const status = sanityKit.mustFind(document, FILTER_STATUS_SELECTOR, TYPE_BAR.CHECK);
+        console.assert(!status.hidden && getComputedStyle(status).visibility === VISIBILITY_VISIBLE
+            && status.innerHTML.includes(EXPECTED_STATUS_SUMMARY) && status.innerHTML.includes(EXPECTED_STATUS_UNREAD),
+            'type status: visible with Showing 1 of 4 and 1 unread hidden even when #ntf-ext is closed');
+        assertStatusClearTarget(status);
+        applyQuery(TYPE_QUERY_MISS);
+        console.assert(status.hidden === true, 'type status: hides when zero-match card owns recovery');
+    }
+
+    function checkTypeFilterStatus() {
+        withSavedDeck(() => {
+            items = makeTypeFixture();
+            closeRow();
+            render();
+            assertStatusPlacementAndStability();
+            assertStatusContentAndTouchTarget();
+        });
+        console.log('OK: type filter status');
+    }
+
+    function runTypeZeroMatchAndAnnounce() {
+        items = makeTypeFixture().filter(n => WORKFLOW_ONLY_KINDS.has(n.kind));
+        assertTypeOnlyEmptyCopy();
+        assertCrossTypeHints();
+        assertHostileQueryEscapes();
+        assertUnreadAndCapHints();
+        assertAnnounceWording();
+        assertLiveAnnounceDom();
+    }
+
+    function checkTypeZeroMatchAndAnnounce() {
+        withSavedDeck(runTypeZeroMatchAndAnnounce);
+        console.log('OK: type zero-match and announce');
+    }
+
+    function assertTypeOnlyEmptyCopy() {
+        const html = noMatchHtml([], KIND.IDEA_DONE);
+        console.assert(html.includes('No idea notifications') && html.includes(ACTION_SHOW_ALL) && !html.includes(QUERY_HINT_LEAD),
+            'type empty: type-only zero match uses calm copy and Show all');
+    }
+
+    function assertCrossTypeHints() {
+        const two = noMatchHtml([TYPE_QUERY_DEPLOY], KIND.IDEA_DONE);
+        console.assert(two.includes('2 matches in other types.') && two.includes(ACTION_SHOW_IN_ALL), 'type empty: plural cross-type hint offers Show in All');
+        const saved = items;
+        console.assert(saved.length >= DUAL_MATCH_COUNT, 'assertCrossTypeHints: expects at least 2 workflow fixtures');
+        items = [saved[0]];
+        const one = noMatchHtml([TYPE_QUERY_DEPLOY], KIND.IDEA_DONE);
+        items = saved;
+        console.assert(one.includes('1 match in other types.') && one.includes(ACTION_SHOW_IN_ALL), 'type empty: singular cross-type hint offers Show in All');
+    }
+
+    function assertHostileQueryEscapes() {
+        const xss = noMatchHtml([HOSTILE_QUERY], KIND.WORKFLOW);
+        console.assert(xss.includes(ESCAPED_HOSTILE_QUERY) && !xss.includes(RAW_HOSTILE_FRAGMENT) && !xss.includes(DOUBLE_ESCAPED_FRAGMENT),
+            'type empty: hostile query is escaped once without double-escaping');
+    }
+
+    function assertCapHints() {
+        const typeOnly = noMatchHtml([], KIND.IDEA_DONE);
+        const both = noMatchHtml([TYPE_QUERY_MISS], KIND.IDEA_DONE);
+        console.assert(typeOnly.includes(CAP_HINT_TYPE_ONLY) && !typeOnly.includes(CAP_HINT_SEARCH),
+            'type empty: type-only cap hint omits search wording');
+        console.assert(both.includes(CAP_HINT_SEARCH),
+            'type empty: combined cap hint includes search wording');
+    }
+
+    function assertUnreadAndCapHints() {
+        console.assert(noMatchHtml([], KIND.IDEA_DONE).includes(EXPECTED_UNREAD_HINT),
+            'type empty: includes hidden unread hint');
+        const savedCap = fetchCapReached;
+        fetchCapReached = true;
+        try { assertCapHints(); } finally { fetchCapReached = savedCap; }
+    }
+
+    function assertAnnounceWording() {
+        console.assert(announceText(ZERO_COUNT, [], ALL_TYPES) === ''
+            && announceText(SINGLE_MATCH_COUNT, [], KIND.IDEA_DONE) === EXPECTED_ONE_IDEA_ANNOUNCE
+            && announceText(ZERO_COUNT, [TYPE_QUERY_MISS], KIND.WORKFLOW) === `No workflow results for “${TYPE_QUERY_MISS}”`,
+            'type announce: covers idle, type-only, and combined states');
+    }
+
+    function assertLiveAnnounceDom() {
+        announce([makeTypeFixture()[0]], [], KIND.IDEA_DONE);
+        console.assert(sanityKit.mustFind(document, FILTER_LIVE_SELECTOR, TYPE_BAR.CHECK).textContent === EXPECTED_ONE_IDEA_ANNOUNCE, 'type announce: writes #filter-live');
+        announceFilter([], []);
+        const first = announceTimer;
+        announceFilter([], []);
+        console.assert(first !== NO_TIMER && announceTimer !== first, 'type announce: debounces by replacing prior timer');
+        clearPendingAnnounce();
+        console.assert(announceTimer === NO_TIMER, 'type announce: clearPendingAnnounce resets timer');
+    }
+
+    function runTypeUrlStateChecks() {
+        assertReadFilterStateValidates();
+        assertWriteFilterStateRoundTrip();
+        assertWriteFilterStateDeletesAll();
+        assertHistoryNotPolluted();
+        assertTypeSeedOpensNoSheet();
+        assertPopstateRoundTrip();
+    }
+
+    function checkTypeUrlState() {
+        withSavedDeck(runTypeUrlStateChecks);
+        console.log('OK: type url state');
+    }
+
+    /** @param {Record<string, string>} entries @returns {string} */
+    function queryString(entries) { return `?${new URLSearchParams(entries)}`; }
+
+    function assertReadFilterStateValidates() {
+        const validUrl = new URL(queryString({ [URL_PARAM.TYPE]: KIND.SESSION_RUN }), TEST_URL_ORIGIN);
+        const bogusUrl = new URL(queryString({ [URL_PARAM.TYPE]: INVALID_TYPE_BOGUS }), TEST_URL_ORIGIN);
+        console.assert(
+            readFilterState(validUrl).type === KIND.SESSION_RUN
+            && readFilterState(bogusUrl).type === ALL_TYPES,
+            'type url: readFilterState validates against KINDS');
+    }
+
+    function assertWriteFilterStateRoundTrip() {
+        history.replaceState(null, '', queryString({ [URL_PARAM.INSTANCE]: TYPE_FIXTURE_INSTANCE }));
+        writeFilterState(TYPE_QUERY_FIX, KIND.WORKFLOW);
+        const params = new URLSearchParams(location.search);
+        console.assert(
+            params.get(URL_PARAM.INSTANCE) === TYPE_FIXTURE_INSTANCE
+            && params.get(URL_PARAM.TYPE) === KIND.WORKFLOW
+            && params.get(URL_PARAM.QUERY) === TYPE_QUERY_FIX,
+            'type url: writeFilterState preserves ?instance= and writes both params');
+    }
+
+    function assertWriteFilterStateDeletesAll() {
+        writeFilterState('', ALL_TYPES);
+        const params = new URLSearchParams(location.search);
+        console.assert(!params.has(URL_PARAM.TYPE) && !params.has(URL_PARAM.QUERY)
+            && params.get(URL_PARAM.INSTANCE) === TYPE_FIXTURE_INSTANCE,
+            'type url: All deletes ?type= cleanly while preserving ?instance=');
+    }
+
+    function assertHistoryNotPolluted() {
+        items = makeTypeFixture();
+        render();
+        const before = history.length;
+        typeBtn(KIND.WORKFLOW).click();
+        typeBtn(ALL_TYPES).click();
+        console.assert(history.length === before, 'type url: clicking type chips never pushes history entries');
+    }
+
+    function assertTypeSeedOpensNoSheet() {
+        history.replaceState(null, '', queryString({ [URL_PARAM.INSTANCE]: TYPE_FIXTURE_INSTANCE, [URL_PARAM.TYPE]: KIND.IDEA_DONE }));
+        closeRow();
+        seedFilterFromUrl();
+        console.assert(selectedType === KIND.IDEA_DONE && !headerKit.isOpen(extRow()),
+            'type url: seeding ?type= never auto-opens phone search sheet');
+    }
+
+    function assertPopstateRoundTrip() {
+        history.replaceState(null, '', queryString({ [URL_PARAM.INSTANCE]: TYPE_FIXTURE_INSTANCE, [URL_PARAM.TYPE]: KIND.NODE_RUN, [URL_PARAM.QUERY]: TYPE_QUERY_BUILD }));
+        syncFilterFromUrl();
+        console.assert(selectedType === KIND.NODE_RUN && query === TYPE_QUERY_BUILD
+            && isSeatPressed(typeBtn(KIND.NODE_RUN)),
+            'type url: popstate sync adopts both type and query');
+        assertPopstateClearsQuery();
+    }
+
+    function assertPopstateClearsQuery() {
+        closeRow();
+        history.replaceState(null, '', queryString({ [URL_PARAM.INSTANCE]: TYPE_FIXTURE_INSTANCE, [URL_PARAM.TYPE]: KIND.IDEA_DONE }));
+        syncFilterFromUrl();
+        console.assert(selectedType === KIND.IDEA_DONE && query === '' && !headerKit.isOpen(extRow()),
+            'type url: popstate sync clears query and keeps sheet closed for type-only URL');
+    }
+
+    /** @param {HTMLElement} seat @returns {HTMLButtonElement} */
+    function makeBareTypeBtn(seat) {
+        console.assert(seat instanceof HTMLElement, 'makeBareTypeBtn: expects seat HTMLElement');
+        const kit = Object.assign(document.createElement(BTN_TAG), { type: BTN_TYPE, className: BTN_CLASS });
+        kit.dataset.size = TYPE_BTN_SIZE;
+        if (isSeatPressed(seat)) kit.setAttribute(TYPE_BAR.ARIA_PRESSED, TYPE_BAR.ARIA_TRUE);
+        return kit;
+    }
+
+    /** @param {HTMLElement} seat @param {string[]} props @returns {string[]} */
+    function driftBesideTypeBtn(seat, props) {
+        console.assert(seat.isConnected && props.length > 0, 'driftBesideTypeBtn: expects connected seat and non-empty props');
+        const kit = makeBareTypeBtn(seat);
+        seat.after(kit);
+        try {
+            const a = getComputedStyle(seat);
+            const b = getComputedStyle(kit);
+            return props.filter(p => a.getPropertyValue(p) !== b.getPropertyValue(p));
+        } finally { kit.remove(); }
+    }
+
+    function assertNoTypeBarCssFaceRules() {
+        const rules = pageStyleRules();
+        if (rules === null) { console.log('SKIP: type bar CSSOM scan — engine refuses cssRules (file://)'); return; }
+        const offenders = rules
+            .filter(r => TYPE_BTN_FACE_RULE.test(r.selectorText))
+            .filter(r => sanityKit.faceProps(r).length > 0);
+        console.assert(offenders.length === 0,
+            `type face: ${PAGE_SHEET} must declare zero face properties on .ntf-type-btn (${offenders.map(r => r.selectorText).join(', ')})`);
+    }
+
+    function assertTypeFaceParity() {
+        items = makeTypeFixture();
+        adoptType(ALL_TYPES);
+        const rest = typeBtn(KIND.IDEA_DONE);
+        const pressed = typeBtn(ALL_TYPES);
+        console.assert(driftBesideTypeBtn(rest, sanityKit.FACE_KEBABS).length === 0, 'type face: unpressed .ntf-type-btn matches bare .btn[data-size="sm"]');
+        console.assert(driftBesideTypeBtn(pressed, sanityKit.FACE_KEBABS).length === 0, 'type face: pressed .ntf-type-btn matches bare .btn[data-size="sm"][aria-pressed="true"]');
+        console.assert(getComputedStyle(pressed).color !== getComputedStyle(rest).color, 'type face: pressed seat is visually distinct from rest seat');
+    }
+
+    function checkTypeBarFaceParity() {
+        assertNoTypeBarCssFaceRules();
+        withSavedDeck(assertTypeFaceParity);
+        console.log('OK: type bar face parity');
+    }
+
+    /** @param {DOMRect} a @param {DOMRect} b @returns {boolean} */
+    function rectsOverlap(a, b) {
+        console.assert(a !== null && b !== null, 'rectsOverlap: expects two DOMRect objects');
+        return a.left < b.right - MEASURE_TOLERANCE_PX && b.left < a.right - MEASURE_TOLERANCE_PX
+            && a.top < b.bottom - MEASURE_TOLERANCE_PX && b.top < a.bottom - MEASURE_TOLERANCE_PX;
+    }
+
+    /** @param {HTMLElement} bar */
+    function assertTypeSeatsContained(bar) {
+        const br = bar.getBoundingClientRect();
+        const rects = typeButtons().map(b => b.getBoundingClientRect());
+        console.assert(rects.every(r => r.width > 0 && r.height > 0 && r.left >= br.left - MEASURE_TOLERANCE_PX && r.right <= br.right + MEASURE_TOLERANCE_PX),
+            'type geometry: all 5 seats are visible and contained inside #type-bar');
+        const overlap = rects.some((a, i) => rects.slice(i + 1).some(b => rectsOverlap(a, b)));
+        console.assert(!overlap, 'type geometry: no two type seats overlap');
+    }
+
+    function checkTypeBarGeometry() {
+        const bar = typeBar();
+        const cs = getComputedStyle(bar);
+        console.assert(bar.scrollWidth <= bar.clientWidth + MEASURE_TOLERANCE_PX && cs.flexWrap === FLEX_WRAP_VALUE,
+            'type geometry: wraps cleanly with zero horizontal overflow');
+        assertTypeSeatsContained(bar);
+        const claim = typeGeometryClaim(bar, cs);
+        console.log(`OK: type bar geometry (${sanityKit.mode()} · ${innerWidth}px — ${claim})`);
+    }
+
+    /** @param {HTMLElement} bar @param {CSSStyleDeclaration} cs @returns {string} */
+    function typeGeometryClaim(bar, cs) {
+        const mode = sanityKit.mode();
+        switch (mode) {
+            case DESKTOP: return assertDesktopTypeGeometry(bar);
+            case PHONE: return assertPhoneTypeGeometry(cs);
+        }
+        return unhandledMode(mode);
+    }
+
+    /** @param {HTMLElement} bar @returns {string} */
+    function assertDesktopTypeGeometry(bar) {
+        console.assert(bar instanceof HTMLElement, 'assertDesktopTypeGeometry: expects bar HTMLElement');
+        const { width } = bar.getBoundingClientRect();
+        const height = typeBtn(ALL_TYPES).offsetHeight;
+        console.assert(width > 0 && height > 0, 'type geometry: desktop bar and seat must be laid out');
+        console.assert(Math.abs(width - COLUMN_PX) <= MEASURE_TOLERANCE_PX && height === DESKTOP_SM_BTN_PX,
+            `type geometry: desktop aligns to ${COLUMN_PX}px column with ${DESKTOP_SM_BTN_PX}px sm buttons`);
+        return `${COLUMN_PX}px column · ${DESKTOP_SM_BTN_PX}px seats`;
+    }
+
+    /** @param {number} colGap @param {number} rowGap */
+    function assertPhoneTypeHitFloor(colGap, rowGap) {
+        const btn = typeBtn(ALL_TYPES), after = getComputedStyle(btn, AFTER_PSEUDO);
+        const borderTop = parseFloat(getComputedStyle(btn).borderTopWidth);
+        const hitH = btn.clientHeight - parseFloat(after.top) - parseFloat(after.bottom);
+        const bleed = -parseFloat(after.top) - borderTop;
+        console.assert(Number.isFinite(colGap) && Number.isFinite(rowGap) && Number.isFinite(borderTop) && Number.isFinite(hitH) && Number.isFinite(bleed),
+            'type geometry: phone ::after hit measurements must be finite numbers');
+        console.assert(hitH >= PHONE_HIT_FLOOR_PX && bleed * BOTH_SIDES_FACTOR <= colGap + HIT_BLEED_TOLERANCE_PX && bleed * BOTH_SIDES_FACTOR <= rowGap + HIT_BLEED_TOLERANCE_PX,
+            `type geometry: phone ::after clears ${PHONE_HIT_FLOOR_PX}px hit floor with zero inter-chip bleed`);
+    }
+
+    /** @param {CSSStyleDeclaration} cs @returns {string} */
+    function assertPhoneTypeGeometry(cs) {
+        console.assert(cs instanceof CSSStyleDeclaration, 'assertPhoneTypeGeometry: expects CSSStyleDeclaration');
+        const gap = parseFloat(cs.columnGap), rowGap = parseFloat(cs.rowGap);
+        console.assert(Number.isFinite(gap) && Number.isFinite(rowGap), 'type geometry: phone gaps must be numeric');
+        console.assert(gap >= PHONE_TYPE_GAP_PX && rowGap >= PHONE_TYPE_GAP_PX && typeBtn(ALL_TYPES).offsetHeight === PHONE_SEAT_PX,
+            `type geometry: phone enforces ${PHONE_TYPE_GAP_PX}px hit-bleed gap and ${PHONE_SEAT_PX}px sm buttons`);
+        assertPhoneTypeHitFloor(gap, rowGap);
+        return `${gap}×${rowGap}px gaps · ${PHONE_SEAT_PX}px seats`;
+    }
+
     const SANITY_CHECKS = [
         checkCountdownChip, checkDeepLink, checkPromptClamp, checkOpenMarksRead, checkScopedInstances,
         checkBadgeWiring, checkFleetSeatWiring, checkHeroLayout, checkTimeWiring, checkFilterMatch,
@@ -1826,6 +3123,8 @@ Press / to focus · Esc to clear`;
         checkSeatIds, checkRoomScope, checkKitsFollowTheRoom, checkColumnMeasure, checkRailSeatSize,
         checkRightClusterOrder, checkTimerSeatSteady, checkSearchChromeOutsideList, checkSearchToggleState, checkSheetFocusReturn,
         checkSlashShortcut, checkUrlState, checkCountFeed, checkViewSwitch,
+        checkTypePredicates, checkTypeBarContract, checkTypeSelectionFlow, checkTypeZeroMatchActions, checkTypeFilterStatus,
+        checkTypeZeroMatchAndAnnounce, checkTypeUrlState, checkTypeBarFaceParity, checkTypeBarGeometry,
     ];
 
     // MARK: the door
@@ -1866,15 +3165,19 @@ Press / to focus · Esc to clear`;
         restDeck();
     }
 
+    function clearLiveNotice() {
+        clearPendingAnnounce();
+        sanityKit.mustFind(document, FILTER_LIVE_SELECTOR, SEAT_LABEL).textContent = '';
+    }
+
     function restDeck() {
-        const input = sanityKit.mustFind(document, '#filter-input', SEAT_LABEL);
-        if (!(input instanceof HTMLInputElement)) throw new Error('sanity: #filter-input is an <input> — the door clears its value');
-        input.value = '';
-        input.disabled = false;
-        trimFilter(input);
-        sanityKit.mustFind(document, '#filter-status', SEAT_LABEL).hidden = true;
-        sanityKit.mustFind(document, '#list', SEAT_LABEL).classList.remove('fade-in');
-        closeRow();
+        clearLiveNotice();
+        query = '';
+        filterInput().disabled = false;
+        resetFilterInput();
+        adoptType(ALL_TYPES);
+        sanityKit.mustFind(document, FILTER_STATUS_SELECTOR, SEAT_LABEL).hidden = true;
+        clearListFade(); closeRow();
     }
 
     // the suite skips boot(), yet its mocked polls drive refreshRunning → update and feedRunningInstruments → mount — the seats must exist first

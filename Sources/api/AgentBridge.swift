@@ -9,12 +9,8 @@ import shared
 
 enum AgentBridge {
 
-    // internal, every one GraphHandler-reached (agent listing, synthetic personas, exec args) — the private default was tried; the compiler refused.
-    static let agentBinaryPrefix = "openloop_"
-    static let bottomPersonaArg = "_bottom_"
-
     static func resolveAgentScript(for agent: String) throws -> FilePath {
-        let script = Paths.bin.appending("\(agentBinaryPrefix)\(agent)")
+        let script = Paths.bin.appending("\(Naming.agentBinaryPrefix)\(agent)")
         guard PathIO.isFileExistent(atPath: script.string) else {
             throw Abort(.badRequest, reason: "Unknown agent: \(agent)")
         }
@@ -22,19 +18,17 @@ enum AgentBridge {
     }
 
     static func agentRunArgs(_ prompt: String, _ instancePath: String) -> [String] {
-        [topInstanceDir(instancePath), bottomPersonaArg, prompt]
+        [topInstanceDir(instancePath), bottomItemId, prompt]
     }
 
     private static func topInstanceDir(_ instancePath: String) -> String {
-        let owner = Paths.dirsToHome(from: FilePath(instancePath))
-            .last { dir in
-                PathIO.isDirectoryExistent(atPath: dir.appending(Paths.dataFolderName).string)
-            }
-        assert(owner != nil, "`\(instancePath)` owns no `.openloop` up to home — not an instance path")
-        return (owner ?? FilePath(instancePath)).string
+        guard let owner = Paths.topInstanceDir(from: FilePath(instancePath)) else {
+            preconditionFailure("`\(instancePath)` owns no `.openloop` up to home — not an instance path")
+        }
+        return owner.string
     }
 
-    /// Tolerant by design but throwing — a caller that records turns must know WHY the agent produced nothing; nil = no usable reply; `env` rides the run (IdeaExecutor's staged files mount GRAPH_RUN_DIR at /context).
+    /// nil = no usable reply; `env` rides the run (IdeaExecutor's staged files mount GRAPH_RUN_DIR at /context).
     static func askAgent(
         _ agent: String, prompt: String, instancePath: String,
         env: [String: String]? = nil
@@ -45,36 +39,14 @@ enum AgentBridge {
         )
     }
 
-    /// `microtaskId` rides the run as `OPENLOOP_MICROTASK_ID` (never the prompt) so the runner can pair its logs.db row back to the micro-task.
+    /// `resumeFrom` forwards `--resume-from <session>` — only the resume paths pass it; every ordinary launch leaves it nil.
     static func runWorkflowViaRunner(
-        instancePath: String, workflowId: String, ask: String, microtaskId: String? = nil
+        instancePath: String, workflowId: String, ask: String,
+        microtaskId: String? = nil, resumeFrom: String? = nil
     ) async throws -> String {
-        assert(instancePath.notEmpty)
-        assert(workflowId.notEmpty)
-        let runnerPath = Paths.bin.appending("openloop-runner")
-        guard PathIO.isFileExistent(atPath: runnerPath.string) else {
-            throw Abort(.internalServerError, reason: "Runner not found at \(runnerPath.string)")
-        }
-        // A dead runner must read as failed, not completed — `exec` returns stdout even on non-zero exit.
-        let res = try await execDetailed(
-            runnerPath.string, args: [workflowId, ask], chroot: instancePath,
-            env: microtaskId.map { [microtaskIdEnv: $0] }
+        try await RunnerBridge.runWorkflowViaRunner(
+            instancePath: instancePath, workflowId: workflowId, ask: ask,
+            microtaskId: microtaskId, resumeFrom: resumeFrom
         )
-        guard res.success else {
-            throw AgentBridgeError(message: "Runner exited with code \(res.exitCode)\(runDetail(res.combinedOutput))")
-        }
-        guard let output = res.stdout, output.notEmpty else {
-            throw AgentBridgeError(message: "Runner finished without output.")
-        }
-        return output
     }
-
-    private static func runDetail(_ combined: String) -> String {
-        combined.notEmpty ? ":\n\(combined)" : "."
-    }
-}
-
-struct AgentBridgeError: Error, CustomStringConvertible {
-    let message: String
-    var description: String { message }
 }

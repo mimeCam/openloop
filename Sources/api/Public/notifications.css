@@ -156,6 +156,17 @@
 /* the live ink is a room decision: scoped to .ntf-room so the dark canvas gets --accent-green */
 .ntf-room .running-badge { --rb-live-ink: var(--accent-green); }
 
+.ntf-types {
+    --type-bar-gap: 8px;
+    --type-bar-gap-phone: 12px;
+    --type-bar-bottom: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--type-bar-gap);
+    margin: 0 0 var(--type-bar-bottom);
+}
+
 .list {
     max-width: var(--column-max);
     margin: 0 auto;
@@ -175,10 +186,12 @@ mark.hl {
     box-decoration-break: clone;
 }
 .filter-status {
+    --filter-status-bottom: 10px;
     font-family: 'JetBrains Mono', monospace;
     font-size: 11px;
     color: var(--text-muted);
-    text-align: right;
+    text-align: left;
+    margin: 0 0 var(--filter-status-bottom);
     padding: 0 2px;
 }
 .filter-status .filter-clear {
@@ -193,6 +206,7 @@ mark.hl {
 .filter-status .filter-clear:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; border-radius: 6px; }
 .list.fade-in { animation: list-breathe 0.15s ease; }
 @keyframes list-breathe { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .list.fade-in { animation: none; } }
 .sr-only {
     position: absolute;
     width: 1px;
@@ -329,7 +343,8 @@ mark.hl {
 
 /* MARK: mobile — the row is the kit's summoned sheet (header.css); the wearer's content only grows its targets (panel.css's contract) */
 @media (max-width: 768px) {
-    .list { padding-top: 16px; }
+    .ntf-types { --type-bar-gap: var(--type-bar-gap-phone); }
+    .list { padding-top: 0; }
     /* 16px + the 44px floor are field.css's diet — the pockets re-inset for the bigger chrome */
     #filter-input {
         height: 44px;
@@ -338,6 +353,14 @@ mark.hl {
     .filter-glyph { left: 12px; }
     .filter-kbd { display: none; }
     .filter-x { right: 0; width: 44px; height: 44px; font-size: 15px; line-height: 44px; }
+    .filter-status .filter-clear {
+        --filter-clear-hit-min: 44px;
+        --filter-clear-pad-x: 6px;
+        display: inline-flex;
+        align-items: center;
+        min-height: var(--filter-clear-hit-min);
+        padding: 0 var(--filter-clear-pad-x);
+    }
     .notif-more {
         display: inline-flex;
         align-items: center;

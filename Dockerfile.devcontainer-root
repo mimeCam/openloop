@@ -1,0 +1,22 @@
+#
+# Root variant of yolo_devcontainer.
+#
+# Same image content as Dockerfile.devcontainer, but runs as root instead of
+# node. Use this when you want to create & test installable software inside the
+# container - installing, deleting, and creating system packages & services
+# needs real root permissions.
+#
+
+FROM yolo_devcontainer
+
+USER root
+
+# Keep HOME pointing at the node home so the claude config mounts
+# (/home/node/.claude, /home/node/.claude.json, ...) keep landing where the
+# stock scripts expect them. Root can read/write everything regardless.
+ENV HOME=/home/node
+
+# We always run inside a docker container (root or not), so acknowledge the
+# sandboxed environment. This lets claude-code accept --dangerously-skip-permissions
+# when running as root (anthropics/claude-code#58150); harmless for non-root variants.
+ENV IS_SANDBOX=1

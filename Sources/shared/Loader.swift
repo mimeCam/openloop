@@ -1,5 +1,3 @@
-//
-
 #if canImport(System)
 @preconcurrency import System
 #else
@@ -83,12 +81,16 @@ public extension FileLoader {
         return host.notEmpty ? host : unknownMachineName
     }
 
+    static func instanceStatePath(at instancePath: String) -> FilePath {
+        FilePath(instancePath)
+            .appending(Paths.dataFolderName)
+            .appending("state.\(json)")
+    }
+
     static func saveInstaneState(_ state: InstanceState) async throws {
         let data = try enc.encode(state)
 
-        let fp = Paths.curDir
-            .appending(Paths.dataFolderName)
-            .appending("state.\(json)")
+        let fp = instanceStatePath(at: Paths.curDir.string)
 
         guard await File(fp.string).write(data) else {
             throw ValidationError("Failed to write state to file: \(fp.string)")
@@ -96,9 +98,7 @@ public extension FileLoader {
     }
 
     static func loadInstanceState(at instancePath: String) async throws -> InstanceState? {
-        let fp = FilePath(instancePath)
-            .appending(Paths.dataFolderName)
-            .appending("state.\(json)")
+        let fp = instanceStatePath(at: instancePath)
 
         let exists = PathIO.isFileExistent(atPath: fp.string)
 

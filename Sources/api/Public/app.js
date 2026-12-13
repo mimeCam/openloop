@@ -335,7 +335,7 @@ document.addEventListener('DOMContentLoaded', function() {
     };
 
     const postActionMessages = {
-        stop: 'Stop requested. It may take up to 1 minute for the instance status to update. Please wait ~1 minute and refresh to see the updated status before Delete.'
+        stop: 'Stop requested — the worker was stopped through the service manager and will not restart on its own. The list refreshes with the new status.'
     };
 
     const lifecycleRequest = (action, encodedPath) => fetch(
@@ -345,7 +345,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
     async function performLifecycle(action, encodedPath) {
         const res = await lifecycleRequest(action, encodedPath);
-        if (!res.ok) throw new Error(`Server responded ${res.status}`);
+        if (!res.ok) {
+            const body = await res.json().catch(() => null);
+            throw new Error(body?.reason || `Server responded ${res.status}`);
+        }
         expandedInstances.clear();
         if (postActionMessages[action]) alert(postActionMessages[action]);
         fetchInstances();

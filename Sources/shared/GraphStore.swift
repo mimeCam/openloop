@@ -1236,9 +1236,11 @@ public struct GraphStore {
         return head.id
     }
 
-    /// Summaries only — the prompts never ride along, so every summary must stand on its own (see the summarizer's prompt).
-    public static func runSummaries(_ chain: [GraphRunLog]) -> String {
-        chain.compactMap(\.summary).joined(separator: summaryFence)
+    /// Questions ride along, labelled — each turn is a `Question:` + `Answer:` pair; the `---` fence between pairs lets a reader take convo.md in whole or in parts.
+    public static func runTurns(_ chain: [GraphRunLog]) -> String {
+        chain.compactMap { log in
+            log.summary.map { "Question: \(log.prompt)\n\nAnswer: \($0)" }
+        }.joined(separator: summaryFence)
     }
 
     // MARK: - Follow-up split (convo fork)
