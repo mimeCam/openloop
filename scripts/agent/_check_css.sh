@@ -9,6 +9,22 @@ set -o pipefail
 here="$(cd "$(dirname "$0")" && pwd)"   # scripts/agent
 root="$(cd "$here/../.." && pwd)"       # repo root
 [ -f "$root/Package.swift" ] || { echo "check-css: repo root not found at $root (script moved out of scripts/agent/?)" >&2; exit 1; }
+
+readonly LINT_SKIP_SUFFIX=" (shellcheck lint SKIPPED - shellcheck not on this machine)"
+readonly LINT_SKIP_MESSAGE="shellcheck lint SKIPPED - shellcheck not on this machine (install shellcheck to run it)"
+readonly LINT_FINDINGS_LINE="FAILED - shellcheck findings above"
+
+# lint leg
+fail=0
+lint_failed=0
+lint_skip=""
+if command -v shellcheck >/dev/null 2>&1; then
+    if ! shellcheck "$0" >&2; then fail=1; lint_failed=1; fi
+else
+    lint_skip="$LINT_SKIP_SUFFIX"
+    echo "check-css: $LINT_SKIP_MESSAGE"
+fi
+
 public="$root/Sources/api/Public"
 tools="$here/_node_tools/stylelint"
 
@@ -41,11 +57,14 @@ cat > "$cfg" <<'JSON'
 JSON
 
 kit=(button.css field.css beacon.css countdown.css placeholder.css idealever.css runningbadge.css runtimer.css panel.css cell.css header.css viewswitch.css ideas.css notifications.css)
-fail=0
 cd "$tools"
 for css in "${kit[@]}"; do
     ./node_modules/.bin/stylelint --config "$cfg" "$public/$css" || fail=1
 done
 
-if (( fail )); then echo "check-css: FAILED" >&2; exit 1; fi
-echo "check-css: all green (${#kit[@]} kit sheets)"
+if (( fail )); then
+    if (( lint_failed )); then echo "check-css: $LINT_FINDINGS_LINE" >&2; fi
+    echo "check-css: FAILED" >&2
+    exit 1
+fi
+echo "check-css: all green (${#kit[@]} kit sheets)${lint_skip}"

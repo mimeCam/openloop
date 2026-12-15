@@ -49,6 +49,9 @@
         throw new Error('notifications: esc.js must load first — escaping and highlighting ride esc() / hl()');
     }
     const { esc, hl } = /** @type {EscKit} */ (escKit);
+    /** @typedef {(onChange?: (lang: string) => void) => string} InitLangSwitcher */
+    const initLangSwitcher = /** @type {Window & { initLangSwitcher?: InitLangSwitcher }} */ (/** @type {unknown} */ (window)).initLangSwitcher;
+    if (!initLangSwitcher) throw new Error('notifications: lang.js failed to load — the switcher is required wiring, not an optional skin');
     const chipTitle = `Refresh now · auto-refreshes every ${POLL_SECONDS}s`;
     const chipFailTitle = `Couldn't refresh — retrying every ${POLL_SECONDS}s`;
     /** @type {ChipClock} */ let countdownChip;
@@ -75,6 +78,16 @@
     const FILTER_X_LABEL = 'filter clear seat';
     const MARK_ALL_SELECTOR = '#mark-all';
     const MARK_ALL_LABEL = 'mark all read';
+    const RUNNING_BADGE_SELECTOR = '#ntf-running-badge';
+    const RUNNING_BADGE_LABEL = 'the running badge';
+    const RUNNING_TIMER_SELECTOR = '#ntf-running-timer';
+    const RUNNING_TIMER_LABEL = 'the fleet run timer seat';
+    const SCOPE_SELECTOR = '#ntf-scope';
+    const SCOPE_LABEL = 'the scope strip';
+    const SCOPE_TEXT_SELECTOR = '.ntf-scope-text';
+    const SCOPE_TEXT_LABEL = 'the scope path';
+    const CHIP_SELECTOR = '#ntf-refreshCountdown';
+    const CHIP_LABEL = 'the countdown chip';
     const MARK_READ_BTN_SELECTOR = '.mark-read-btn';
     const OPEN_LINK_SELECTOR = '.notif-open, .notif-title-link';
     const NOTIF_MORE_SELECTOR = '.notif-more';
@@ -105,9 +118,7 @@
     /** @param {URLSearchParams} params @returns {string} */
     function readQueryParam(params) {
         console.assert(params instanceof URLSearchParams, 'readQueryParam: expects URLSearchParams');
-        const raw = params.get(URL_PARAM.QUERY);
-        console.assert(raw === null || typeof raw === 'string', 'readQueryParam: URLSearchParams.get returns string or null');
-        return raw === null ? '' : raw;
+        return params.get(URL_PARAM.QUERY) ?? '';
     }
 
     /** @param {{ search: string }} url @returns {{ q: string, type: TypeFilter }} */
@@ -124,7 +135,7 @@
     function setOrDeleteParam(params, key, value) {
         console.assert(params instanceof URLSearchParams && key.length > 0, 'setOrDeleteParam: expects URLSearchParams and non-empty key');
         console.assert(value === null || typeof value === 'string', 'setOrDeleteParam: value must be string or null');
-        if (value !== null && value.length > 0) params.set(key, value);
+        if (value) params.set(key, value);
         else params.delete(key);
     }
 
@@ -142,12 +153,11 @@
 
     // ── prompt disclosure (grammar cloned from graph.js renderBubble) ──
     const PROMPT_THRESHOLD = 300; // ≈3 wrapped lines at 12px — same figure as graph.js renderBubble default
+    const PROMPT_CLAMP_LINES = 3;
     // expandKeys the user opened, kept outside the DOM so rows survive the 30s poll and every markRead/markAll re-render
     const expanded = new Set();
     // composite identity — loadAll() flattens every instance into one list, so n.id alone collides across instances; markRead() keys rows the same way
     const expandKey = n => `${n.instance_path}/${n.id}`;
-
-    const $ = id => document.getElementById(id);
 
     // ── filter helpers ──
     // TODO: filter — scoped mode (?instance=) drops the path chip, so a path-only match shows no highlight
@@ -167,17 +177,21 @@
     };
 
     // mirrors isLongPrompt's clamp clauses
-    const clampHead = p => p.split('\n').slice(0, 3).join('\n').slice(0, PROMPT_THRESHOLD);
+    const clampHead = p => p.split('\n').slice(0, PROMPT_CLAMP_LINES).join('\n').slice(0, PROMPT_THRESHOLD);
 
-    function promptHitState(p, tokens) {
-        if (!tokens.length) return 'none';
+    const hitBelowFold = (p, tokens) => {
+        console.assert(typeof p === 'string' && Array.isArray(tokens) && tokens.every(t => typeof t === 'string' && t.length > 0),
+            'hitBelowFold: expects a prompt string and non-empty token strings');
         const low = p.toLowerCase();
-        if (!tokens.some(t => low.includes(t))) return 'none';
+        if (!tokens.some(t => low.includes(t))) return false;
         const head = clampHead(p).toLowerCase();
-        return tokens.some(t => head.includes(t)) ? 'visible' : 'below-fold';
-    }
+        return !tokens.some(t => head.includes(t));
+    };
 
     const instBase = inst => `/api/instances/${encodeURIComponent(inst)}/notifications`;
+
+    /** @param {unknown} e @returns {string} */
+    const messageOf = e => e instanceof Error ? e.message : String(e);
 
     async function fetchJson(url, opts) {
         const res = await fetch(url, opts);
@@ -191,7 +205,7 @@
         try {
             items = instanceParam ? await loadOne(instanceParam) : await loadAll();
         } catch (e) {
-            showError(e.message);
+            showError(messageOf(e));
             countdownChip.fail();
             return;
         }
@@ -202,18 +216,21 @@
     // the quiet moments ride the shared kit (placeholder.js) — msg passes raw, the kit escapes it once
     function showError(msg) {
         console.assert(msg, 'showError: carries the caught error text — load() passes e.message');
-        $('list').innerHTML = placeholderModule.html({
+        const list = listSeat();
+        list.innerHTML = placeholderModule.html({
             pose: 'fail',
             title: 'Failed to load notifications',
             msg: msg,
             cadence: `Retrying every ${POLL_SECONDS} s.`,
             action: { label: 'Retry' }
         });
-        $('list').querySelector('.placeholder-action').addEventListener('click', load);
+        const retry = list.querySelector('.placeholder-action');
+        if (!(retry instanceof HTMLElement)) throw new Error('showError: the retry seat is missing — the placeholder kit owns the markup');
+        retry.addEventListener('click', load);
     }
 
     function paintLoading() {
-        $('list').innerHTML = placeholderModule.html({ pose: 'loading', title: 'Loading…' });
+        listSeat().innerHTML = placeholderModule.html({ pose: 'loading', title: 'Loading…' });
     }
 
     /** @param {HTMLButtonElement} chip @returns {HTMLElement} */
@@ -227,7 +244,7 @@
         if (!chipFactory) {
             throw new Error('notifications: countdown.js failed to load — the poll chip is required wiring, not an optional skin');
         }
-        const chip = $('ntf-refreshCountdown');
+        const chip = sanityKit.mustFind(document, CHIP_SELECTOR, CHIP_LABEL);
         if (!(chip instanceof HTMLButtonElement)) {
             throw new Error('notifications: #ntf-refreshCountdown chip missing — the countdown chip is required markup');
         }
@@ -256,12 +273,18 @@
         return list;
     }
 
+    /** @param {{ path: string }} i */
+    async function loadInstance(i) {
+        console.assert(i !== null && typeof i === 'object' && typeof i.path === 'string' && i.path.length > 0,
+            'loadInstance: expects a { path: string } instance');
+        try { return await loadOne(i.path); }
+        catch (e) { throw new Error(`notifications: ${i.path} failed to load — ${messageOf(e)}`); }
+    }
+
     async function loadAll() {
         const data = await fetchJson('/api/instances');
         console.assert(Array.isArray(data.instances), 'loadAll: .instances is contract-guaranteed (InstanceListResponse)');
-        const lists = await Promise.all(
-            data.instances.map(i => loadOne(i.path).catch(() => []))
-        );
+        const lists = await Promise.all(data.instances.map(loadInstance));
         return lists.flat().sort((a, b) => b.ended_at - a.ended_at);
     }
 
@@ -271,8 +294,7 @@
 
     function makeRunningBadge() {
         if (!badgeModule) throw new Error('notifications: runningbadge.js failed to load — the running badge is required wiring, not an optional skin');
-        const badge = $('ntf-running-badge');
-        if (!(badge instanceof HTMLElement)) throw new Error('notifications: #ntf-running-badge missing — the running badge is required markup');
+        const badge = sanityKit.mustFind(document, RUNNING_BADGE_SELECTOR, RUNNING_BADGE_LABEL);
         return badgeModule.mount(badge, { scopePath: instanceParam, pollSeconds: POLL_SECONDS });
     }
 
@@ -286,9 +308,7 @@
     /** @type {HTMLElement} */ let fleetSeatEl;
 
     function makeFleetSeat() {
-        const el = $('ntf-running-timer');
-        if (!(el instanceof HTMLElement)) throw new Error('notifications: #ntf-running-timer missing — the run timer seat is required markup');
-        return el;
+        return sanityKit.mustFind(document, RUNNING_TIMER_SELECTOR, RUNNING_TIMER_LABEL);
     }
 
     // the seat's epoch: the earliest runningSinceUnixMs across the scoped instances — nil-propagating, never epoch 0
@@ -551,7 +571,7 @@
 
     function renderHeader() {
         const unread = items.filter(n => !n.read).length;
-        $('mark-all').classList.toggle('visible', unread > 0);
+        markAllBtn().classList.toggle('visible', unread > 0);
     }
 
     function rowHtml(n) {
@@ -577,7 +597,7 @@
     function metaHtml(n) {
         return `<div class="notif-meta">
             <span class="notif-kind">${kindLabel(n)}</span>
-            <span class="notif-status ${n.success ? 'ok' : 'fail'}">${n.success ? '✓ ' + okWord(n) : '✗ failed'}</span>
+            <span class="notif-status ${n.success ? 'ok' : 'fail'}">${n.success ? `✓ ${okWord(n)}` : '✗ failed'}</span>
             ${runTimerKit.html({ took: n.took })}
             <span>${ageKit.ago(n.ended_at)}</span>
         </div>`;
@@ -601,7 +621,7 @@
 
     // The clamp bites when chars fill ~3 wrapped lines OR extra newlines overflow 3 rendered lines — both need the "show more" out.
     function isLongPrompt(p) {
-        return p.length > PROMPT_THRESHOLD || p.split('\n').length > 3;
+        return p.length > PROMPT_THRESHOLD || p.split('\n').length > PROMPT_CLAMP_LINES;
     }
 
     // The clamp is CSS-only — the full text always ships in the markup; clamp math stays on the raw string (highlighted HTML is longer than the text it wraps).
@@ -610,7 +630,7 @@
         const tokens = queryTokens(query);
         if (expanded.has(expandKey(n))) return `<div class="notif-prompt expanded">${hl(n.prompt, tokens)}</div>`;
         if (!isLongPrompt(n.prompt)) return `<div class="notif-prompt">${hl(n.prompt, tokens)}</div>`;
-        if (promptHitState(n.prompt, tokens) === 'below-fold')
+        if (hitBelowFold(n.prompt, tokens))
             return `<div class="notif-prompt expanded">${hl(n.prompt, tokens)}</div>`;
         return `<div class="notif-prompt truncated" title="${esc(n.prompt)}">${hl(n.prompt, tokens)}</div>
             <button class="notif-more" data-key="${esc(expandKey(n))}" ${openPayload(n)}>show more</button>`;
@@ -645,6 +665,23 @@
         };
     }
 
+    /** @param {object} n @param {string} field @returns {string} — the wire contract guarantees this field per row; anything else is a contract break */
+    function requiredField(n, field) {
+        console.assert(n !== null && typeof n === 'object', 'requiredField: expects a row object');
+        const value = /** @type {Record<string, unknown>} */ (n)[field];
+        if (typeof value !== 'string' || value.length === 0) {
+            throw new Error(`deepLink: the row is missing ${field} — the wire contract guarantees it for this kind`);
+        }
+        return value;
+    }
+
+    /** @param {Record<string, string>} parts @returns {string} — one writer for every deep link's query: the kinds differ only in which keys they carry */
+    const linkQuery = parts => {
+        console.assert(parts !== null && typeof parts === 'object' && Object.values(parts).every(v => typeof v === 'string' && v.length > 0),
+            'linkQuery: expects a non-empty-string parts object');
+        return Object.entries(parts).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
+    };
+
     // the wire's closed kind set — one table feeds label, icon, status word and deep link; an unknown kind renders as a node run.
     // workflow → workflow-log.html?session=<uuid> · session_run → +&run=<run id> (the follow-up thread) · node_run → graph.html?node=<id>&run=<run id> — n.id IS the run id (NotificationHandler refId = graph_run_log id).
     // idea_done → /ideas.html?instance=<path> (n.id = the idea id; the finished shelf on the queue page)
@@ -655,10 +692,7 @@
             noun: 'workflow',
             okWord: OK_WORD.SUCCEEDED,
             ...kindIcons('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>', ICON_PAINT.STROKED),
-            link: n => {
-                const inst = encodeURIComponent(n.instance_path);
-                return `/workflow-log.html?instance=${inst}&session=${encodeURIComponent(n.session || n.id)}`;
-            }
+            link: n => `/workflow-log.html?${linkQuery({ instance: requiredField(n, 'instance_path'), session: requiredField(n, 'session') })}`
         },
         session_run: {
             label: 'follow-up',
@@ -666,12 +700,7 @@
             noun: 'follow-up',
             okWord: OK_WORD.SUCCEEDED,
             ...kindIcons('<path d="M21 11.5a8.38 8.38 0 0 1-9 8.4 8.5 8.5 0 0 1-3.4-.7L3 21l1.8-5.6a8.38 8.38 0 0 1-.8-3.9 8.5 8.5 0 0 1 8.5-8.5 8.38 8.38 0 0 1 8.5 8.5z"/>', ICON_PAINT.STROKED),
-            link: n => {
-                const inst = encodeURIComponent(n.instance_path);
-                return `/workflow-log.html?instance=${inst}` +
-                    `&session=${encodeURIComponent(n.session || n.node_id || '')}` +
-                    `&run=${encodeURIComponent(n.id)}`;
-            }
+            link: n => `/workflow-log.html?${linkQuery({ instance: requiredField(n, 'instance_path'), session: requiredField(n, 'session'), run: requiredField(n, 'id') })}`
         },
         node_run: {
             label: 'node run',
@@ -679,11 +708,7 @@
             noun: 'graph',
             okWord: OK_WORD.SUCCEEDED,
             ...kindIcons('<circle cx="12" cy="12" r="5"/>', ICON_PAINT.FILLED),
-            link: n => {
-                const inst = encodeURIComponent(n.instance_path);
-                return `/graph.html?instance=${inst}&node=${encodeURIComponent(n.node_id || '')}` +
-                    `&run=${encodeURIComponent(n.id)}`;
-            }
+            link: n => `/graph.html?${linkQuery({ instance: requiredField(n, 'instance_path'), node: requiredField(n, 'node_id'), run: requiredField(n, 'id') })}`
         },
         idea_done: {
             label: 'idea',
@@ -694,7 +719,7 @@
             // re-dings). When this link grows the planned &idea=<id> deep link, split on '@' and take [0] — the
             // bare idea id. Today the row links by instance only, so nothing here depends on the id's shape.
             ...kindIcons('<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/>', ICON_PAINT.STROKED),
-            link: n => `/ideas.html?instance=${encodeURIComponent(n.instance_path)}`
+            link: n => `/ideas.html?${linkQuery({ instance: requiredField(n, 'instance_path') })}`
         }
     });
     /** @typedef {keyof typeof KINDS} Kind */
@@ -820,23 +845,36 @@
     const deepLink = n => kindOf(n).link(n);
 
     function shortPath(p) {
-        return '…/' + String(p).split('/').filter(Boolean).pop();
+        if (typeof p !== 'string' || p.trim().length === 0) {
+            throw new Error(`shortPath: expects a non-empty instance path, read ${JSON.stringify(p)}`);
+        }
+        const base = p.split('/').filter(Boolean).pop();
+        if (base === undefined) {
+            throw new Error(`shortPath: the path names no directory — read ${JSON.stringify(p)}`);
+        }
+        return `…/${base}`;
     }
 
-    const scopeLabel = p => (p ? ` — ${shortPath(p)}` : '');
+    const scopeLabel = p => {
+        console.assert(typeof p === 'string' || p === null, 'scopeLabel: expects the instance param — a string or null');
+        return p ? shortPath(p) : '';
+    };
 
     function renderScope() {
-        const el = $('ntf-scope');
-        el.textContent = scopeLabel(instanceParam);
-        el.title = instanceParam || '';
+        const strip = sanityKit.mustFind(document, SCOPE_SELECTOR, SCOPE_LABEL);
+        const text = sanityKit.mustFind(strip, SCOPE_TEXT_SELECTOR, SCOPE_TEXT_LABEL);
+        const label = scopeLabel(instanceParam);
+        text.textContent = label;
+        strip.title = instanceParam || '';
+        strip.hidden = !label;
     }
 
     /** @param {ParentNode} root @param {string} selector @returns {HTMLElement[]} */
     function htmlMatches(root, selector) {
         console.assert(root !== null && typeof selector === 'string' && selector.length > 0, 'htmlMatches: expects root and non-empty selector');
         return [...root.querySelectorAll(selector)].map(el => {
-            if (!(el instanceof HTMLElement)) throw new Error(`notifications: expected HTMLElement for ${selector}, read <${el.tagName}>`);
-            return el;
+            if (el instanceof HTMLElement) return el;
+            throw new Error(`notifications: expected HTMLElement for ${selector}, read <${el.tagName}>`);
         });
     }
 
@@ -888,22 +926,31 @@
         btn.remove();
     }
 
+    /** @param {{ kind: string, ref: string, inst: string }} ds @returns {string} */
+    const readUrl = ds => {
+        console.assert(ds !== null && typeof ds === 'object' && typeof ds.kind === 'string' && ds.kind.length > 0 && typeof ds.ref === 'string' && ds.ref.length > 0 && typeof ds.inst === 'string' && ds.inst.length > 0,
+            'readUrl: expects non-empty kind, ref and inst');
+        return `${instBase(ds.inst)}/${encodeURIComponent(ds.kind)}/${encodeURIComponent(ds.ref)}/read`;
+    };
+
+    /** @param {{ read?: boolean } | undefined} n @returns {(e: unknown) => void} */
+    const markReadFailed = n => e => {
+        if (n) n.read = false;
+        render();
+        alert(`Failed to mark read: ${messageOf(e)}`);
+    };
+
     // Optimistic flip + sendBeacon — the tap that opens a deep link backgrounds this page, and a suspended page kills an in-flight fetch (fetch fallback reverts + alerts; the 30s poll reconciles a dead beacon).
     // the seat is never decremented by hand: a confirmed ack re-reads the fleet, the beacon cannot confirm, so there the count settles on the next poll
     // let, not a function declaration: the ISOLATED_RUN suite stubs and restores this binding.
     let markRead = function markRead(ds) {
-        const url = `${instBase(ds.inst)}/${encodeURIComponent(ds.kind)}/${encodeURIComponent(ds.ref)}/read`;
         const n = items.find(x => x.id === ds.ref && x.instance_path === ds.inst);
         if (n) n.read = true;
         render();
-        if (navigator.sendBeacon && navigator.sendBeacon(url)) return;
-        fetchJson(url, { method: 'POST' })
+        if (navigator.sendBeacon && navigator.sendBeacon(readUrl(ds))) return;
+        fetchJson(readUrl(ds), { method: 'POST' })
             .then(refreshRunning)
-            .catch(e => {
-                if (n) n.read = false;
-                render();
-                alert(`Failed to mark read: ${e.message}`);
-            });
+            .catch(markReadFailed(n));
     };
 
     async function markAllRead() {
@@ -916,7 +963,7 @@
             render();
             void refreshRunning();
         } catch (e) {
-            alert(`Failed to mark all read: ${e.message}`);
+            alert(`Failed to mark all read: ${messageOf(e)}`);
         }
     }
 
@@ -931,13 +978,50 @@
     /** @returns {HTMLElement} */
     function extSeat() { return sanityKit.mustFind(document, EXT_TOGGLE, 'extension toggle'); }
 
-    // TODO(deck): the open side of this handoff focuses a sheet that is still visibility:hidden for its first 180ms — defer to the next frame and prove it in checkSheetFocusReturn
+    // the open side of this handoff defers the focus one frame: the phone's sheet is visibility:hidden for its first 180ms, so a focus that lands the same frame the flip does is a focus landed on an invisible sheet — the desktop pose is already visible and keeps the immediate sync focus
     /** @param {Event} event */
     function onExtToggle(event) {
-        const open = /** @type {CustomEvent} */ (event).detail.open;
-        console.assert(typeof open === 'boolean', 'row: the kit answers one boolean pose');
-        if (open) $('filter-input').focus();
+        const open = /** @type {{ open?: unknown }} */ (/** @type {CustomEvent} */ (event).detail)?.open;
+        if (typeof open !== 'boolean') {
+            throw new Error('row: the kit must answer one boolean pose — the extension row contract');
+        }
+        if (open) scheduleOpenSideFocus();
         else clearQuery();
+    }
+
+    /** @returns {void} */
+    function scheduleOpenSideFocus() {
+        const mode = sanityKit.mode();
+        switch (mode) {
+            case DESKTOP: return filterInput().focus();
+            case PHONE: return deferPhoneOpenFocus(extRow());
+        }
+        return unhandledMode(mode);
+    }
+
+    /** @param {HTMLElement} row */
+    function deferPhoneOpenFocus(row) {
+        // the phone's sheet is visibility:hidden for its first 180ms — the deferred callback fires one frame after the flip and re-checks the row at fire time — a focus that lands into a closed or hidden sheet is a no-op, never a yank
+        requestAnimationFrame(() => requestAnimationFrame(() => focusPhoneInput(row)));
+    }
+
+    /** @param {HTMLElement} row */
+    function focusPhoneInput(row) {
+        if (!headerKit.isOpen(row)) return; // closed inside the frame — no focus, no select, no re-assertion
+        const mode = sanityKit.mode();
+        switch (mode) {
+            case DESKTOP: return; // the docked pose kept its immediate sync focus — this callback is the phone's alone
+            case PHONE: return focusGuardedInput();
+        }
+        return unhandledMode(mode);
+    }
+
+    /** @returns {void} */
+    function focusGuardedInput() {
+        const input = filterInput();
+        if (input.disabled) return; // an empty deck disables the field — focusing it would be a silent no-op
+        input.focus();
+        input.select(); // the reader's first keystroke replaces a stale query, not a caret over it
     }
 
     function openRow() { headerKit.setOpen(extRow(), true); }
@@ -974,14 +1058,17 @@
         return bar;
     }
 
+    /** @param {Element} el @param {string} what @returns {HTMLButtonElement} — every type-bar seat is a <button>; anything else is a markup break, not a skin */
+    function seatButton(el, what) {
+        if (el instanceof HTMLButtonElement) return el;
+        throw new Error(`${what}: expected <button>, read <${el.tagName}>`);
+    }
+
     /** @returns {HTMLButtonElement[]} */
     function typeButtons() {
         const nodes = [...typeBar().querySelectorAll(TYPE_BAR.BTN_SELECTOR)];
         if (nodes.length === 0) throw new Error(`type bar: no ${TYPE_BAR.BTN_SELECTOR} seats found`);
-        return nodes.map(node => {
-            if (!(node instanceof HTMLButtonElement)) throw new Error(`type bar: expected <button>, read <${node.tagName}>`);
-            return node;
-        });
+        return nodes.map(el => seatButton(el, 'type bar'));
     }
 
     /** @param {HTMLElement} btn @returns {boolean} */
@@ -999,10 +1086,9 @@
     /** @param {TypeFilter} type @returns {HTMLButtonElement} */
     function typeBtn(type) {
         assertTypeValue(type, 'typeBtn');
-        const el = sanityKit.mustFind(typeBar(), `${TYPE_BAR.BTN_SELECTOR}[${TYPE_BAR.DATA_ATTR}="${type}"]`, TYPE_BAR.BTN_CHECK);
-        if (!(el instanceof HTMLButtonElement)) throw new Error(`type btn: expected <button>, read <${el.tagName}>`);
-        console.assert(el.isConnected, 'typeBtn: button must be connected to the document');
-        return el;
+        const btn = seatButton(sanityKit.mustFind(typeBar(), `${TYPE_BAR.BTN_SELECTOR}[${TYPE_BAR.DATA_ATTR}="${type}"]`, TYPE_BAR.BTN_CHECK), 'type btn');
+        console.assert(btn.isConnected, 'typeBtn: button must be connected to the document');
+        return btn;
     }
 
     /** @param {HTMLButtonElement} btn @param {boolean} disabled */
@@ -1027,9 +1113,9 @@
         console.assert(e instanceof Event, 'onTypeBarClick: expects a DOM Event');
         const hit = e.target instanceof Element ? e.target.closest(TYPE_BAR.BTN_SELECTOR) : null;
         if (hit === null) return;
-        if (!(hit instanceof HTMLButtonElement)) throw new Error(`type bar: clicked seat is <${hit.tagName}>, expected <button>`);
-        if (hit.disabled) return;
-        applyType(seatType(hit));
+        const btn = seatButton(hit, 'type bar');
+        if (btn.disabled) return;
+        applyType(seatType(btn));
     }
 
     function bindTypeBar() {
@@ -1102,7 +1188,11 @@ Press / to focus · Esc to clear`;
     }
 
     function trimFilter(input) {
-        input.closest('.filter-wrap').classList.toggle('armed', input.value !== '');
+        const wrap = input.closest('.filter-wrap');
+        if (!(wrap instanceof HTMLElement)) {
+            throw new Error('filter: the input is detached from .filter-wrap — the deck owns the wrap');
+        }
+        wrap.classList.toggle('armed', input.value !== '');
     }
 
     /** @returns {HTMLElement} */
@@ -1201,9 +1291,7 @@ Press / to focus · Esc to clear`;
     /** @param {HTMLInputElement} input */
     function summonFilter(input) {
         console.assert(input.isConnected && !input.disabled, 'filter: summonFilter expects a connected enabled input');
-        openRow();
-        input.focus();
-        input.select();
+        openRow(); // the deferred open-side focus owns focus and select — a sync focus here re-creates the defect
     }
 
     /** @param {KeyboardEvent} e */
@@ -1219,7 +1307,7 @@ Press / to focus · Esc to clear`;
     // ── ?q= lifecycle: seed before first load, sync on back/forward ──
     function adoptQuery(q) {
         query = q;
-        const input = $('filter-input');
+        const input = filterInput();
         input.value = q;
         trimFilter(input);
         if (q) openRow();
@@ -1269,9 +1357,8 @@ Press / to focus · Esc to clear`;
         console.assert(deepLink(su) ===
             `/workflow-log.html?instance=${inst}&session=sess%2F9&run=${encodeURIComponent('r 9')}`,
             'deepLink: session_run goes to workflow-log with session + run');
-        console.assert(deepLink({ ...su, session: null }) ===
-            `/workflow-log.html?instance=${inst}&session=sess%2F9&run=r%209`,
-            'deepLink: session_run falls back to node_id when session missing');
+        console.assert(threw(() => deepLink({ ...su, session: null })),
+            'deepLink: a session_run row without session throws loudly — the wire guarantees it');
         console.assert(kindLabel(su) === 'follow-up' && kindLabel(nodeRun) === 'node run' &&
             kindLabel(wf) === 'workflow', 'kindLabel: all three kinds labeled');
         const idea = { kind: 'idea_done', id: 'idea-uuid', instance_path: '/tmp/demo', prompt: 'nightly dark-mode' };
@@ -1557,9 +1644,9 @@ Press / to focus · Esc to clear`;
         const long = rowHtml({ ...base, prompt: 'x'.repeat(301) });
         console.assert(/<\/div>\s*<button class="notif-more" data-key="\/x\/y\/openloop\/r1" data-kind="node_run" data-ref="r1" data-inst="\/x\/y\/openloop">/.test(long),
             'adjacency: .notif-more still the immediate sibling after .notif-prompt (now carrying the mark payload)');
-        console.assert(scopeLabel('/a/b') === ' — …/b' &&
+        console.assert(scopeLabel('/a/b') === '…/b' &&
             scopeLabel('') === '' && scopeLabel(null) === '',
-            'scopeLabel: scoped rail suffix, empty for fleet');
+            'scopeLabel: bare short path, empty for fleet');
         const noTook = metaHtml({ ...base, took: null });
         console.assert(noTook.includes('rt is-idle') && noTook.includes('>–</span>') &&
             noTook.indexOf('notif-kind') < noTook.indexOf('notif-status') &&
@@ -1692,6 +1779,12 @@ Press / to focus · Esc to clear`;
     const SWITCH_SCRIPT = 'viewswitch.js';
     const DOCKED_CLAIM = 'docked under the rail, its seat hidden';
     const SUMMONED_CLAIM = 'summoned and closed at rest';
+    const SWITCHER_SEAT = '.lang-switcher';
+    const SWITCHER_LANGS = Object.freeze(['en', 'fr']);
+    const SWITCHER_SEAT_SELECTOR = '.lang-btn';
+    const LEFT_SLOT_COUNT = 1;
+    const LEFT_SLOT_FORBIDDEN_LINK = 'a';
+    const RETIRED_RAIL_BANS = Object.freeze([/\binstances\b/i, /←/]);
 
     function checkRailMount() {
         assertRailIsTheOne();
@@ -1718,6 +1811,61 @@ Press / to focus · Esc to clear`;
         const cs = getComputedStyle(sanityKit.mustFind(document, RAIL, RAIL_CHECK));
         console.assert(cs.position === RAIL_POSITION && cs.top === RAIL_TOP && cs.zIndex === RAIL_LAYER,
             `rail: sticky at the top, layer ${RAIL_LAYER} — read ${cs.position} ${cs.top} ${cs.zIndex}`);
+    }
+
+    /** @param {HTMLElement} left */
+    function assertLeftSlot(left) {
+        console.assert(left instanceof HTMLElement && left.isConnected,
+            'left slot: assertLeftSlot requires a connected .hdr-left slot');
+        const first = left.firstElementChild;
+        if (!(first instanceof HTMLElement)) {
+            const tag = first === null ? 'none' : first.tagName.toLowerCase();
+            throw new Error(`left slot: the slot's first child is not the language switcher — read <${tag}>`);
+        }
+        console.assert(first.matches(SWITCHER_SEAT),
+            `left slot: ${RAIL_LEFT} holds only ${SWITCHER_SEAT} — read <${first.tagName.toLowerCase()}> with class=${first.getAttribute('class')}`);
+        assertSwitcherSeats(left, first);
+    }
+
+    /** @param {HTMLElement} left @param {Element} switcher */
+    function assertSwitcherSeats(left, switcher) {
+        const { seats, langs } = switcherSeatRead(switcher);
+        const have = new Set(langs);
+        console.assert(SWITCHER_LANGS.length > 0 && left.childElementCount === LEFT_SLOT_COUNT &&
+                seats.length === SWITCHER_LANGS.length &&
+                SWITCHER_LANGS.every(lang => have.has(lang)),
+            `left slot: ${RAIL_LEFT} holds one ${SWITCHER_SEAT} with ${SWITCHER_LANGS.join('+')} seats — read ${left.childElementCount} child(ren), ${seats.length} seat(s) [${langs.join(', ')}]`);
+    }
+
+    /** @param {Element} switcher @returns {{ seats: Element[], langs: (string | null)[] }} */
+    function switcherSeatRead(switcher) {
+        console.assert(switcher instanceof Element && switcher.isConnected,
+            'left slot: switcherSeatRead requires a connected Element');
+        const seats = [...switcher.querySelectorAll(SWITCHER_SEAT_SELECTOR)];
+        const langs = seats.map(seat => seat.getAttribute('data-lang'));
+        return { seats, langs };
+    }
+
+    /** @param {HTMLElement} rail @param {HTMLElement} left */
+    function assertNoRetiredBackLink(rail, left) {
+        console.assert(rail instanceof HTMLElement && left instanceof HTMLElement && rail.isConnected && rail.contains(left),
+            'left slot: assertNoRetiredBackLink requires the connected rail and its .hdr-left slot');
+        const text = rail.textContent;
+        if (text === null) throw new Error('left slot: the rail carries no text');
+        const railText = text.trim();
+        console.assert(railText.length > 0 && RETIRED_RAIL_BANS.length > 0, 'left slot: <header> carries visible text and bans are non-empty');
+        const link = left.querySelector(LEFT_SLOT_FORBIDDEN_LINK);
+        const retiredMatch = RETIRED_RAIL_BANS.map(pattern => railText.match(pattern)?.[0]).find(Boolean);
+        console.assert(link === null && retiredMatch === undefined,
+            `left slot: no back link, arrow, or outdated Instances label rides <header> — link=${link}, match=${retiredMatch}`);
+    }
+
+    function checkLeftSlot() {
+        const rail = sanityKit.mustFind(document, RAIL, RAIL_CHECK);
+        const left = sanityKit.mustFind(rail, RAIL_LEFT, RAIL_SLOT_CHECK);
+        assertLeftSlot(left);
+        assertNoRetiredBackLink(rail, left);
+        console.log('OK: checkLeftSlot');
     }
 
     function checkDeckFollowsRail() {
@@ -2136,16 +2284,17 @@ Press / to focus · Esc to clear`;
         ];
         query = 'deploy';
         render();
-        const html = $('list').innerHTML;
+        const html = listSeat().innerHTML;
         console.assert(!html.includes('filter-wrap') && !html.includes('filter-status'),
             'deck: render leaves no search chrome inside #list (the wipe zone)');
-        console.assert(!$('filter-status').hidden && $('filter-status').innerHTML.includes('Showing 1 of 2'),
+        const status = sanityKit.mustFind(document, FILTER_STATUS_SELECTOR, FILTER_STATUS_LABEL);
+        console.assert(!status.hidden && status.innerHTML.includes('Showing 1 of 2'),
             'deck: status strip renders into its persistent node, not the first list row');
-        console.assert($('filter-status').innerHTML.includes('1 unread hidden'),
+        console.assert(status.innerHTML.includes('1 unread hidden'),
             'deck: unread-hidden math survives the relocation');
         query = '';
         render();
-        console.assert($('filter-status').hidden,
+        console.assert(sanityKit.mustFind(document, FILTER_STATUS_SELECTOR, FILTER_STATUS_LABEL).hidden,
             'deck: filter off → status strip hidden (no dead chrome)');
         query = savedQuery;
         items = savedItems;
@@ -2210,7 +2359,7 @@ Press / to focus · Esc to clear`;
                 ? Promise.reject(new Error('network down'))
                 : Promise.resolve({ ok: true, text: () => Promise.resolve(JSON.stringify({ instances: [], items: [] })) });
         }));
-        const chip = $('ntf-refreshCountdown');
+        const chip = sanityKit.mustFind(document, CHIP_SELECTOR, CHIP_LABEL);
         const digits = chip instanceof HTMLButtonElement ? chip.querySelector('.countdown-chip-digits') : null;
         if (!(chip instanceof HTMLButtonElement) || !(digits instanceof HTMLElement)) throw new Error('notifications sanity: chip markup missing');
         let tickFn = /** @type {() => void} */ (() => {});
@@ -2308,6 +2457,8 @@ Press / to focus · Esc to clear`;
     const ESCAPE_KEY = 'Escape';
     const FILTER_CLEAR = `.${FILTER_CLEAR_CLASS}`;
     const SHEET_TRANSITION_SUSPENDED = 'none';
+    const VISIBILITY_VISIBLE = 'visible';
+    const SHEET_SETTLE_MS = 210; // the 180ms open transition plus buffer — the probe waits the transition out and reads the settled pose
     const FILTER_FIXTURE = {
         kind: 'node_run', node_id: 'n1', success: true, took: 1, ended_at: 1, read: false,
         id: 'r1', instance_path: '/x/deep/project', title: 'deploy-migration', prompt: null,
@@ -2346,15 +2497,74 @@ Press / to focus · Esc to clear`;
         render();
     }
 
-    function checkSheetFocusReturn() {
+    /** @returns {Promise<void>} */
+    async function checkSheetFocusReturn() {
         const row = extRow(), seat = extSeat();
         console.assert(!headerKit.isOpen(row),
             'deck: the focus probe starts from a closed sheet — an open one turns setOpen(true) into a no-op and the claim vacuous');
         const saved = { items, query, selectedType };
-        withSheetTransitionSuspended(row, () => {
-            try { assertFocusPerPose(row, seat); } finally { restoreDeck(saved); }
-        });
+        try {
+            withSheetTransitionSuspended(row, () => assertFocusPerPose(row, seat));
+            await assertOpenHandoff(row, seat);
+        } finally {
+            restoreSheetFocus(seat, saved);
+        }
         console.log('OK: checkSheetFocusReturn');
+    }
+
+    /** @param {HTMLElement} seat @param {{ items: object[], query: string, selectedType: TypeFilter }} saved */
+    function restoreSheetFocus(seat, saved) {
+        seat.focus(); // a deferred focus that leaked across a check boundary lands on the seat, never on the page
+        restoreDeck(saved);
+    }
+
+    /** @param {HTMLElement} row @param {HTMLElement} seat @returns {Promise<void>} */
+    async function assertOpenHandoff(row, seat) {
+        const mode = sanityKit.mode();
+        switch (mode) {
+            case PHONE: return assertPhoneOpenHandoff(row, seat);
+            case DESKTOP: return; // the docked pose keeps the immediate sync focus — the open handoff is the phone's alone
+        }
+        return unhandledMode(mode);
+    }
+
+    /** @param {HTMLElement} row @param {HTMLElement} seat @returns {Promise<void>} */
+    async function assertPhoneOpenHandoff(row, seat) {
+        paintFilterFixture();
+        headerKit.setOpen(row, true);
+        // same-frame truth: the deferred focus has not landed yet — the flip and the focus must not be the same moment
+        console.assert(document.activeElement !== filterInput(),
+            'deck: the deferred open-side focus has not landed the same frame the sheet opens — the claim below would be vacuous');
+        await awaitDeferredFocusFrames();
+        await waitForSheetSettle();
+        assertTheSettledPose(row);
+        closeThroughRealPath(row, seat);
+    }
+
+    /** @returns {Promise<void>} */
+    function awaitDeferredFocusFrames() {
+        // the same frame chain the fix schedules — double-rAF, the ideas.js awaitRailHeightPublish shape
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    }
+
+    // the 180ms open transition does not advance through the gate's rAF yields — the virtual clock jumps on a timer, so the probe waits the transition out and reads the settled pose — measured in the real gate
+    /** @returns {Promise<void>} */
+    function waitForSheetSettle() {
+        return new Promise(resolve => setTimeout(resolve, SHEET_SETTLE_MS));
+    }
+
+    /** @param {HTMLElement} row */
+    function assertTheSettledPose(row) {
+        const pose = getComputedStyle(row);
+        console.assert(pose.visibility === VISIBILITY_VISIBLE && parseFloat(pose.opacity) === 1,
+            `deck: the sheet is settled and visible at the probe's read — opacity: 1 after the 180ms transition runs — read visibility=${pose.visibility} opacity=${pose.opacity}`);
+    }
+
+    /** @param {HTMLElement} row @param {HTMLElement} seat */
+    function closeThroughRealPath(row, seat) {
+        pressEscapeOn(filterXBtn());
+        console.assert(!headerKit.isOpen(row) && document.activeElement === seat,
+            'deck: Escape on the clear seat inside the open sheet closes it and lands focus on the seat, never on the page');
     }
 
     /** @param {{ items: object[], query: string, selectedType: TypeFilter }} saved */
@@ -2430,7 +2640,6 @@ Press / to focus · Esc to clear`;
     const BTN_TYPE = 'button';
     const BTN_CLASS = 'btn';
     const VISIBLE_CLASS = 'visible';
-    const VISIBILITY_VISIBLE = 'visible';
     const FULL_OPACITY = '1';
     const FLEX_WRAP_VALUE = 'wrap';
     const AFTER_PSEUDO = '::after';
@@ -2464,9 +2673,9 @@ Press / to focus · Esc to clear`;
         const base = { instance_path: TYPE_FIXTURE_INSTANCE, success: true, ended_at: Date.now() };
         return [
             { ...base, id: FIXTURE_IDS.IDEA, kind: KIND.IDEA_DONE, title: 'ship idea', read: false },
-            { ...base, id: FIXTURE_IDS.WORKFLOW, kind: KIND.WORKFLOW, title: 'deploy release', read: false },
-            { ...base, id: FIXTURE_IDS.FOLLOW_UP, kind: KIND.SESSION_RUN, title: 'deploy follow-up', read: true },
-            { ...base, id: FIXTURE_IDS.GRAPH, kind: KIND.NODE_RUN, title: 'build graph', read: true },
+            { ...base, id: FIXTURE_IDS.WORKFLOW, kind: KIND.WORKFLOW, session: FIXTURE_IDS.WORKFLOW, title: 'deploy release', read: false },
+            { ...base, id: FIXTURE_IDS.FOLLOW_UP, kind: KIND.SESSION_RUN, session: FIXTURE_IDS.FOLLOW_UP, node_id: FIXTURE_IDS.FOLLOW_UP, title: 'deploy follow-up', read: true },
+            { ...base, id: FIXTURE_IDS.GRAPH, kind: KIND.NODE_RUN, node_id: FIXTURE_IDS.GRAPH, title: 'build graph', read: true },
         ];
     }
 
@@ -3118,7 +3327,7 @@ Press / to focus · Esc to clear`;
     const SANITY_CHECKS = [
         checkCountdownChip, checkDeepLink, checkPromptClamp, checkOpenMarksRead, checkScopedInstances,
         checkBadgeWiring, checkFleetSeatWiring, checkHeroLayout, checkTimeWiring, checkFilterMatch,
-        checkFilterHighlight, checkFilterRender, checkRailMount, checkDeckFollowsRail, checkTheRowPose, checkRailSheetOrder,
+        checkFilterHighlight, checkFilterRender, checkRailMount, checkLeftSlot, checkDeckFollowsRail, checkTheRowPose, checkRailSheetOrder,
         checkRailLadder, checkRailRooms, checkSwitchRooms,
         checkSeatIds, checkRoomScope, checkKitsFollowTheRoom, checkColumnMeasure, checkRailSeatSize,
         checkRightClusterOrder, checkTimerSeatSteady, checkSearchChromeOutsideList, checkSearchToggleState, checkSheetFocusReturn,
@@ -3202,6 +3411,9 @@ Press / to focus · Esc to clear`;
     }
 
     const DOOR_SPEC = { seat: '#list', rest: restSanityChrome, stub: hermeticFetch, checks: SANITY_CHECKS, settle: mountPollingSeats };
+
+    const currentLang = initLangSwitcher();
+    console.assert(typeof currentLang === 'string' && currentLang.length > 0, 'notifications: initLangSwitcher answers the language the page speaks');
 
     if (sanityDoorOpen) sanityKit.door(DOOR_SPEC); else boot();
 })();

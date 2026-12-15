@@ -47,23 +47,27 @@
     padding: var(--page-pad);
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
-.ntf-title {
+.lang-switcher {
+    display: flex;
+    gap: 4px;
+}
+@media (max-width: 768px) {
+    .lang-switcher { gap: 12px; }
+}
+.btn-glyph { font-size: 15px; line-height: 1; }
+.ntf-scope {
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-width: 0;
-    flex-wrap: wrap;
-    font-weight: 600;
-    font-size: 14px; /* the ideas pane's title weight and step */
-    color: var(--text-primary);
-}
-.ntf-title svg { color: var(--accent-green); } /* 3.3:1 on the light rail (a graphic's floor), 8.5:1 on the dark one */
-.ntf-scope {
+    gap: 8px;
+    margin: 6px 0 10px;
     font-family: 'JetBrains Mono', monospace;
     font-weight: 400;
-    font-size: 14px;
+    font-size: 12px;
+    line-height: 1.5;
     color: var(--text-muted);
 }
+.ntf-scope-glyph { flex-shrink: 0; color: var(--text-muted); }
+.ntf-scope[hidden] { display: none; }
 /* rail icon squares — the skin is button.css's .btn (data-size="sm" on the seat); the mark-all seat keeps its square.
    The mark-all seat reserves its box — a read-state flip must never move the rail (visibility + opacity, never display). */
 .mark-all-btn {
@@ -168,9 +172,10 @@
 }
 
 .list {
+    --list-pad-bottom: 40px;
     max-width: var(--column-max);
     margin: 0 auto;
-    padding: 0 0 40px; /* the stage owns the horizontal inset — a second one here reads 656px of column */
+    padding: 0 0 var(--list-pad-bottom); /* the stage owns the horizontal inset — a second one here reads 656px of column */
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -382,5 +387,3 @@ mark.hl {
         overflow: hidden;
     }
 }
-/* rail priority ladder as width shrinks — title + pill + actions always survive */
-@media (max-width: 480px) { .ntf-scope { display: none; } }

@@ -21,9 +21,15 @@
 <body class="ntf-room">
     <header class="hdr room-dark">
         <div class="hdr-left">
-            <div class="ntf-title">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
-                Notifications<span id="ntf-scope" class="ntf-scope"></span>
+            <div class="lang-switcher" role="group" aria-label="Language selection">
+                <button type="button" class="btn lang-btn" data-size="sm" data-lang="en"
+                    aria-label="Switch to English" aria-pressed="false" title="English">
+                    <span class="btn-glyph">🇬🇧</span>
+                </button>
+                <button type="button" class="btn lang-btn" data-size="sm" data-lang="fr"
+                    aria-label="Passer au français" aria-pressed="false" title="Français">
+                    <span class="btn-glyph">🇫🇷</span>
+                </button>
             </div>
         </div>
         <div class="hdr-center">
@@ -107,6 +113,10 @@
                 </div>
             </div>
         </div>
+        <div class="ntf-scope" id="ntf-scope" hidden>
+            <svg class="ntf-scope-glyph" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span class="ntf-scope-text"></span>
+        </div>
         <div id="type-bar" class="ntf-types" role="group" aria-label="Filter by type">
             <button type="button" class="btn ntf-type-btn" data-size="sm" data-type="" aria-pressed="true">All</button>
             <button type="button" class="btn ntf-type-btn" data-size="sm" data-type="idea_done" aria-pressed="false">
@@ -144,6 +154,7 @@
     <script src="viewswitch.js"></script>
     <script src="panel.js"></script>
     <script src="sanity.js"></script>
+    <script src="lang.js"></script>
     <script src="notifications.js"></script>
 </body>
 </html>

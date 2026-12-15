@@ -2,15 +2,6 @@
 /* Link AFTER cell.css · header.css · viewswitch.css — the view's ink wins by source order. */
 /* the ?sanity=1 door rests the badge — the kit sheet's inline-flex outranks the UA's [hidden] */
 #running-badge[hidden] { display: none; }
-.ideas-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text-primary);
-}
-.ideas-title svg { color: #16a34a; }
 .ideas-stage {
     --page-pad: 24px;
     --stage-w: 1200px;

@@ -10,10 +10,29 @@ set -o errexit
 set -o nounset
 set -o pipefail
 
+readonly LINT_SKIP_SUFFIX=" (shellcheck lint SKIPPED - shellcheck not on this machine)"
+readonly LINT_SKIP_MESSAGE="shellcheck lint SKIPPED - shellcheck not on this machine (install shellcheck to run it)"
+readonly LINT_FINDINGS_LINE="FAILED - shellcheck findings above"
+
+# lint leg
+fail=0
+lint_failed=0
+lint_skip=""
+if command -v shellcheck >/dev/null 2>&1; then
+    if ! shellcheck "$0" >&2; then fail=1; lint_failed=1; fi
+else
+    lint_skip="$LINT_SKIP_SUFFIX"
+    echo "check-address: $LINT_SKIP_MESSAGE"
+fi
+
 readonly PROBE_TIMEOUT_MS=2000
 readonly base="${BASE:-http://localhost:54321}"
 
 if ! node -e 'fetch(process.argv[1] + "/", { signal: AbortSignal.timeout(Number(process.argv[2])) }).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))' "$base" "$PROBE_TIMEOUT_MS"; then
+    if (( lint_failed )); then
+        echo "check-address: $LINT_FINDINGS_LINE" >&2
+        exit 1
+    fi
     echo "check-address: SKIPPED - nothing answers on $base (start openloop-api to run it)"
     exit 0
 fi
@@ -25,6 +44,10 @@ if [ -z "$chrome" ]; then
     done
 fi
 if [ -z "$chrome" ]; then
+    if (( lint_failed )); then
+        echo "check-address: $LINT_FINDINGS_LINE" >&2
+        exit 1
+    fi
     echo "check-address: SKIPPED - no Chromium on this machine (set CHROME=/path/to/chrome to run it)"
     exit 0
 fi
@@ -291,4 +314,14 @@ async function withPage(run, beforeFirstDocument = "") {
     else say(`all green — ${bare} is the whole address: the front door answers 200 without a redirect, the address survives the boot and the current seat, and every road home lands bare`);
 })().catch(error => { fail(error instanceof Error && error.stack !== undefined ? error.stack : String(error)); process.exitCode = 1; });
 JS
-node "$body" "$base" "$chrome" "$work/profile" || exit 1
+body_out="$(node "$body" "$base" "$chrome" "$work/profile")" || fail=1
+
+if (( fail )); then
+    if (( lint_failed )); then echo "check-address: $LINT_FINDINGS_LINE" >&2; fi
+    exit 1
+fi
+if [ -z "$body_out" ]; then
+    echo "check-address: internal error - the body printed nothing on a green run" >&2
+    exit 1
+fi
+echo "$body_out${lint_skip}"

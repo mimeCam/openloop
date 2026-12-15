@@ -751,12 +751,16 @@ public struct GraphStore {
 
         /// `node` = ANY member of the line being run: its ancestor line IS the own line, never truncated at the root.
         public mutating func resolve(node: GraphNode, at instancePath: String) -> ResolvedChain {
+            assert(nodes(at: instancePath).contains(where: { $0.id == node.id }),
+                   "resolve: the node must live in the given instance")
             let own = chain(of: node, in: nodes(at: instancePath))
             var seen = Set(own.map(\.id))
             var expanding = Set<String>()
             var segments: [ChainSegment] = []
-            if let root = own.first {
-                expand(root, at: instancePath, into: &segments, seen: &seen, expanding: &expanding)
+            if let liveRoot = own.first {
+                expand(liveRoot, at: instancePath, into: &segments, seen: &seen, expanding: &expanding)
+            } else {
+                expand(node, at: instancePath, into: &segments, seen: &seen, expanding: &expanding)
             }
             return ResolvedChain(own: own, segments: segments, ownInstance: instancePath)
         }
@@ -771,15 +775,19 @@ public struct GraphStore {
             // only ROOTS carry assignments — the parent check ignores hand-edited mid-line fields.
             // A parent that is not in the node's own folder (deleted upstream, or a copied node
             // file) does not make it mid-line: the canvas re-roots it, so it keeps root privileges.
+            let holder: GraphNode
             if let parent = root.parentId,
                nodes(at: instancePath).contains(where: { $0.id == parent }) {
-                return
+                guard let drawnRoot = drawnRoot(of: root, at: instancePath) else { return }
+                holder = drawnRoot
+            } else {
+                holder = root
             }
-            guard expanding.insert(root.id).inserted else { return }
-            for id in root.assignedNodeIds where id != root.id {
+            guard expanding.insert(holder.id).inserted else { return }
+            for id in holder.assignedNodeIds where id != holder.id {
                 guard let target = find(id, from: instancePath) else {
                     storeLog.warn(
-                        "assignment to missing node \(id) skipped (root \(root.id) at \(instancePath))"
+                        "assignment to missing node \(id) skipped (root \(holder.id) at \(instancePath))"
                     )
                     continue
                 }
@@ -792,6 +800,22 @@ public struct GraphStore {
                     segments.append(ChainSegment(nodes: fresh, instance: target.instance))
                 }
             }
+        }
+
+        private mutating func drawnRoot(of node: GraphNode, at instancePath: String) -> GraphNode? {
+            assert(!node.id.isEmpty, "drawnRoot: node id must not be empty")
+            let folder = nodes(at: instancePath)
+            // last-wins, not uniqueKeysWithValues — a malformed duplicate must never trap
+            let byId = folder.reduce(into: [String: GraphNode]()) { $0[$1.id] = $1 }
+            var cur: GraphNode? = node
+            var seen = Set<String>()
+            while let c = cur, !seen.contains(c.id) { // malformed links must never hang the walk
+                seen.insert(c.id)
+                guard let parentId = c.parentId else { return c }
+                guard let parent = byId[parentId] else { return c }
+                cur = parent
+            }
+            return nil
         }
 
         /// Nearest-folder-wins id lookup strictly ABOVE the holder's folder.

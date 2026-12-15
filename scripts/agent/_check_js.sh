@@ -15,7 +15,7 @@
 # 14. one home for the wheel rule: field.css carries the only rule that ties a typing surface's overflow to :not(:focus) — no second sheet and no page <style> twin (an unfocused field is not a scroll container; a focused one claims the wheel); index.html links field.css before styles.css (equal specificity, so source order decides whether the light room's --field-* re-ink or the kit's dark defaults win); and app.js's SANITY_CHECKS names checkIdeaWheelRule, because a dropped check leaves the door green while proving nothing. Behaviour (computed overflow, a real page scroll) is the door's job, never this pin's.
 # 15. one home for the saved face: field.css alone declares the saved state of a typing surface (.field.saved / .field-capsule.saved — the LAST rung of the state ladder, after :hover / :focus-within, and never over a focus ring), derives border, wash and the label from the ONE --field-saved-ink token in that sheet's :root, and carries the 1.2s reduced-motion colour fade itself (a colour fade is not motion). No other sheet and no page <style> paints a .saved typing surface — an ALLOW-LIST, not a pattern: a ban keyed on .field|textarea|input never matches a seat-class prefix like ".idea-capture.saved .idea-text", so the leftover would survive its own ban. The light rooms re-ink the token page-side; the mixes never change per room. app.js's SANITY_CHECKS names checkIdeaSavedFace, because a dropped check leaves the door green while proving nothing. Behaviour (the computed face, in both rooms) is the door's job, never this pin's.
 # 16. one home for the reader's stillness: both thread pages (graph.js, workflow-log.js) wear bubble.js's snapshotReading/restoreReading at their thread repaint and NOWHERE else — exactly one call each, because a second copy of that engine is the drift this kit has already paid for once. No other Public script carries the engine's own names (the row anchor, the endpoint address, the hit-test probe: elementFromPoint), the export surface is one frozen object spelled against one PUBLIC_BUBBLE name list, bubbleHtml's text element stays ONE childless text node (a character offset is only meaningful while it does — an inline chip inside it shifts every anchor), and each door names what proves it: graph.js's SANITY_CHECKS names checkThreadReadingStill and its list calls bubble.js's suite, workflow-log.js's names checkBubbleSuite. Behaviour (a real Range and a real scroll anchor surviving a repaint) is the doors' job, never this pin's.
-# 17. retired ideas back-link guard: .ideas-back-link stays gone from every Sources/api/Public/*.{html,css,js} file, ideas.html's <header> carries no "Instances" or left arrow, its .hdr-left holds no <a> and keeps .ideas-title (scoped strictly to ideas.html's <header> so body placeholders and index.html's <title> stay untouched), and ideas.js's SANITY_CHECKS names checkRailSeats, checkInRowPredicate and checkReaderAnchor.
+# 17. retired back-link guard: .ideas-back-link stays gone from every Sources/api/Public/*.{html,css,js} file, ideas.html, notifications.html and index.html's <header> carry no "Instances" or left arrow and their .hdr-left holds no <a> and wears the .lang-switcher (scoped strictly to those three pages' <header> blocks so body placeholders and <title> tags stay untouched), and each page's door names the checks that prove it — ideas.js names checkRailSeats, checkInRowPredicate and checkReaderAnchor, notifications.js names checkLeftSlot, app.js names checkLeftSlot.
 # 18. one home for the ideas-engine lever: every .idea-lever carries an id, rests hidden, opens .hdr-right alone, is worn on index.html and ideas.html, and is named in both doors (uses _node_tools/rail-seats.js).
 # 19. one home for the composer's line count: app.js's SANITY_CHECKS names checkIdeaFiveLineComposer, because a dropped check leaves the door green while proving nothing. Behaviour (the open composer at five lines from rows under height:auto, a hand drag beating that default across a rebuild and Escape clearing it, the closed strip at one line — at every width, in both rooms) is the door's job, never this pin's; the row count itself is app.js's IDEA_COMPOSER_ROWS, pinned nowhere.
 # 20. one home for the sheet's focus return: header.js's setOpen is the only place a closed .hdr-ext hands focus back (the seat, never the page) — never a wearer's close handler — and notifications.js's SANITY_CHECKS names checkSheetFocusReturn, because a dropped check leaves the door green while proving nothing. Behaviour (a real Escape inside the open sheet, at 500px and on the docked pose) is the door's job, never this pin's.
@@ -30,9 +30,24 @@ set -o pipefail
 here="$(cd "$(dirname "$0")" && pwd)"   # scripts/agent
 root="$(cd "$here/../.." && pwd)"       # repo root
 [ -f "$root/Package.swift" ] || { echo "check-js: repo root not found at $root (script moved out of scripts/agent/?)" >&2; exit 1; }
+
+readonly LINT_SKIP_SUFFIX=" (shellcheck lint SKIPPED - shellcheck not on this machine)"
+readonly LINT_SKIP_MESSAGE="shellcheck lint SKIPPED - shellcheck not on this machine (install shellcheck to run it)"
+readonly LINT_FINDINGS_LINE="FAILED - shellcheck findings above"
+
+# lint leg
+fail=0
+lint_failed=0
+lint_skip=""
+if command -v shellcheck >/dev/null 2>&1; then
+    if ! shellcheck "$0" >&2; then fail=1; lint_failed=1; fi
+else
+    lint_skip="$LINT_SKIP_SUFFIX"
+    echo "check-js: $LINT_SKIP_MESSAGE"
+fi
+
 public="$root/Sources/api/Public"
 
-fail=0
 for js in "$public"/*.js; do
     node --check "$js" || fail=1
 done
@@ -1103,7 +1118,7 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - one home for the reader's 
     if (wounds.length) { console.error(wounds.join('\n')); process.exit(1); }
 JS
 
-node - "$public" <<'JS' || { echo "check-js: FAILED - retired ideas back-link guard: ideas-back-link stays retired across Public/, ideas.html's <header> carries no back link, arrow, or Instances label, .hdr-left keeps .ideas-title, and ideas.js's SANITY_CHECKS names checkRailSeats, checkInRowPredicate and checkReaderAnchor (drift above)" >&2; fail=1; }
+node - "$public" <<'JS' || { echo "check-js: FAILED - retired back-link guard: ideas-back-link stays retired across Public/, ideas.html, notifications.html and index.html's <header> carry no back link, arrow, or Instances label, .hdr-left wears the .lang-switcher (no <a>), and each door names the checks that prove it (drift above)" >&2; fail=1; }
 (() => {
     'use strict';
     const assert = require('node:assert/strict');
@@ -1119,9 +1134,11 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - retired ideas back-link gu
     const DIV_CLOSE_PREFIX = '</';
     const ASSET_EXT = Object.freeze({ html: '.html', css: '.css', js: '.js' });
     const SCANNABLE_EXTS = new Set(Object.values(ASSET_EXT));
-    const IDEAS_PAGE = 'ideas.html';
-    const IDEAS_SCRIPT = 'ideas.js';
-    const REQUIRED_CHECKS = Object.freeze(['checkRailSeats', 'checkInRowPredicate', 'checkReaderAnchor']);
+    const PINNED_PAGES = Object.freeze([
+        Object.freeze({ page: 'ideas.html', script: 'ideas.js', checks: Object.freeze(['checkRailSeats', 'checkInRowPredicate', 'checkReaderAnchor']) }),
+        Object.freeze({ page: 'notifications.html', script: 'notifications.js', checks: Object.freeze(['checkLeftSlot']) }),
+        Object.freeze({ page: 'index.html', script: 'app.js', checks: Object.freeze(['checkLeftSlot']) }),
+    ]);
     const HTML_COMMENT = /<!--[\s\S]*?-->/g;
     const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
     const LINE_COMMENT = /\/\/[^\n]*/g;
@@ -1131,17 +1148,29 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - retired ideas back-link gu
     const HEADER_BANS = Object.freeze([/\binstances\b/i, /←|&larr;|&#0*8592;|&#x0*2190;/i]);
     const LEFT_SLOT_OPEN = /<div\b[^>]*\bclass="(?:[^"]*\s)?hdr-left(?:\s[^"]*)?"[^>]*>/gi;
     const ANCHOR_TAG = /<a\b/i;
-    const TITLE_CLASS = /\bclass="(?:[^"]*\s)?ideas-title(?:\s[^"]*)?"/i;
+    const SWITCHER_CLASS = /\bclass="(?:[^"]*\s)?lang-switcher(?:\s[^"]*)?"/i;
     const LEFT_SLOT_RULES = Object.freeze([
-        Object.freeze({ pattern: ANCHOR_TAG, mustMatch: false, wound: `${IDEAS_PAGE} .hdr-left: forbidden <a> link — view-switch owns navigation` }),
-        Object.freeze({ pattern: TITLE_CLASS, mustMatch: true, wound: `${IDEAS_PAGE} .hdr-left: missing .ideas-title — keep the title seat` }),
+        Object.freeze({ pattern: ANCHOR_TAG, mustMatch: false, wound: page => `${page} .hdr-left: forbidden <a> link — view-switch owns navigation` }),
+        Object.freeze({ pattern: SWITCHER_CLASS, mustMatch: true, wound: page => `${page} .hdr-left: missing .lang-switcher — every page wears the same switcher in the left slot` }),
     ]);
     const SANITY_LIST_PATTERN = /const SANITY_CHECKS = \[([\s\S]*?)\];/;
     const [, , dir] = process.argv;
     assert(typeof dir === 'string' && dir.length > 0, 'the pin reads a directory - pass Sources/api/Public as its argument');
     assert(fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory(), `pin directory must exist and be a directory: ${dir}`);
-    assert(HEADER_BANS.length > 0 && LEFT_SLOT_RULES.length > 0 && REQUIRED_CHECKS.length > 0, 'ban, rule, and check inventories must be non-empty');
-    assert(REQUIRED_CHECKS.every(check => typeof check === 'string' && check.length > 0), 'REQUIRED_CHECKS entries must be non-empty strings');
+    /** @param {object} pinned @returns {boolean} */
+    function isPinnedPage(pinned) {
+        const { page, script, checks } = pinned;
+        return typeof page === 'string' && page.length > 0
+            && typeof script === 'string' && script.length > 0
+            && Array.isArray(checks)
+            && checks.length > 0
+            && checks.every(check => typeof check === 'string' && check.length > 0);
+    }
+
+    assert(HEADER_BANS.length > 0 && LEFT_SLOT_RULES.length > 0 && PINNED_PAGES.length > 0, 'ban, rule, and pinned page inventories must be non-empty');
+    assert(PINNED_PAGES.every(isPinnedPage), 'each pinned page must carry a page, a script and a non-empty checks inventory');
+    assert(LEFT_SLOT_RULES.every(({ pattern, mustMatch, wound }) => pattern instanceof RegExp && typeof mustMatch === 'boolean' && typeof wound === 'function'),
+        'each left-slot rule must carry a RegExp pattern, a boolean mustMatch and a wound(page) function');
 
     /** @param {string} file @returns {boolean} */
     const isScannable = file => SCANNABLE_EXTS.has(path.extname(file));
@@ -1165,26 +1194,26 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - retired ideas back-link gu
         return stripComments(file, fs.readFileSync(full, FILE_ENCODING));
     }
 
-    /** @param {string} afterOpen @returns {string} */
-    function insideDiv(afterOpen) {
-        assert(typeof afterOpen === 'string', 'insideDiv requires html text after opening <div>');
+    /** @param {string} afterOpen @param {string} page @returns {string} */
+    function insideDiv(afterOpen, page) {
+        assert(typeof afterOpen === 'string' && typeof page === 'string' && page.length > 0, 'insideDiv requires html text after opening <div> and the page it belongs to');
         let depth = INITIAL_DIV_DEPTH;
         for (const match of afterOpen.matchAll(DIV_TAG_PATTERN)) {
             assert(match.index !== undefined, 'insideDiv: match carries no index');
             depth += match[0].startsWith(DIV_CLOSE_PREFIX) ? DIV_DEPTH_DELTA.close : DIV_DEPTH_DELTA.open;
             if (depth === CLOSED_DIV_DEPTH) return afterOpen.slice(0, match.index);
         }
-        assert.fail(`${IDEAS_PAGE}: .hdr-left never closes — an unclosed slot escapes every pin`);
+        assert.fail(`${page}: .hdr-left never closes — an unclosed slot escapes every pin`);
     }
 
-    /** @param {string} header @returns {string} */
-    function leftSlotOf(header) {
-        assert(typeof header === 'string' && header.length > 0, `${IDEAS_PAGE}: leftSlotOf requires non-empty <header> markup`);
+    /** @param {string} header @param {string} page @returns {string} */
+    function leftSlotOf(header, page) {
+        assert(typeof header === 'string' && header.length > 0 && typeof page === 'string' && page.length > 0, `${page}: leftSlotOf requires non-empty <header> markup`);
         const opens = [...header.matchAll(LEFT_SLOT_OPEN)];
-        assert(opens.length === EXPECTED_LEFT_SLOT_COUNT, `${IDEAS_PAGE} <header>: expected ${EXPECTED_LEFT_SLOT_COUNT} .hdr-left slot — read ${opens.length}`);
+        assert(opens.length === EXPECTED_LEFT_SLOT_COUNT, `${page} <header>: expected ${EXPECTED_LEFT_SLOT_COUNT} .hdr-left slot — read ${opens.length}`);
         const [open] = opens;
-        assert(open.index !== undefined, `${IDEAS_PAGE} <header>: .hdr-left match carries no index`);
-        return insideDiv(header.slice(open.index + open[0].length));
+        assert(open.index !== undefined, `${page} <header>: .hdr-left match carries no index`);
+        return insideDiv(header.slice(open.index + open[0].length), page);
     }
 
     /** @param {fs.Dirent[]} entries @returns {string[]} */
@@ -1203,8 +1232,8 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - retired ideas back-link gu
         const nested = nestedScannable(entries);
         assert(nested.length === 0, `this scan reads Public/ flat, so a nested file is invisible to it: ${nested.join(', ')}`);
         const files = entries.filter(entry => !entry.isDirectory() && isScannable(entry.name)).map(entry => entry.name);
-        assert(files.includes(IDEAS_PAGE) && files.includes(IDEAS_SCRIPT),
-            `Public/ scan must include ${IDEAS_PAGE} and ${IDEAS_SCRIPT} — got ${files.length} file(s)`);
+        const absent = PINNED_PAGES.flatMap(({ page, script }) => [page, script].filter(file => !files.includes(file)));
+        assert(absent.length === 0, `Public/ scan must include every pinned page - missing: ${absent.join(', ')}`);
         return files;
     }
 
@@ -1215,45 +1244,48 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - retired ideas back-link gu
         return hit === undefined ? [] : [`${file}: retired back-link token "${hit}" — the Ideas header back link stays retired`];
     }
 
-    /** @param {string} header @returns {string[]} */
-    function headerBanWounds(header) {
-        assert(typeof header === 'string' && header.length > 0, `${IDEAS_PAGE}: headerBanWounds requires non-empty <header> markup`);
+    /** @param {string} header @param {string} page @returns {string[]} */
+    function headerBanWounds(header, page) {
+        assert(typeof header === 'string' && header.length > 0 && typeof page === 'string' && page.length > 0, `${page}: headerBanWounds requires non-empty <header> markup`);
         return HEADER_BANS
             .map(pattern => header.match(pattern)?.[0])
             .filter(hit => hit !== undefined)
-            .map(hit => `${IDEAS_PAGE} <header>: forbidden back-link text "${hit}" — keep the Ideas header aligned with peers`);
+            .map(hit => `${page} <header>: forbidden back-link text "${hit}" — keep the header aligned with peers`);
     }
 
-    /** @param {string} header @returns {string[]} */
-    function leftSlotWounds(header) {
-        const slot = leftSlotOf(header);
-        assert(slot.trim().length > 0, `${IDEAS_PAGE} .hdr-left: slot cannot be empty — phone stacking and desktop centering require a non-empty left seat`);
+    /** @param {string} header @param {string} page @returns {string[]} */
+    function leftSlotWounds(header, page) {
+        const slot = leftSlotOf(header, page);
+        assert(slot.trim().length > 0, `${page} .hdr-left: slot cannot be empty — phone stacking and desktop centering require a non-empty left seat`);
         return LEFT_SLOT_RULES
             .filter(({ pattern, mustMatch }) => pattern.test(slot) !== mustMatch)
-            .map(({ wound }) => wound);
+            .map(({ wound }) => wound(page));
     }
 
-    /** @returns {string[]} */
-    function ideasHeaderWounds() {
-        const headers = [...readClean(IDEAS_PAGE).matchAll(HEADER_BLOCK)];
-        assert(headers.length === EXPECTED_HEADER_COUNT, `${IDEAS_PAGE}: expected ${EXPECTED_HEADER_COUNT} <header> — read ${headers.length}`);
+    /** @param {string} page @returns {string[]} */
+    function pageHeaderWounds(page) {
+        const headers = [...readClean(page).matchAll(HEADER_BLOCK)];
+        assert(headers.length === EXPECTED_HEADER_COUNT, `${page}: expected ${EXPECTED_HEADER_COUNT} <header> — read ${headers.length}`);
         const [[header]] = headers;
-        assert(header.trim().length > 0, `${IDEAS_PAGE}: <header> is empty`);
-        return [...headerBanWounds(header), ...leftSlotWounds(header)];
+        assert(header.trim().length > 0, `${page}: <header> is empty`);
+        return [...headerBanWounds(header, page), ...leftSlotWounds(header, page)];
     }
 
-    /** @returns {string[]} */
-    function doorWounds() {
-        const match = readClean(IDEAS_SCRIPT).match(SANITY_LIST_PATTERN);
-        if (match === null) return [`${IDEAS_SCRIPT}: declares no SANITY_CHECKS list — the ideas door has no suite to name ${REQUIRED_CHECKS.join(', ')} in`];
+    /** @param {string} script @param {string[]} requiredChecks @returns {string[]} */
+    function doorWounds(script, requiredChecks) {
+        assert(Array.isArray(requiredChecks) && requiredChecks.length > 0 && requiredChecks.every(check => typeof check === 'string' && check.length > 0),
+            `doorWounds requires a non-empty checks inventory: ${script}`);
+        const match = readClean(script).match(SANITY_LIST_PATTERN);
+        if (match === null) return [`${script}: declares no SANITY_CHECKS list — the door has no suite to name ${requiredChecks.join(', ')} in`];
         const [, rawBody] = match;
         const body = rawBody.replace(LINE_COMMENT, '').trim();
-        assert(body.length > 0, `${IDEAS_SCRIPT}: SANITY_CHECKS list is empty`);
-        const dropped = REQUIRED_CHECKS.filter(check => !new RegExp(`\\b${check}\\b`).test(body));
-        return dropped.length === 0 ? [] : [`${IDEAS_SCRIPT}: SANITY_CHECKS does not name ${dropped.join(', ')} — a dropped check leaves the door green while proving nothing`];
+        assert(body.length > 0, `${script}: SANITY_CHECKS list is empty`);
+        const dropped = requiredChecks.filter(check => !new RegExp(`\\b${check}\\b`).test(body));
+        return dropped.length === 0 ? [] : [`${script}: SANITY_CHECKS does not name ${dropped.join(', ')} — a dropped check leaves the door green while proving nothing`];
     }
 
-    const wounds = [...scannableFiles().flatMap(retiredClassWounds), ...ideasHeaderWounds(), ...doorWounds()];
+    const pageWounds = PINNED_PAGES.flatMap(({ page, script, checks }) => [...pageHeaderWounds(page), ...doorWounds(script, checks)]);
+    const wounds = [...scannableFiles().flatMap(retiredClassWounds), ...pageWounds];
     if (wounds.length > 0) { console.error(wounds.join('\n')); process.exit(FAILURE_EXIT_CODE); }
 })();
 JS
@@ -1646,5 +1678,9 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - notifications type bar pin
 })();
 JS
 
-if (( fail )); then echo "check-js: FAILED" >&2; exit 1; fi
-echo "check-js: all green"
+if (( fail )); then
+    if (( lint_failed )); then echo "check-js: $LINT_FINDINGS_LINE" >&2; fi
+    echo "check-js: FAILED" >&2
+    exit 1
+fi
+echo "check-js: all green${lint_skip}"

@@ -16,8 +16,22 @@ root="$(cd "$here/../.." && pwd)"       # repo root
 [ -f "$root/Package.swift" ] || { echo "check-staged: repo root not found at $root (script moved out of scripts/agent/?)" >&2; exit 1; }
 git -C "$root" rev-parse --git-dir > /dev/null || { echo "check-staged: FAILED - $root is not a git work tree; this gate reads the index" >&2; exit 1; }
 
+readonly LINT_SKIP_SUFFIX=" (shellcheck lint SKIPPED - shellcheck not on this machine)"
+readonly LINT_SKIP_MESSAGE="shellcheck lint SKIPPED - shellcheck not on this machine (install shellcheck to run it)"
+readonly LINT_FINDINGS_LINE="FAILED - shellcheck findings above"
+
+# lint leg
 fail=0
-node -e '
+lint_failed=0
+lint_skip=""
+if command -v shellcheck >/dev/null 2>&1; then
+    if ! shellcheck "$0" >&2; then fail=1; lint_failed=1; fi
+else
+    lint_skip="$LINT_SKIP_SUFFIX"
+    echo "check-staged: $LINT_SKIP_MESSAGE"
+fi
+
+body_out="$(node -e '
     const { execFileSync } = require("child_process");
     const root = process.argv[1];
     const git = args => execFileSync("git", args, { cwd: root, encoding: "utf8" });
@@ -72,6 +86,14 @@ node -e '
     if (strays.length) fail("untracked files in the landing set - git add -u will skip them, so stage them by name: " + strays.join(", "));
     if (process.exitCode) console.error("check-staged: FAILED - the index does not carry the switch WITH its count (wounds above)");
     else console.log("check-staged: all green - the count travels with the switch (" + wearers.length + " wearers · index == worktree)");
-' "$root" || fail=1
+' "$root")" || fail=1
 
-if (( fail )); then exit 1; fi
+if (( fail )); then
+    if (( lint_failed )); then echo "check-staged: $LINT_FINDINGS_LINE" >&2; fi
+    exit 1
+fi
+if [ -z "$body_out" ]; then
+    echo "check-staged: internal error - the body printed nothing on a green run" >&2
+    exit 1
+fi
+echo "$body_out${lint_skip}"

@@ -3,7 +3,7 @@
 
     const highlightInstance = new URLSearchParams(window.location.search).get('instance');
     const pollSeconds = 30; // instancePollSeconds in app.js
-    const IDEAS_LABEL = 'Ideas';
+    const LABEL_MACHINE = 'Ideas';
     const KIT_PILL_HEIGHT = '32px';
     const KIT_PILL_RADIUS = '999px';
     const KIT_PILL_PHONE_FLOOR = 44; // idealever.css's ≤768px hit-area floor
@@ -52,13 +52,16 @@
     if (!placeholderModule) throw new Error('ideas: placeholder.js failed to load — the quiet moments are required wiring, not an optional skin');
     const esc = /** @type {Window & { esc: (s: unknown) => string }} */ (/** @type {unknown} */ (window)).esc;
     if (!esc) throw new Error('ideas: esc.js failed to load — the escape helper is required wiring, not an optional skin');
+    /** @typedef {(onChange?: (lang: string) => void) => string} InitLangSwitcher */
+    const initLangSwitcher = /** @type {Window & { initLangSwitcher?: InitLangSwitcher }} */ (/** @type {unknown} */ (window)).initLangSwitcher;
+    if (!initLangSwitcher) throw new Error('ideas: lang.js failed to load — the switcher is required wiring, not an optional skin');
     /** @typedef {{ update: (instances: object[]) => void }} RunningBadgeHandle */
     /** @typedef {{ mount: (el: HTMLElement, opts: { scopePath?: string | null, pollSeconds: number }) => RunningBadgeHandle, label: (total: number) => string, unread: (instances: object[]) => number }} RunningBadgeModule */
     const badgeModule = /** @type {Window & { OpenLoopRunningBadge: RunningBadgeModule }} */ (/** @type {unknown} */ (window)).OpenLoopRunningBadge;
     const badgeEl = needBadgeSeat();
     const engineBtn = document.getElementById('engineBtn');
     if (!(engineBtn instanceof HTMLElement)) throw new Error('ideas: #engineBtn missing — the machine ideas seat is required markup');
-    const engineLever = ideaLever.mount(engineBtn, { scope: 'machine', label: IDEAS_LABEL });
+    const engineLever = ideaLever.mount(engineBtn, { scope: 'machine', label: LABEL_MACHINE });
     const engineToggle = engineLever.button;
     const runningBadge = makeRunningBadge();
     const chipBtn = document.getElementById('refreshCountdown');
@@ -4147,7 +4150,10 @@
         Object.freeze({ position: CSS_POSITION.fixed, want: false, claim: 'rail: inRow filters a fixed seat — a fixed box still has a client rect and leaves the flex row' }),
         Object.freeze({ position: CSS_POSITION.static, display: DISPLAY_NONE, want: false, claim: 'rail: inRow filters a display:none seat — a hidden pane measures 0 and proves nothing' }),
     ]);
-    const TITLE_SEAT = '.ideas-title';
+    const SWITCHER_SEAT = '.lang-switcher';
+    const SWITCHER_SEAT_TEXT = 'the language switcher';
+    const SWITCHER_LANGS = Object.freeze(['en', 'fr']);
+    const SWITCHER_SEAT_SELECTOR = '.lang-btn';
     const LEFT_SLOT_COUNT = 1;
     const LEFT_SLOT_FORBIDDEN_LINK = 'a';
     const RETIRED_RAIL_BANS = Object.freeze([/\binstances\b/i, /←/]);
@@ -4422,14 +4428,33 @@
             `rail: the painted right-cluster seats sit ${gap}px apart on ${sanityKit.mode()} — read [${gaps.map(px => px.toFixed(1)).join(', ')}]px`);
     }
 
+    /** @param {Element} switcher @returns {{ seats: Element[], langs: (string | null)[] }} */
+    function switcherSeatRead(switcher) {
+        console.assert(switcher instanceof Element && switcher.isConnected,
+            'ideas: switcherSeatRead requires a connected Element');
+        const seats = [...switcher.querySelectorAll(SWITCHER_SEAT_SELECTOR)];
+        const langs = seats.map(seat => seat instanceof HTMLElement ? seat.getAttribute('data-lang') : null);
+        return { seats, langs };
+    }
+
+    /** @param {HTMLElement} left @param {Element} switcher */
+    function assertSwitcherSeats(left, switcher) {
+        const { seats, langs } = switcherSeatRead(switcher);
+        const have = new Set(langs);
+        console.assert(left.childElementCount === LEFT_SLOT_COUNT &&
+                seats.length === SWITCHER_LANGS.length &&
+                SWITCHER_LANGS.every(lang => have.has(lang)),
+            `rail: ${RAIL_LEFT} holds one ${SWITCHER_SEAT} with ${SWITCHER_LANGS.join('+')} seats — read ${left.childElementCount} child(ren), ${seats.length} seat(s) [${langs.join(', ')}]`);
+    }
+
     /** @param {HTMLElement} left */
     function assertLeftSlot(left) {
         console.assert(left instanceof HTMLElement && left.isConnected,
             'rail: assertLeftSlot requires a connected .hdr-left slot');
-        const title = need(left.firstElementChild, TITLE_SEAT);
-        const titleText = needText(title, TITLE_SEAT).trim();
-        console.assert(left.childElementCount === LEFT_SLOT_COUNT && title.matches(TITLE_SEAT) && titleText === IDEAS_LABEL,
-            `rail: ${RAIL_LEFT} holds only ${TITLE_SEAT} (${IDEAS_LABEL}) — read ${left.childElementCount} child(ren), '${titleText}'`);
+        const switcher = need(left.firstElementChild, SWITCHER_SEAT_TEXT);
+        console.assert(switcher.matches(SWITCHER_SEAT),
+            `rail: ${RAIL_LEFT} holds only ${SWITCHER_SEAT} — read <${switcher.tagName.toLowerCase()}> with class=${switcher.getAttribute('class')}`);
+        assertSwitcherSeats(left, switcher);
     }
 
     /** @param {HTMLElement} rail @param {HTMLElement} left */
@@ -4900,6 +4925,9 @@
     const DOOR_SPEC = { seat: DOOR_SEAT, rest: restSanityChrome, stub: hermeticFetch, checks: SANITY_CHECKS };
 
     bindWidthResizeReveal();
+
+    const currentLang = initLangSwitcher();
+    console.assert(typeof currentLang === 'string' && currentLang.length > 0, 'ideas: initLangSwitcher answers the language the page speaks');
 
     if (sanityDoorOpen) {
         readRailAtBoot();

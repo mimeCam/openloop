@@ -89,6 +89,9 @@
     const PROBE_SEATS = 3;
     const CORNER_ARC_AT_45_DEG = 1 - Math.SQRT1_2;
     const MEASURE_TOLERANCE_PX = 0.5;
+    const NO_LABEL_WIDTH_PX = 0;
+    const RAIL_SELECTOR = '.hdr';
+    const BOX_DECIMAL_PLACES = 2;
 
     /** @returns {ViewSwitchCheck} */
     function mount() { return mountIn(document); }
@@ -118,6 +121,7 @@
         console.log('OK: checkViewSwitch');
         checkBody(scope, seats);
         await checkCountFace(scope);
+        checkBoxes(scope);
     }
 
     /** @param {ParentNode} scope @returns {NodeListOf<HTMLAnchorElement>} */
@@ -257,7 +261,52 @@
             'viewswitch: assertBodyGeometry requires a connected nav and laid-out seats');
         assertOneBody(nav, seats[0]);
         assertFlushSeats(seats);
+        assertSeatsFit(seats);
         assertFocusInside(nav, seats);
+    }
+
+    /** @param {NodeListOf<HTMLAnchorElement>} seats */
+    function assertSeatsFit(seats) {
+        console.assert(seats.length === SEAT_COUNT, `viewswitch: assertSeatsFit requires ${SEAT_COUNT} seats — read ${seats.length}`);
+        const reads = [...seats].map(seatLabelRead);
+        console.assert(reads.every(read => read.fits),
+            `viewswitch: every seat keeps its label inside its box at this width — read ${reads.map(read => read.read).join(' · ')}`);
+    }
+
+    /** @param {HTMLAnchorElement} seat @returns {{ fits: boolean, read: string }} */
+    function seatLabelRead(seat) {
+        console.assert(seat instanceof HTMLAnchorElement && seat.isConnected, 'viewswitch: seatLabelRead requires a connected anchor seat');
+        const cs = getComputedStyle(seat);
+        const contentBox = seat.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight);
+        const label = labelWidth(seat);
+        console.assert(Number.isFinite(label),
+            `viewswitch: the label measure reads a finite width — read ${label}`);
+        const fits = label > NO_LABEL_WIDTH_PX && label <= contentBox + MEASURE_TOLERANCE_PX;
+        return { fits, read: `${viewOf(seat)} ${Math.round(label)}px label in ${Math.round(contentBox)}px` };
+    }
+
+    /** @param {ChildNode} node @returns {node is Text} */
+    function isLabelText(node) { return node instanceof Text && node.textContent.trim() !== ''; }
+
+    /** @param {Text} text @returns {{ lead: number, length: number }} */
+    function visibleSpan(text) {
+        console.assert(text instanceof Text && typeof text.textContent === 'string',
+            'viewswitch: visibleSpan requires a Text node');
+        const raw = text.textContent;
+        return { lead: raw.length - raw.trimStart().length, length: raw.trim().length };
+    }
+
+    /** @param {HTMLAnchorElement} seat @returns {number} */
+    function labelWidth(seat) {
+        const text = [...seat.childNodes].find(isLabelText);
+        if (!text) throw new Error('viewswitch: the label measure reads the seat\'s label text node — a seat with no label text is a contract break');
+        const { lead, length } = visibleSpan(text);
+        const range = document.createRange();
+        range.setStart(text, lead);
+        range.setEnd(text, lead + length);
+        const width = range.getBoundingClientRect().width;
+        console.assert(Number.isFinite(width), `viewswitch: the label measure reads a finite width — read ${width}`);
+        return width;
     }
 
     /** @param {HTMLElement} nav @param {HTMLAnchorElement} seat */
@@ -667,6 +716,77 @@
         const seat = unreadSeat(host);
         const count = countOf(seat);
         return JSON.stringify([count.hidden, count.textContent, seat.getAttribute(ARIA_LABEL)]);
+    }
+
+    // MARK: the box
+
+    /** @param {number} value @returns {number} */
+    function roundToBoxDecimals(value) {
+        console.assert(Number.isFinite(value), 'viewswitch: roundToBoxDecimals requires a finite value');
+        const place = 10 ** BOX_DECIMAL_PLACES;
+        return Math.round(value * place) / place;
+    }
+
+    /** @param {DOMRect} box @returns {string} */
+    function serializeBox(box) {
+        console.assert(Number.isFinite(box.left) && Number.isFinite(box.top) && Number.isFinite(box.width) && Number.isFinite(box.height),
+            'viewswitch: serializeBox requires a finite box');
+        return JSON.stringify({ left: roundToBoxDecimals(box.left), top: roundToBoxDecimals(box.top), width: roundToBoxDecimals(box.width), height: roundToBoxDecimals(box.height) });
+    }
+
+    /** @param {HTMLAnchorElement} seat @returns {boolean} */
+    function isIdeasSeat(seat) { return viewOf(seat) === IDEAS_VIEW; }
+
+    /** @param {NodeListOf<HTMLAnchorElement>} seats @returns {HTMLAnchorElement} */
+    function ideasSeatIn(seats) {
+        console.assert([...seats].every(seat => seat instanceof HTMLAnchorElement), 'viewswitch: ideasSeatIn requires HTMLAnchorElement seats');
+        const seat = [...seats].find(isIdeasSeat);
+        if (!seat || !seat.isConnected) throw new Error('viewswitch: the box check reads the Ideas seat — a missing, detached seat is a contract break');
+        return seat;
+    }
+
+    /** @param {HTMLElement} nav @returns {HTMLElement} */
+    function switchRail(nav) {
+        console.assert(nav instanceof HTMLElement && nav.isConnected, 'viewswitch: switchRail requires a connected nav');
+        const rail = nav.closest(RAIL_SELECTOR);
+        if (!(rail instanceof HTMLElement) || !rail.isConnected) throw new Error('viewswitch: the box check reads the rail that carries the switch — the switch wears the rail');
+        return rail;
+    }
+
+    /** @param {HTMLElement} rail @param {Room} room */
+    function setRoomClass(rail, room) {
+        console.assert(rail instanceof HTMLElement && rail.isConnected, 'viewswitch: setRoomClass requires a connected rail');
+        console.assert(PROBE_ROOMS.includes(room), `viewswitch: setRoomClass requires a room in PROBE_ROOMS — read ${room}`);
+        rail.classList.remove(ROOM_LIGHT_CLASS, ROOM_DARK_CLASS);
+        rail.classList.add(roomClass(room));
+    }
+
+    /** @param {HTMLElement} nav @param {HTMLAnchorElement} seat @param {Room} room */
+    function printBoxes(nav, seat, room) {
+        console.assert(nav instanceof HTMLElement && nav.isConnected, 'viewswitch: printBoxes requires a connected nav');
+        console.assert(seat instanceof HTMLAnchorElement && seat.isConnected, 'viewswitch: printBoxes requires a connected seat');
+        console.assert(PROBE_ROOMS.includes(room), `viewswitch: printBoxes prints a room in PROBE_ROOMS — read ${room}`);
+        console.log(`OK: switch box ${room} ${serializeBox(nav.getBoundingClientRect())}`);
+        console.log(`OK: ideas seat box ${room} ${serializeBox(seat.getBoundingClientRect())}`);
+    }
+
+    /** @param {HTMLElement} rail @param {HTMLElement} nav @param {HTMLAnchorElement} seat @param {Room} room */
+    function measureBoxInRoom(rail, nav, seat, room) {
+        console.assert(rail instanceof HTMLElement && rail.isConnected, 'viewswitch: measureBoxInRoom requires a connected rail');
+        const saved = rail.className;
+        try {
+            setRoomClass(rail, room);
+            printBoxes(nav, seat, room);
+        } finally { rail.className = saved; }
+    }
+
+    /** @param {ParentNode} scope */
+    function checkBoxes(scope) {
+        console.assert(PROBE_ROOMS.length > 0, 'viewswitch: PROBE_ROOMS must list at least one room');
+        const nav = laidOutNavIn(scope);
+        const seat = ideasSeatIn(seatsIn(scope));
+        const rail = switchRail(nav);
+        for (const room of PROBE_ROOMS) measureBoxInRoom(rail, nav, seat, room);
     }
 
     appWindow.OpenLoopViewSwitch = { mount, countUnread, settled };

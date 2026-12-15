@@ -1,5 +1,6 @@
 // ladder.js — the browser twin of GraphStore.ChainResolver (Swift) plus the NODES panel's tap grammar; pure functions, no DOM.
 // Input: GET /graph/nodes — the payload's folder order IS the ladder; the resolver mirrors the Swift grammar exactly.
+// Twin rules (kept in sync with GraphStore.swift): an all-inactive own line and a switched-off drawn root both still ride.
 (function () {
     'use strict';
 
@@ -53,6 +54,8 @@
 
     // resolve(node, entries) → { ids, idSet, via }: ids = resolved chain oldest-first, idSet = the fill question, via = provenance ('own' | {kind:'pick'} | {kind:'upstream', holder, pick}).
     function resolve(node, entries) {
+        console.assert(node !== null && typeof node === 'object' && typeof node.id === 'string' && node.id.length > 0,
+            'resolve: node must carry a non-empty id');
         const idx = indexEntries(entries);
         const home = idx.byId.get(node.id);
         const homePath = home ? home.source_path : projectPath(entries);
@@ -63,9 +66,11 @@
         own.forEach(e => { via[e.id] = { kind: 'own' }; });
         // segments first, then the own line; `seen` seeded with the own line — first-occurrence-wins, Swift's rule
         const ids = [];
-        // a switched-off holder's own line is empty — its standing assignments still ride, off the FRESH node, never the stale ladder copy
-        const root = own[0] || nodeEntry(node, homePath);
-        expand(root, homePath, idx, ids, seen, via);
+        if (own.length) {
+            expand(own[0], homePath, idx, ids, seen, via);
+        } else {
+            expand(nodeEntry(node, homePath), homePath, idx, ids, seen, via);
+        }
         ids.push(...own.map(e => e.id));
         return { ids, idSet: seen, via };
     }
@@ -89,16 +94,21 @@
         // A parent that is not in the holder's folder (deleted upstream, or a copied node file)
         // does not make the node mid-line: segments() re-roots it, so it keeps root privileges.
         const folder = idx.byFolder.get(holderPath) || [];
-        if (root.parent_id != null && folder.some(e => e.id === root.parent_id)) return;
-        for (const id of (root.assigned_node_ids || [])) {
-            if (id === root.id) continue;
+        let holder = root;
+        if (root.parent_id != null && folder.some(e => e.id === root.parent_id)) {
+            const drawnRoot = drawnRootOf(root, folder);
+            if (!drawnRoot) return;
+            holder = drawnRoot;
+        }
+        for (const id of (holder.assigned_node_ids || [])) {
+            if (id === holder.id) continue;
             const target = find(id, holderPath, idx);
             if (!target) continue; // dead id — skipped, never an error
             const line = chainOf(target.id, idx.byFolder.get(target.source_path) || []);
             if (line[0]) expand(line[0], target.source_path, idx, ids, seen, via);
             const prov = holderPath === projectPathOf(idx)
                 ? { kind: 'pick', pick: id }
-                : { kind: 'upstream', holder: root.id, pick: id };
+                : { kind: 'upstream', holder: holder.id, pick: id };
             for (const e of line) {
                 if (seen.has(e.id)) continue;
                 seen.add(e.id);
@@ -106,6 +116,21 @@
                 via[e.id] = prov;
             }
         }
+    }
+
+    function drawnRootOf(node, folder) {
+        console.assert(Array.isArray(folder), 'drawnRootOf: folder must be an array');
+        const byId = new Map(folder.map(e => [e.id, e]));
+        const seen = new Set();
+        let cur = node;
+        while (cur && !seen.has(cur.id)) { // malformed links must never hang the walk
+            seen.add(cur.id);
+            if (cur.parent_id == null) return cur;
+            const parent = byId.get(cur.parent_id);
+            if (!parent) return cur;
+            cur = parent;
+        }
+        return null;
     }
 
     function projectPathOf(idx) {
@@ -192,6 +217,7 @@
         checkResolverAcrossFolders();
         checkResolverEdges();
         checkInactiveHolder();
+        checkInactiveUpstreamRoot();
         checkOrphanRootAssignments();
         checkTapGrammar();
         checkSegments();
@@ -267,6 +293,18 @@
         console.assert(JSON.stringify(r.ids) === JSON.stringify(['R1', 'R2', 'A1', 'A2', 'A3']),
             'resolve: a switched-off holder still expands its picks — the fresh panel node wins over the stale ladder copy');
         console.log('OK: inactive holder');
+    }
+
+    function checkInactiveUpstreamRoot() {
+        const f = fixture();
+        const off = f.entries.map(e => e.id === 'A1' ? Object.assign({}, e, { active: false }) : e);
+        const root = off.find(e => e.id === 'B1');
+        const r = resolve(root, off);
+        console.assert(JSON.stringify(r.ids) === JSON.stringify(['R1', 'R2', 'A2', 'A3', 'B1']),
+            'resolve: a switched-off upstream root is still a holder — its picks ride');
+        console.assert(r.via['R2'] && r.via['R2'].kind === 'upstream' && r.via['R2'].holder === 'A1' && r.via['R2'].pick === 'R2',
+            'resolve: the deeper-level fill names the switched-off holder');
+        console.log('OK: inactive upstream root');
     }
 
     // a dangling parent (deleted upstream / copied node file) is a DRAWN root — its standing picks still ride

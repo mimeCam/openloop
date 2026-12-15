@@ -5929,6 +5929,64 @@ document.addEventListener('DOMContentLoaded', function() {
             `header: --hdr-h is the rail's real height on ${sanityKit.mode()} — read ${railHeight()}, the rail is ${hdr.offsetHeight}px`);
     }
 
+    // MARK: the rail's left slot — one switcher (en + fr seats, no link), the three-page contract
+    const SWITCHER_SELECTOR = '.lang-switcher';
+    const SWITCHER_LANGS = Object.freeze(['en', 'fr']);
+    const SWITCHER_SEAT_SELECTOR = '.lang-btn';
+    const LEFT_SLOT_COUNT = 1;
+    const LEFT_SLOT_FORBIDDEN_LINK = 'a';
+    const RETIRED_RAIL_BANS = Object.freeze([/\binstances\b/i, /←/]);
+
+    /** @param {HTMLElement} left @returns {HTMLElement} */
+    function leftSlotSwitcher(left) {
+        console.assert(left instanceof HTMLElement && left.isConnected, 'left slot: leftSlotSwitcher requires a connected .hdr-left slot');
+        const first = left.firstElementChild;
+        if (!(first instanceof HTMLElement)) {
+            const tag = first === null ? 'none' : first.tagName.toLowerCase();
+            throw new Error(`left slot: the slot's first child is not the language switcher — read <${tag}>`);
+        }
+        console.assert(first.matches(SWITCHER_SELECTOR), `left slot: ${HDR_LEFT_SLOT} holds only ${SWITCHER_SELECTOR} — read <${first.tagName.toLowerCase()}> with class=${first.getAttribute('class')}`);
+        return first;
+    }
+
+    /** @param {Element} switcher @returns {{ seats: Element[], langs: (string | null)[] }} */
+    function switcherLangs(switcher) {
+        console.assert(switcher instanceof Element && switcher.isConnected, 'left slot: switcherLangs requires a connected Element');
+        const seats = [...switcher.querySelectorAll(SWITCHER_SEAT_SELECTOR)];
+        return { seats, langs: seats.map(seat => seat.getAttribute('data-lang')) };
+    }
+
+    /** @param {HTMLElement} left @param {Element} switcher */
+    function assertSwitcherSeats(left, switcher) {
+        console.assert(left instanceof HTMLElement && left.isConnected, 'left slot: assertSwitcherSeats requires a connected .hdr-left slot');
+        const { seats, langs } = switcherLangs(switcher);
+        const have = new Set(langs);
+        const oneChild = left.childElementCount === LEFT_SLOT_COUNT;
+        const oneSeatPerLang = seats.length === SWITCHER_LANGS.length && SWITCHER_LANGS.every(lang => have.has(lang));
+        console.assert(SWITCHER_LANGS.length > 0 && oneChild && oneSeatPerLang,
+            `left slot: ${HDR_LEFT_SLOT} holds one ${SWITCHER_SELECTOR} with ${SWITCHER_LANGS.join('+')} seats — read ${left.childElementCount} child(ren), ${seats.length} seat(s) [${langs.join(', ')}]`);
+    }
+
+    /** @param {HTMLElement} rail @param {HTMLElement} left */
+    function assertNoRetiredBackLink(rail, left) {
+        console.assert(rail instanceof HTMLElement && left instanceof HTMLElement && rail.isConnected && rail.contains(left), 'left slot: assertNoRetiredBackLink requires the connected rail and its .hdr-left slot');
+        const railText = (rail.textContent ?? '').trim();
+        console.assert(railText.length > 0, 'left slot: the <header> carries visible text');
+        console.assert(RETIRED_RAIL_BANS.length > 0 && LEFT_SLOT_FORBIDDEN_LINK.length > 0, 'left slot: the bans are non-empty');
+        const link = left.querySelector(LEFT_SLOT_FORBIDDEN_LINK);
+        const retiredMatch = RETIRED_RAIL_BANS.map(pattern => railText.match(pattern)?.[0]).find(Boolean);
+        console.assert(!link && !retiredMatch, `left slot: no back link, arrow, or outdated Instances label rides <header> — link=${link}, match=${retiredMatch}`);
+    }
+
+    function checkLeftSlot() {
+        const rail = sanityKit.mustFind(document, 'header.hdr', 'header');
+        const left = sanityKit.mustFind(rail, HDR_LEFT_SLOT, 'header');
+        const switcher = leftSlotSwitcher(left);
+        assertSwitcherSeats(left, switcher);
+        assertNoRetiredBackLink(rail, left);
+        console.log('OK: checkLeftSlot');
+    }
+
     // ── Sanity: the log copy button goes through the shared clipboard dialect (API with an
     // execCommand fallback), so it survives insecure origins instead of throwing on a missing API.
     async function checkLogCopyButton() {
@@ -6159,7 +6217,7 @@ document.addEventListener('DOMContentLoaded', function() {
         checkIdeaWheelRule, checkIdeaFiveLineComposer,
         checkIdeaSubmitTransitions, checkIdeaSavedFace, checkIdeaDiscardTransitions, checkExpandedCellsSurviveRender,
         checkHighlightMatchEscapes, checkPathSelectorEscapes, checkDelegatedInstanceActions,
-        checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkHeaderSeat, checkHeaderRooms, checkHeaderExtRooms, checkHeaderSheet, checkHeaderContract,
+        checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkHeaderSeat, checkHeaderRooms, checkHeaderExtRooms, checkHeaderSheet, checkHeaderContract, checkLeftSlot,
         checkCountFeed, checkViewSwitch,
         checkLogCopyButton, checkEngineToolbar,
         checkIdeasCellToggle, checkArrowIsolation,

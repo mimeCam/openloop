@@ -1486,6 +1486,38 @@ final class GraphStoreTests: XCTestCase {
         XCTAssertEqual(resolved.nodes.map(\.id), ["anc", "r"], "the inactive target drops; `gone` (dangling under a dormant field) never fires")
     }
 
+    func testResolverSwitchedOffRootStillExpandsItsPicks() throws {
+        let l = try makeDeepLadder()
+        defer { try? FileManager.default.removeItem(atPath: l.tmp) }
+        try GraphStore.insertNode(assignedNode("global-1", nil, summary: "global-1 s"), at: l.global)
+        try GraphStore.insertNode(assignedNode("innerB-1", nil, summary: "innerB-1 s", assigned: ["global-1"]), at: l.innerB)
+        try GraphStore.insertNode(assignedNode("innerB-2", "innerB-1", summary: "innerB-2 s"), at: l.innerB)
+        try GraphStore.insertNode(assignedNode("cic-1", nil, summary: "cic-1 s", assigned: ["innerB-2"]), at: l.cic)
+        try GraphStore.updateActive(id: "innerB-1", active: false, at: l.innerB)
+        let resolved = try resolveNode("cic-1", at: l)
+        XCTAssertEqual(resolved.nodes.map(\.id), ["global-1", "innerB-2", "cic-1"],
+            "a switched-off drawn root is still a holder — its picks ride")
+        XCTAssertEqual(resolved.segments.map(\.instance), [l.global, l.innerB],
+            "the switched-off root's own splice expands before its line fills")
+    }
+
+    func testResolverSwitchedOffOwnLineStillExpandsItsPicks() throws {
+        let l = try makeDeepLadder()
+        defer { try? FileManager.default.removeItem(atPath: l.tmp) }
+        try GraphStore.insertNode(assignedNode("global-1", nil, summary: "global-1 s"), at: l.global)
+        try GraphStore.insertNode(assignedNode("innerB-1", nil, summary: "innerB-1 s", assigned: ["global-1"]), at: l.innerB)
+        try GraphStore.insertNode(assignedNode("innerB-2", "innerB-1", summary: "innerB-2 s"), at: l.innerB)
+        try GraphStore.insertNode(assignedNode("cic-1", nil, summary: "cic-1 s", assigned: ["innerB-2"]), at: l.cic)
+        try GraphStore.updateActive(id: "innerB-1", active: false, at: l.innerB)
+        try GraphStore.updateActive(id: "cic-1", active: false, at: l.cic)
+        let resolved = try resolveNode("cic-1", at: l)
+        XCTAssertEqual(resolved.own.map(\.id), [], "an all-inactive own line owns no fills")
+        XCTAssertEqual(resolved.nodes.map(\.id), ["global-1", "innerB-2"],
+            "an all-inactive own line still carries its standing picks")
+        XCTAssertEqual(resolved.segments.map(\.instance), [l.global, l.innerB],
+            "the switched-off drawn root's own splice expands first")
+    }
+
     func testResolverTreatsDanglingParentAsDrawnRoot() throws {
         let l = try makeDeepLadder()
         defer { try? FileManager.default.removeItem(atPath: l.tmp) }

@@ -77,6 +77,9 @@
     /** @typedef {{ run: Function, checkViewport: Function, mode: () => 'phone' | 'desktop', faceProps: Function, mustFind: (scope: ParentNode, selector: string, check: string) => HTMLElement, FACE_KEBABS: string[], FACE_PROPS: string[] }} SanityKit */
     const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
     if (!sanityKit) throw new Error('graph: sanity.js failed to load — the mirror is required wiring, not an optional skin');
+    /** @typedef {{ resolve: Function, tapAssign: Function, segments: Function, runLadderSanityChecks: Function }} LadderKit */
+    const ladder = /** @type {Window & { OpenLoopLadder: LadderKit }} */ (/** @type {unknown} */ (window)).OpenLoopLadder;
+    if (!ladder) throw new Error('graph: ladder.js failed to load — the resolver twin is required wiring, not an optional skin');
     const chipTitle = `Auto-refresh every ${POLL_SECONDS}s`;
     const chipFailTitle = `Couldn't refresh — retrying every ${POLL_SECONDS}s`;
     const CHIP_WARN_AT_SECONDS = 2;
@@ -206,6 +209,7 @@
     }
 
     // GET /graph/nodes — every node visible through the ladder; the own project is never a group (parents are for same-project reuse)
+    // loaded at boot and after a successful save — chain_mcp_count is the server's own number, never re-derived here
     let ladderNodeGroups = [];
     let ladderEntries = [];
     const ladderIndex = new Map();
@@ -213,12 +217,10 @@
     async function loadLadderNodes() {
         try {
             const data = await fetchJson(`/api/instances/${encodeURIComponent(instanceParam)}/graph/nodes`);
-            ladderEntries = data.nodes || [];
+            if (!data || typeof data !== 'object' || !Array.isArray(data.nodes)) throw new Error('graph: ladder payload did not carry a nodes array');
+            ladderEntries = data.nodes;
             ladderNodeGroups = nodeGroupsFromLadder(ladderEntries);
-        } catch {
-            ladderEntries = [];
-            ladderNodeGroups = [];
-        }
+        } catch { /* keep the last good payload — a malformed payload must never wipe the rails */ }
     }
 
     function nodeGroupsFromLadder(entries) {
@@ -1176,9 +1178,13 @@
             const cap = e.target.closest('.nr-caption');
             if (cap && !cap.disabled) return tapDot(n, cap.dataset.id); // the caption is its dot's twin — the tip's tap clears
             const un = e.target.closest('[data-unassign-id]');
-            if (un) return saveAssigned(
-                n.id, assignedIdsOf(n).filter(x => x !== un.dataset.unassignId)
-            );
+            if (un) {
+                // same fill-first grammar as a tap: mutate → sync → save
+                const next = assignedIdsOf(n).filter(x => x !== un.dataset.unassignId);
+                n.assigned_node_ids = next;
+                syncAssignUI(n);
+                return saveAssigned(n.id, next);
+            }
         });
     }
 
@@ -1229,9 +1235,9 @@
         render();
     }
 
-    // the tap grammar lives in OpenLoopLadder.tapAssign; the PUT is immediate, then the rails re-render fill-first
+    // the tap grammar lives in the ladder kit; the PUT is immediate, then the rails re-render fill-first
     async function tapDot(n, id) {
-        const next = OpenLoopLadder.tapAssign(assignedIdsOf(n), id, ladderEntries);
+        const next = ladder.tapAssign(assignedIdsOf(n), id, ladderEntries);
         n.assigned_node_ids = next;
         syncAssignUI(n);
         await saveAssigned(n.id, next);
@@ -1245,8 +1251,14 @@
     }
 
     async function saveAssigned(nodeId, ids) {
+        console.assert(typeof nodeId === 'string' && nodeId.length > 0, 'saveAssigned: nodeId required');
+        console.assert(Array.isArray(ids), 'saveAssigned: ids must be an array');
         try {
             await putNode(nodeId, { assigned_node_ids: ids }); // [] clears
+            await loadLadderNodes(); // fresh per-entry chain_mcp_count — the rail tooltips read it
+            const n = nodes.find(x => x.id === nodeId);
+            if (!n) throw new Error(`saveAssigned: the saved node (${nodeId}) is missing from the graph — the rails cannot re-render`);
+            syncAssignUI(n);
         } catch (e) {
             showError(`Failed to save nodes: ${e.message}`);
             await load();
@@ -1565,7 +1577,7 @@
 
     // dangling rows first, then one rail per ladder folder
     function nodesBodyHtml(n) {
-        const resolution = OpenLoopLadder.resolve(n, ladderEntries);
+        const resolution = ladder.resolve(n, ladderEntries);
         const assignedIds = assignedIdsOf(n);
         const picks = new Set(assignedIds);
         const dangling = assignedIds.filter(id => !ladderIndex.has(id));
@@ -1582,7 +1594,7 @@
     }
 
     function railGroupHtml(g, resolution, picks) {
-        const segs = OpenLoopLadder.segments(g.nodes);
+        const segs = ladder.segments(g.nodes);
         return `<div class="persona-group nr-group">` +
             `<div class="persona-group-label">${esc(g.label)}</div>` +
             `<div class="nr-scroll">` +
@@ -3097,6 +3109,7 @@
         seats.runSanityChecks();
         OpenLoopPanel.runPanelSanityChecks();
         OpenLoopBubble.runBubbleSanityChecks();
+        ladder.runLadderSanityChecks(); // the resolver twin under the same gate
     }
 
     async function checkCountdownChip() {
