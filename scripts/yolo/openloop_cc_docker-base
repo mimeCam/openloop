@@ -209,7 +209,7 @@ if [ -n "$MCP_CONFIG_PATH" ]; then
 fi
 
 # --permission-mode \"${MODE}\" \ # cc does magic internally when mode is "plan"
-CLAUDE_CMD="claude ${SKIP_PERMISSIONS_FLAG} \
+CLAUDE_CMD="DISABLE_AUTO_COMPACT=1 DISABLE_COMPACT=1 claude ${SKIP_PERMISSIONS_FLAG} \
     --bare \
     --max-turns 900 \
     --model sonnet \

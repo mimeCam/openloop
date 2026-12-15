@@ -89,4 +89,4 @@ docker run --rm -it \
 	-v "$PWD:$PWD" \
 	-w "$PWD" \
 	--name "$CONTAINER_NAME" \
-	$IMAGE bash -c "claude --no-chrome --dangerously-skip-permissions --system-prompt \"$SYSTEM_PROMPT\" $PROMPT_FLAG"
+	$IMAGE bash -c "DISABLE_AUTO_COMPACT=1 DISABLE_COMPACT=1 claude --no-chrome --dangerously-skip-permissions --system-prompt \"$SYSTEM_PROMPT\" $PROMPT_FLAG"
