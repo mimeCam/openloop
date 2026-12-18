@@ -81,7 +81,7 @@
         <script>
             (function () {
                 'use strict';
-                /** @typedef {{ cls?: string, tone?: string, size?: string, label?: string, aria?: string, ariaDim?: boolean, probe?: string, diameter?: number, round?: boolean, variant?: string, pressed?: boolean, current?: boolean }} ProbeSpec */
+                /** @typedef {{ cls?: string, tone?: string, size?: string, label?: string, aria?: string, ariaDim?: boolean, probe?: string, diameter?: number, round?: boolean, variant?: string, pressed?: boolean, current?: boolean, unread?: boolean }} ProbeSpec */
                 /** @typedef {ProbeSpec & { disabled?: boolean }} BtnSpec */
                 /** @typedef {ProbeSpec & { href: string }} LinkBtnSpec */
                 /** @typedef {LinkBtnSpec & { probe: string, ref: string, name: string, refName: string }} LinkProbe */
@@ -205,6 +205,7 @@
                     if (spec.ariaDim) b.setAttribute('aria-disabled', 'true');
                     if (spec.pressed) b.setAttribute('aria-pressed', 'true');
                     if (spec.current) b.setAttribute('aria-current', 'page');
+                    if (spec.unread) b.dataset.unread = '';
                     if (spec.probe) b.dataset.probe = spec.probe;
                 }
 
@@ -265,6 +266,7 @@
                     buildVariants(row('variants'));
                     buildLinks(row('variants'));
                     buildSeats(row('seats'));
+                    buildUnreadPair(row('seats'));
                 }
 
                 /** @param {HTMLElement} row */
@@ -304,6 +306,32 @@
                     }
                 }
 
+                /** @param {string} probe @param {string} label @param {boolean} unread @returns {HTMLButtonElement} */
+                function unreadProbe(probe, label, unread) {
+                    console.assert(typeof probe === 'string' && probe.length > 0, 'button wall: unreadProbe expects a non-empty probe name');
+                    console.assert(typeof label === 'string' && label.length > 0, 'button wall: unreadProbe expects a non-empty label');
+                    console.assert(typeof unread === 'boolean', 'button wall: unreadProbe expects a boolean unread');
+                    const b = btn({ size: 'sm', label, unread, probe });
+                    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                    svg.setAttribute('viewBox', '0 0 24 24');
+                    svg.setAttribute('width', '14');
+                    svg.setAttribute('height', '14');
+                    svg.setAttribute('fill', 'none');
+                    svg.setAttribute('stroke', 'currentColor');
+                    svg.setAttribute('stroke-width', '2');
+                    svg.setAttribute('aria-hidden', 'true');
+                    svg.innerHTML = '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/>';
+                    b.insertBefore(svg, b.firstChild);
+                    return b;
+                }
+
+                /** @param {HTMLElement} row */
+                function buildUnreadPair(row) {
+                    console.assert(row instanceof HTMLElement, 'button wall: buildUnreadPair expects a row element');
+                    row.appendChild(unreadProbe('unread', 'Unread', true));
+                    row.appendChild(unreadProbe('unread-rest', 'Rest', false));
+                }
+
                 /** @param {string} roomId @param {string} roomName @param {number[]} surface */
                 function sanity(roomId, roomName, surface) {
                     const root = need(document.getElementById(roomId));
@@ -335,6 +363,7 @@
                     sanityStates(root, roomName);
                     sanityLinks(root, roomName);
                     sanitySeats(root, roomName);
+                    sanityUnread(root, roomName);
                 }
 
                 /* the state vocabulary graph.js's checkKitStates pins on the page — both rooms, always */
@@ -405,6 +434,32 @@
                         const ref = need(root.querySelector(`[data-probe="ref-${seat.id}"]`));
                         check(`${roomName}: seat ${seat.id} is the kit's own face`, faceOf(mine) === faceOf(ref));
                     }
+                }
+
+                /** @param {HTMLElement} el @param {string} what @returns {SVGElement} */
+                function oneGlyph(el, what) {
+                    console.assert(el instanceof HTMLElement, 'button wall: oneGlyph expects an HTMLElement');
+                    console.assert(typeof what === 'string' && what.length > 0, 'button wall: oneGlyph expects a non-empty name');
+                    const svgs = el.querySelectorAll('svg');
+                    if (svgs.length !== 1) throw new Error(`button wall: ${what} must carry exactly one <svg> — read ${svgs.length}`);
+                    const svg = svgs[0];
+                    if (!(svg instanceof SVGElement)) throw new Error(`button wall: ${what} must carry exactly one <svg>`);
+                    return svg;
+                }
+
+                /** @param {HTMLElement} root @param {string} roomName */
+                function sanityUnread(root, roomName) {
+                    console.assert(root instanceof HTMLElement, 'button wall: sanityUnread expects a root element');
+                    console.assert(typeof roomName === 'string' && roomName.length > 0, 'button wall: sanityUnread expects a non-empty room name');
+                    const unread = need(root.querySelector('[data-probe="unread"]'));
+                    const rest = need(root.querySelector('[data-probe="unread-rest"]'));
+                    const accent = need(root.querySelector('[data-probe="accent-md"]'));
+                    const svg = oneGlyph(unread, 'the unread seat');
+                    const restSvg = oneGlyph(rest, 'the rest seat');
+                    check(`${roomName}: unread glyph is the accent, rest glyph is the kit's muted ink`,
+                        unread.hasAttribute('data-unread')
+                        && getComputedStyle(svg).color === getComputedStyle(accent).backgroundColor
+                        && getComputedStyle(restSvg).color === getComputedStyle(rest).color);
                 }
 
                 /** @param {string} roomId @returns {string} */

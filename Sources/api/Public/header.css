@@ -101,8 +101,14 @@
 @media (max-width: 840px) { /* = header.js STACK_BP — 9px above the 831px touch, do not lower; app.js's checkHeaderSheet pins the pair */
     .hdr {
         grid-template-columns: minmax(0, 1fr);
-        row-gap: 12px; /* clears the switch's 9px count-badge overhang */
+        row-gap: 12px;
     }
+
+    .hdr-center { order: 1; }
+
+    .hdr-left { order: 2; }
+
+    .hdr-right { order: 3; }
 
     .hdr-left,
     .hdr-center,

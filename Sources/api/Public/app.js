@@ -5615,6 +5615,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const HDR_PLANE = 'rgb(255, 255, 255)', HDR_SEAM = 'rgba(0, 0, 0, 0.06)', HDR_LAYER = '100';
     const HDR_SEAM_WIDTH = '1px', HDR_SEAM_STYLE = 'solid', HDR_POSITION = 'sticky', HDR_TOP = '0px';
     const HDR_TOLERANCE_PX = 1;
+    const LADDER_CLAIM = 'centre · left · right one row-gap apart';
     const NEXT_PAINT_TASK_MS = 80;
     const HDR_SLOT_SELECTOR = /^\.hdr(?:-(?:left|center|right|ext))?(?::empty)?$|^\[data-ext-toggle\]$/;
     const HDR_REDUCED_MOTION_QUERY = 'prefers-reduced-motion';
@@ -5918,9 +5919,10 @@ document.addEventListener('DOMContentLoaded', function() {
         const left = sanityKit.mustFind(hdr, HDR_LEFT_SLOT, 'header'), right = sanityKit.mustFind(hdr, HDR_RIGHT_SLOT, 'header');
         const gap = parseFloat(getComputedStyle(hdr).rowGap), l = left.getBoundingClientRect(), c = center.getBoundingClientRect(), r = right.getBoundingClientRect();
         console.assert(Number.isFinite(gap) && gap > 0, `header: stacked rail must declare a positive numeric row-gap — read ${gap}`);
-        console.assert(getComputedStyle(center).display !== HDR_DISPLAY_NONE
-            && Math.abs(c.top - l.bottom - gap) <= HDR_TOLERANCE_PX && Math.abs(r.top - c.bottom - gap) <= HDR_TOLERANCE_PX,
-            `header: the stacked rail reads left · centre · right one row-gap apart (${gap}px) — the switch takes the middle row`);
+        console.assert([center, left, right].every(slot => getComputedStyle(slot).display !== HDR_DISPLAY_NONE),
+            'header: centre, left and right must all paint in the stack — a hidden slot would read a 0-top row');
+        console.assert(Math.abs(l.top - c.bottom - gap) <= HDR_TOLERANCE_PX && Math.abs(r.top - l.bottom - gap) <= HDR_TOLERANCE_PX,
+            `header: the stacked rail reads ${LADDER_CLAIM} (${gap}px) — the switch leads the stack`);
     }
 
     /** @param {HTMLElement} hdr */

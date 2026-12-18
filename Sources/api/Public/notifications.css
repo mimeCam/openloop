@@ -10,6 +10,7 @@
     --accent-red-deep: #d70015; /* armed fill — white text passes 4.5:1 (the graph.html Danger-zone trio; button.css's danger contract) */
     --accent-red-soft: #ff6961; /* danger label + count badge text */
     --accent-blue:    #0a84ff;
+    --accent-violet:  #a78bfa;
     --text-primary:   #f0f0f5;
     --text-muted:     #8e8ea0;
     --text-faint:     #4a4a5a; /* separators only — 2.0:1 carries nothing functional */
@@ -169,6 +170,19 @@
     align-items: center;
     gap: var(--type-bar-gap);
     margin: 0 0 var(--type-bar-bottom);
+}
+.ntf-type-count {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+}
+.btn[data-unread] .ntf-type-count { color: var(--btn-accent-fill); }
+.ntf-type-count.ntf-type-count-in { animation: ntf-type-count-in 180ms ease-out; }
+@keyframes ntf-type-count-in {
+    0% { opacity: 0; transform: scale(0.9); }
+    100% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ntf-type-count.ntf-type-count-in { animation: none; }
 }
 
 .list {

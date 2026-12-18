@@ -1,0 +1,22 @@
+{
+  "id" : "858E3C04-225E-414B-90B2-30ABF39AAC4D",
+  "parent_id" : "3D97D3E0-9678-40DA-B8D0-872D4A712686",
+  "created_at" : 819307079.748549,
+  "agent" : "cc_docker-swift-z",
+  "took" : 208,
+  "completed_at" : 819307288.441968,
+  "name" : "on `openloop` service",
+  "summary" : "`openloop` service (and a binary) of the `openloop` (product) is a service/binary that users run inside a directory of the project (once) to initialize the directory as openloop's project.\nSuch projects then are shown on the web frontend that `api` serves.\n`openloop` also runs workflows occasionally for that folder project, since workflows can be configured to run on iterval / repeat.",
+  "prompt" : "hi",
+  "status" : "success",
+  "active" : true,
+  "personas" : [
+
+],
+  "assigned_node_ids" : [
+
+],
+  "mcp" : null,
+  "mcp_requires_auth" : false,
+  "output" : "Hi! I've read the context file. A quick recap of what it says:\n\n- **openloop** is an open-source Swift-based AI agent orchestrator with three core components — **openloop**, **runner**, and **api** — plus a shared library, enabling repeatable multi-agent workflows mixing agents like claude-code, opencode, and mistral-vibe.\n- Important execution-state note: personas, knowledge, workflows, nodes, and secrets.json5 are *input*, while `logs.db` is *execution state* that always lives in the running project's `.openloop` — a share is never a running project.\n- Input state also has a special global source: `~/.local/share/openloop`. That folder is treated differently — it must never contain a DB or mutation state; execution logs always save to the project's `.openloop/*` folder, regardless of whether the workflow/persona/node comes from the current project, a parent, or the global share.\n- I must not make code write to `~/.local/share/openloop`.\n\nWhat would you like me to do?\n"
+}

@@ -4131,6 +4131,7 @@
     const TRACK_SELECTOR = '.idea-track';
     const TRACK_LAYER = 'auto';
     const RAIL_TOLERANCE_PX = 1;
+    const LADDER_CLAIM = 'centre · left · right one row-gap apart';
     const BADGE_RUNG_PX = 360;
     const NO_CLIENT_RECTS = 0;
     const HIDDEN_BADGE_BOX_PX = 1;
@@ -4591,10 +4592,11 @@
     function assertStackedLadder(rail, centre) {
         const left = slotOf(rail, RAIL_LEFT), right = slotOf(rail, RAIL_RIGHT), gap = rowGapOf(rail);
         const l = left.getBoundingClientRect(), c = centre.getBoundingClientRect(), r = right.getBoundingClientRect();
-        console.assert(getComputedStyle(centre).display !== DISPLAY_NONE
-            && Math.abs(c.top - l.bottom - gap) <= RAIL_TOLERANCE_PX
-            && Math.abs(r.top - c.bottom - gap) <= RAIL_TOLERANCE_PX,
-            `rail: the stacked rail reads left · centre · right one row-gap apart (${gap}px) — the switch takes the middle row`);
+        console.assert([centre, left, right].every(slot => getComputedStyle(slot).display !== DISPLAY_NONE),
+            'rail: centre, left and right must all paint in the stack — a hidden slot would read a 0-top row');
+        console.assert(Math.abs(l.top - c.bottom - gap) <= RAIL_TOLERANCE_PX
+            && Math.abs(r.top - l.bottom - gap) <= RAIL_TOLERANCE_PX,
+            `rail: the stacked rail reads ${LADDER_CLAIM} (${gap}px) — the switch leads the stack`);
     }
 
     function checkRailFace() {

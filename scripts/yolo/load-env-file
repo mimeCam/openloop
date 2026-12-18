@@ -22,7 +22,7 @@ if [ ! -f "$_env" ]; then
     exit 1
 fi
 
-unset API_KEY API_ENDPOINT
+unset API_KEY API_ENDPOINT CLAUDE_CODE_MAX_CONTEXT_TOKENS
 set -a
 . "$_env"
 set +a

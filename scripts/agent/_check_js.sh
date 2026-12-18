@@ -21,7 +21,7 @@
 # 20. one home for the sheet's focus return: header.js's setOpen is the only place a closed .hdr-ext hands focus back (the seat, never the page) — never a wearer's close handler — and notifications.js's SANITY_CHECKS names checkSheetFocusReturn, because a dropped check leaves the door green while proving nothing. Behaviour (a real Escape inside the open sheet, at 500px and on the docked pose) is the door's job, never this pin's.
 # 21. one home for the width reveal: ideas.js calls bindWidthResizeReveal() exactly ONCE and ABOVE the `if (sanityDoorOpen)` split — a second call below the split ships green and kills the live page, because the door returns before the live wiring runs — owns exactly ONE resize listener (a raw twin beside the guarded one arms two timers per turn), keeps the guard sentence that refuses a second bind, and names checkResizeReveal in SANITY_CHECKS. Behaviour (the guard's throw, one timer per width change) is the door's job, never this pin's.
 # 22. the bare address is the front door: the home page's file name is never an address (no page and no script under Sources/api/Public wears index.html as an attribute value or a quoted literal — the only reason to write it is to navigate to it), the home page writes no URL (none of the scripts index.html loads — the list is read from the page, never hand-copied — assigns location / location.href / location.pathname or calls location.replace/assign or history.pushState/replaceState: graph.js and notifications.js legitimately do, index.html loads neither, and a blanket pin is born red and gets weakened instead of obeyed), and the road home is ONE spelling — viewswitch.js's HOME_HREF is the href the Projects seat wears on all three wearers (the seat contract compares hrefs to hrefOf at runtime, where no gate reads a console.assert). The address bar itself — the HTTP front door, the click, the round trip — is scripts/agent/_check_address.sh's job, never this pin's.
-# 23. notifications type bar: notifications.js calls bindTypeBar() exactly once above the `if (sanityDoorOpen)` split, keeps its re-bind guard, names all 9 type-filter checks in SANITY_CHECKS, and notifications.css carries zero .ntf-type-btn / .ntf-types button skin rules (button.css owns every face property).
+# 23. notifications type bar: notifications.js calls bindTypeBar() exactly once above the `if (sanityDoorOpen)` split, keeps its re-bind guard, names all 10 type-filter checks in SANITY_CHECKS, and notifications.css carries zero .ntf-type-btn / .ntf-types button skin rules and zero data-unread glyph rules — button.css owns the glyph's unread rule, notifications.css owns the unread count's rule (one face per home).
 # Legacy bodies stay guarded at runtime (instanceof fail-loud), not typed - do not bulk-migrate here.
 set -o errexit
 set -o nounset
@@ -1604,14 +1604,14 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - the bare address is the fr
 })();
 JS
 
-node - "$public" <<'JS' || { echo "check-js: FAILED - notifications type bar pin: bindTypeBar() once above sanity split, all 9 type checks in SANITY_CHECKS, zero page-local button skin in notifications.css (drift above)" >&2; fail=1; }
+node - "$public" <<'JS' || { echo "check-js: FAILED - notifications type bar pin: bindTypeBar() once above sanity split, all 10 type checks in SANITY_CHECKS, zero page-local button skin in notifications.css, the unread rule split one face per home (glyph kit-owned, count page-owned) (drift above)" >&2; fail=1; }
 (() => {
     'use strict';
     const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
     const FILE_ENCODING = 'utf8';
     const FAILURE_EXIT_CODE = 1;
     const EXPECTED_BIND_SITES = 1;
-    const SCRIPT = 'notifications.js', SHEET = 'notifications.css';
+    const SCRIPT = 'notifications.js', SHEET = 'notifications.css', BUTTON_SHEET = 'button.css';
     const COMMENTS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
     const IDENT_TOKEN = /\w+/g;
     const SPLIT = 'if (sanityDoorOpen)';
@@ -1619,10 +1619,13 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - notifications type bar pin
     const GUARD_LINE = "if (typeBarBound) throw new Error('bindTypeBar: must bind exactly once');";
     const SANITY_LIST = /const SANITY_CHECKS = \[([\s\S]*?)\];/;
     const TYPE_BTN_RULE = /\.ntf-type-btn\b|\.ntf-types\s+button\b/;
+    const COUNT_RULE = /\.btn\[data-unread\]\s*\.ntf-type-count/;
+    const GLYPH_RULE_SELECTOR = /\.btn\[data-unread\][^{\n]*/g;
+    const GLYPH_RULE_PATTERN = />\s*svg/;
     const CHECKS = Object.freeze([
         'checkTypePredicates', 'checkTypeBarContract', 'checkTypeSelectionFlow',
         'checkTypeZeroMatchActions', 'checkTypeFilterStatus', 'checkTypeZeroMatchAndAnnounce',
-        'checkTypeUrlState', 'checkTypeBarFaceParity', 'checkTypeBarGeometry',
+        'checkTypeUrlState', 'checkTypeBarFaceParity', 'checkTypeBarGeometry', 'checkTypeBarUnreadPose',
     ]);
     const [, , dir] = process.argv;
     assert(typeof dir === 'string' && dir.length > 0, 'the pin reads a directory - pass Sources/api/Public');
@@ -1672,8 +1675,21 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - notifications type bar pin
             : [];
     }
 
-    const js = readClean(SCRIPT), css = readClean(SHEET);
-    const wounds = [...bindWounds(js), ...doorWounds(js), ...cssWounds(css)];
+    /** @param {string} css @param {string} kitCss @returns {string[]} */
+    function unreadRuleWounds(css, kitCss) {
+        assert(css.length > 0 && kitCss.length > 0, `${SHEET} and ${BUTTON_SHEET}: cleaned source must be non-empty`);
+        const out = [];
+        const kitSvgRules = [...kitCss.matchAll(GLYPH_RULE_SELECTOR)].map(m => m[0].trim()).filter(sel => GLYPH_RULE_PATTERN.test(sel));
+        if (kitSvgRules.length === 0) out.push(`${BUTTON_SHEET}: missing the unread glyph rule (.btn[data-unread] > svg) — button.css owns the glyph`);
+        if (COUNT_RULE.test(kitCss)) out.push(`${BUTTON_SHEET}: declares a .ntf-type-count rule — the count's ink is page-owned (${SHEET})`);
+        if (!COUNT_RULE.test(css)) out.push(`${SHEET}: missing the unread count rule (.btn[data-unread] .ntf-type-count) — the count's ink is page-owned`);
+        const pageGlyphRules = [...css.matchAll(GLYPH_RULE_SELECTOR)].map(m => m[0].trim()).filter(sel => GLYPH_RULE_PATTERN.test(sel));
+        if (pageGlyphRules.length > 0) out.push(`${SHEET}: declares a data-unread glyph rule — button.css owns the glyph`);
+        return out;
+    }
+
+    const js = readClean(SCRIPT), css = readClean(SHEET), kitCss = readClean(BUTTON_SHEET);
+    const wounds = [...bindWounds(js), ...doorWounds(js), ...cssWounds(css), ...unreadRuleWounds(css, kitCss)];
     if (wounds.length > 0) { console.error(wounds.join('\n')); process.exit(FAILURE_EXIT_CODE); }
 })();
 JS

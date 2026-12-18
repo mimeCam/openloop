@@ -1,0 +1,22 @@
+{
+  "id" : "27E45352-C2D0-4C0F-965F-92DCAD569268",
+  "parent_id" : "3D97D3E0-9678-40DA-B8D0-872D4A712686",
+  "created_at" : 819308019.416308,
+  "agent" : "cc_docker-swift-z",
+  "took" : 28,
+  "completed_at" : 819308048.062172,
+  "name" : null,
+  "summary" : "`runner` service runs worksflows for `openloop` (product).",
+  "prompt" : "hi",
+  "status" : "success",
+  "active" : true,
+  "personas" : [
+
+],
+  "assigned_node_ids" : [
+
+],
+  "mcp" : null,
+  "mcp_requires_auth" : false,
+  "output" : "Hi! I've read the context file. Here's a quick summary of what I have in mind:\n\n- **openloop** — an open-source Swift-based AI agent orchestrator with three core components (`openloop`, `runner`, `api`) plus a shared library, enabling repeatable multi-agent workflows mixing agents like claude-code, opencode, and mistral-vibe.\n- **Input vs. execution state**: personas, knowledge, workflows, nodes, and `secrets.json5` are all input; `logs.db` is execution state and lives in the running project's `.openloop` folder (never in the shared/input state).\n- **Global input source**: `~/.local/share/openloop` is treated specially — it can never contain db or mutation state; execution logs always go to the project's `.openloop/*` folder, regardless of where the workflow/persona/node originates.\n\nWhat would you like to do?\n"
+}

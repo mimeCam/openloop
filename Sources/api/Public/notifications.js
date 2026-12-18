@@ -118,7 +118,9 @@
     /** @param {URLSearchParams} params @returns {string} */
     function readQueryParam(params) {
         console.assert(params instanceof URLSearchParams, 'readQueryParam: expects URLSearchParams');
-        return params.get(URL_PARAM.QUERY) ?? '';
+        const q = params.get(URL_PARAM.QUERY);
+        if (q === null) return ''; // an absent ?q= canonicalizes to the empty query
+        return q;
     }
 
     /** @param {{ search: string }} url @returns {{ q: string, type: TypeFilter }} */
@@ -135,8 +137,8 @@
     function setOrDeleteParam(params, key, value) {
         console.assert(params instanceof URLSearchParams && key.length > 0, 'setOrDeleteParam: expects URLSearchParams and non-empty key');
         console.assert(value === null || typeof value === 'string', 'setOrDeleteParam: value must be string or null');
-        if (value) params.set(key, value);
-        else params.delete(key);
+        if (value === null || value.length === 0) params.delete(key);
+        else params.set(key, value);
     }
 
     /** @param {string} q @param {TypeFilter} [type=selectedType] */
@@ -163,7 +165,11 @@
     // TODO: filter — scoped mode (?instance=) drops the path chip, so a path-only match shows no highlight
     const queryTokens = q => q.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
-    const notifText = n => `${n.title} ${n.instance_path} ${n.prompt || ''}`.toLowerCase();
+    // an absent or non-string prompt is not a crash — the wire allows it and notifText tolerates it
+    /** @param {{ prompt?: unknown }} n @returns {string} */
+    const promptText = n => typeof n.prompt === 'string' ? n.prompt : '';
+
+    const notifText = n => `${n.title} ${n.instance_path} ${promptText(n)}`.toLowerCase();
 
     const matches = (n, tokens) => {
         if (!tokens.length) return true;
@@ -585,7 +591,7 @@
 
     function headHtml(n, scoped = !!instanceParam) {
         const tokens = queryTokens(query);
-        const full = !scoped && tokens.length && chipHidesHit(n, tokens);
+        const full = !scoped && tokens.length > 0 && chipHidesHit(n, tokens);
         const label = full ? n.instance_path : shortPath(n.instance_path);
         const chip = scoped ? '' : `<span class="notif-path" title="${esc(n.instance_path)}">${hl(label, tokens)}</span>
             <span class="notif-sep" aria-hidden="true">·</span>`;
@@ -856,8 +862,9 @@
     }
 
     const scopeLabel = p => {
-        console.assert(typeof p === 'string' || p === null, 'scopeLabel: expects the instance param — a string or null');
-        return p ? shortPath(p) : '';
+        console.assert(p === null || typeof p === 'string', 'scopeLabel: expects the instance param — a string or null');
+        if (p === null || p === '') return '';
+        return shortPath(p);
     };
 
     function renderScope() {
@@ -865,7 +872,8 @@
         const text = sanityKit.mustFind(strip, SCOPE_TEXT_SELECTOR, SCOPE_TEXT_LABEL);
         const label = scopeLabel(instanceParam);
         text.textContent = label;
-        strip.title = instanceParam || '';
+        if (instanceParam === null || instanceParam === '') strip.removeAttribute('title');
+        else strip.title = instanceParam;
         strip.hidden = !label;
     }
 
@@ -978,7 +986,6 @@
     /** @returns {HTMLElement} */
     function extSeat() { return sanityKit.mustFind(document, EXT_TOGGLE, 'extension toggle'); }
 
-    // the open side of this handoff defers the focus one frame: the phone's sheet is visibility:hidden for its first 180ms, so a focus that lands the same frame the flip does is a focus landed on an invisible sheet — the desktop pose is already visible and keeps the immediate sync focus
     /** @param {Event} event */
     function onExtToggle(event) {
         const open = /** @type {{ open?: unknown }} */ (/** @type {CustomEvent} */ (event).detail)?.open;
@@ -999,10 +1006,38 @@
         return unhandledMode(mode);
     }
 
-    /** @param {HTMLElement} row */
-    function deferPhoneOpenFocus(row) {
-        // the phone's sheet is visibility:hidden for its first 180ms — the deferred callback fires one frame after the flip and re-checks the row at fire time — a focus that lands into a closed or hidden sheet is a no-op, never a yank
-        requestAnimationFrame(() => requestAnimationFrame(() => focusPhoneInput(row)));
+    const VISIBILITY_VISIBLE = 'visible';
+    const SETTLED_OPACITY = 1;
+    const SETTLE_WATCH_MAX_FRAMES = 120;
+
+    /** @param {{ visibility: string, opacity: number }} pose @returns {boolean} */
+    function isSettledPose({ visibility, opacity }) {
+        console.assert(visibility !== null && typeof visibility === 'string' && Number.isFinite(opacity),
+            'isSettledPose: expects { visibility: string, opacity: number }');
+        return visibility === VISIBILITY_VISIBLE && opacity === SETTLED_OPACITY;
+    }
+
+    /** @param {HTMLElement} row @returns {boolean} */
+    function sheetSettled(row) {
+        console.assert(row instanceof HTMLElement, 'sheetSettled: expects an HTMLElement row');
+        const pose = getComputedStyle(row);
+        return isSettledPose({ visibility: pose.visibility, opacity: parseFloat(pose.opacity) });
+    }
+
+    /** @param {HTMLElement} row @param {number} [framesElapsed=0] */
+    function deferPhoneOpenFocus(row, framesElapsed = 0) {
+        console.assert(row instanceof HTMLElement && Number.isInteger(framesElapsed) && framesElapsed >= 0,
+            'deferPhoneOpenFocus: expects an HTMLElement row and a non-negative integer frame count');
+        if (!row.isConnected || !headerKit.isOpen(row)) return;
+        if (!sheetSettled(row)) {
+            if (framesElapsed >= SETTLE_WATCH_MAX_FRAMES) {
+                console.assert(false, `sheet: the sheet never settled within ${SETTLE_WATCH_MAX_FRAMES} frames — the phone handoff must not spin rAF forever`);
+                return;
+            }
+            requestAnimationFrame(() => deferPhoneOpenFocus(row, framesElapsed + 1));
+            return;
+        }
+        requestAnimationFrame(() => focusPhoneInput(row));
     }
 
     /** @param {HTMLElement} row */
@@ -1091,21 +1126,135 @@
         return btn;
     }
 
-    /** @param {HTMLButtonElement} btn @param {boolean} disabled */
-    function syncTypeSeat(btn, disabled) {
-        console.assert(btn instanceof HTMLButtonElement && typeof disabled === 'boolean', 'syncTypeSeat: expects button and boolean disabled');
-        btn.setAttribute(TYPE_BAR.ARIA_PRESSED, String(seatType(btn) === selectedType));
+    // MARK: per-seat count
+    const TYPE_COUNT_CLASS = 'ntf-type-count';
+    const COUNT_IN_CLASS = 'ntf-type-count-in';
+    const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+    const UNREAD_ATTR = 'data-unread';
+
+    /** @param {number} count @returns {string} */
+    function countText(count) {
+        console.assert(Number.isInteger(count) && count > 0, `countText: expects a positive integer count, got ${count}`);
+        return ` (${count})`;
+    }
+
+    /** @param {HTMLButtonElement} btn @returns {HTMLElement | null} */
+    function countSpan(btn) {
+        console.assert(btn instanceof HTMLButtonElement, 'countSpan: expects an HTMLButtonElement');
+        return btn.querySelector(`.${TYPE_COUNT_CLASS}`);
+    }
+
+    /** @param {TypeFilter} type @returns {number} */
+    function unreadCountFor(type) {
+        console.assert(isTypeFilter(type), 'unreadCountFor: expects a TypeFilter');
+        return items.filter(n => !n.read && matchesType(n, type)).length;
+    }
+
+    /** @param {TypeFilter} type @param {number} count @returns {string} */
+    function seatTooltip(type, count) {
+        console.assert(isTypeFilter(type) && Number.isInteger(count) && count > 0,
+            'seatTooltip: expects a TypeFilter and a positive count');
+        const noun = type === ALL_TYPES ? 'notification' : kindEntry(type).noun;
+        return `${count} unread ${plural(count, noun, `${noun}s`)}`;
+    }
+
+    /** @param {HTMLElement} span */
+    function popTypeCount(span) {
+        console.assert(span instanceof HTMLElement, 'popTypeCount: expects an HTMLElement');
+        if (window.matchMedia(REDUCED_MOTION_QUERY).matches) return;
+        span.classList.remove(COUNT_IN_CLASS);
+        void span.offsetWidth;
+        span.classList.add(COUNT_IN_CLASS);
+        span.addEventListener('animationend', () => span.classList.remove(COUNT_IN_CLASS), { once: true });
+    }
+
+    /** @param {HTMLButtonElement} btn @param {Element | null} stray */
+    function clearMountedCount(btn, stray) {
+        console.assert(btn instanceof HTMLButtonElement, 'clearMountedCount: expects an HTMLButtonElement');
+        console.assert(stray === null || stray instanceof Element, 'clearMountedCount: expects an Element or null');
+        if (stray) stray.remove();
+        btn.removeAttribute('title');
+    }
+
+    /** @param {HTMLButtonElement} btn @param {number} count */
+    function mountCountSpan(btn, count) {
+        console.assert(btn instanceof HTMLButtonElement && Number.isInteger(count) && count > 0,
+            'mountCountSpan: expects an HTMLButtonElement and a positive count');
+        const span = document.createElement('span');
+        span.className = TYPE_COUNT_CLASS;
+        span.textContent = countText(count);
+        btn.appendChild(span);
+        popTypeCount(span);
+    }
+
+    /** @param {HTMLButtonElement} btn @param {TypeFilter} type @param {number} count */
+    function setSeatTitle(btn, type, count) {
+        console.assert(btn instanceof HTMLButtonElement && isTypeFilter(type) && Number.isInteger(count) && count > 0,
+            'setSeatTitle: expects button, TypeFilter and positive count');
+        const want = seatTooltip(type, count);
+        if (btn.getAttribute('title') !== want) btn.setAttribute('title', want);
+    }
+
+    /** @param {HTMLButtonElement} btn @param {number} count */
+    function syncCountSpan(btn, count) {
+        console.assert(btn instanceof HTMLButtonElement && Number.isInteger(count) && count > 0,
+            'syncCountSpan: expects button and positive count');
+        const text = countText(count);
+        const existing = countSpan(btn);
+        if (existing === null) return mountCountSpan(btn, count);
+        if (existing.textContent === text) return;
+        existing.textContent = text;
+        popTypeCount(existing);
+    }
+
+    /** @param {HTMLButtonElement} btn @param {boolean} unread */
+    function syncUnreadAttr(btn, unread) {
+        console.assert(btn instanceof HTMLButtonElement && typeof unread === 'boolean',
+            'syncUnreadAttr: expects button and boolean unread');
+        btn.toggleAttribute(UNREAD_ATTR, unread);
+    }
+
+    /** @param {HTMLButtonElement} btn @param {TypeFilter} type */
+    function syncTypeCount(btn, type) {
+        console.assert(btn instanceof HTMLButtonElement && isTypeFilter(type), 'syncTypeCount: expects button and TypeFilter');
+        const count = unreadCountFor(type);
+        syncUnreadAttr(btn, count > 0);
+        if (count === 0) return clearMountedCount(btn, countSpan(btn));
+        setSeatTitle(btn, type, count);
+        syncCountSpan(btn, count);
+    }
+
+    /** @param {HTMLButtonElement} btn @param {boolean} disabled @param {TypeFilter} type */
+    function syncTypeSeat(btn, disabled, type) {
+        console.assert(btn instanceof HTMLButtonElement && typeof disabled === 'boolean' && isTypeFilter(type),
+            'syncTypeSeat: expects button, boolean disabled and TypeFilter');
+        btn.setAttribute(TYPE_BAR.ARIA_PRESSED, String(type === selectedType));
         btn.disabled = disabled;
+    }
+
+    /** @param {HTMLButtonElement} btn @param {boolean} disabled */
+    function syncSeat(btn, disabled) {
+        console.assert(btn instanceof HTMLButtonElement && typeof disabled === 'boolean', 'syncSeat: expects button and boolean disabled');
+        const type = seatType(btn);
+        syncTypeSeat(btn, disabled, type);
+        syncTypeCount(btn, type);
+    }
+
+    /** @param {HTMLButtonElement[]} btns */
+    function assertOneSeatPressed(btns) {
+        console.assert(Array.isArray(btns) && btns.length > 0 && btns.every(b => b instanceof HTMLButtonElement),
+            'assertOneSeatPressed: expects non-empty buttons array');
+        const pressed = btns.filter(isSeatPressed).length;
+        console.assert(pressed === TYPE_BAR.EXPECTED_PRESSED,
+            `syncTypeBar: expected ${TYPE_BAR.EXPECTED_PRESSED} pressed seat, got ${pressed}`);
     }
 
     function syncTypeBar() {
         assertTypeValue(selectedType, 'syncTypeBar');
         const btns = typeButtons();
         const disabled = items.length === 0 && selectedType === ALL_TYPES;
-        for (const btn of btns) syncTypeSeat(btn, disabled);
-        const pressedCount = btns.filter(isSeatPressed).length;
-        console.assert(pressedCount === TYPE_BAR.EXPECTED_PRESSED,
-            `syncTypeBar: expected ${TYPE_BAR.EXPECTED_PRESSED} pressed seat, got ${pressedCount}`);
+        for (const btn of btns) syncSeat(btn, disabled);
+        assertOneSeatPressed(btns);
     }
 
     /** @param {MouseEvent} e */
@@ -1997,8 +2146,9 @@ Press / to focus · Esc to clear`;
 
     // MARK: the two widths and the two rooms
     const RAIL_TOLERANCE_PX = 1;
+    const DISPLAY_NONE = 'none';
     const MIDLINE_CLAIM = 'the switch sits on the page midline';
-    const LADDER_CLAIM = 'left · centre · right one row-gap apart';
+    const LADDER_CLAIM = 'centre · left · right one row-gap apart';
     const POSE_STACKED_LABEL = 'stacked';
     const POSE_ROW_LABEL = 'row';
     const DARK_ROOM = 'room-dark';
@@ -2229,10 +2379,11 @@ Press / to focus · Esc to clear`;
         const left = sanityKit.mustFind(rail, RAIL_LEFT, RAIL_SLOT_CHECK), right = sanityKit.mustFind(rail, RAIL_RIGHT, RAIL_SLOT_CHECK);
         const gap = rowGapOf(rail);
         const l = left.getBoundingClientRect(), c = centre.getBoundingClientRect(), r = right.getBoundingClientRect();
-        console.assert(getComputedStyle(centre).display !== 'none'
-            && Math.abs(c.top - l.bottom - gap) <= RAIL_TOLERANCE_PX
-            && Math.abs(r.top - c.bottom - gap) <= RAIL_TOLERANCE_PX,
-            `rail: the stacked rail reads ${LADDER_CLAIM} (${gap}px) — the switch takes the middle row`);
+        console.assert([centre, left, right].every(slot => getComputedStyle(slot).display !== DISPLAY_NONE),
+            'rail: centre, left and right must all paint in the stack — a hidden slot would read a 0-top row');
+        console.assert(Math.abs(l.top - c.bottom - gap) <= RAIL_TOLERANCE_PX
+            && Math.abs(r.top - l.bottom - gap) <= RAIL_TOLERANCE_PX,
+            `rail: the stacked rail reads ${LADDER_CLAIM} (${gap}px) — the switch leads the stack`);
         return LADDER_CLAIM;
     }
 
@@ -2457,8 +2608,8 @@ Press / to focus · Esc to clear`;
     const ESCAPE_KEY = 'Escape';
     const FILTER_CLEAR = `.${FILTER_CLEAR_CLASS}`;
     const SHEET_TRANSITION_SUSPENDED = 'none';
-    const VISIBILITY_VISIBLE = 'visible';
-    const SHEET_SETTLE_MS = 210; // the 180ms open transition plus buffer — the probe waits the transition out and reads the settled pose
+    // the 180ms open transition does not advance through the gate's rAF yields — the virtual clock jumps on a timer
+    const FOCUS_LAND_TIMEOUT_MS = 5000;
     const FILTER_FIXTURE = {
         kind: 'node_run', node_id: 'n1', success: true, took: 1, ended_at: 1, read: false,
         id: 'r1', instance_path: '/x/deep/project', title: 'deploy-migration', prompt: null,
@@ -2530,34 +2681,37 @@ Press / to focus · Esc to clear`;
 
     /** @param {HTMLElement} row @param {HTMLElement} seat @returns {Promise<void>} */
     async function assertPhoneOpenHandoff(row, seat) {
+        console.assert(row instanceof HTMLElement && seat instanceof HTMLElement, 'assertPhoneOpenHandoff: expects row and seat elements');
         paintFilterFixture();
-        headerKit.setOpen(row, true);
-        // same-frame truth: the deferred focus has not landed yet — the flip and the focus must not be the same moment
-        console.assert(document.activeElement !== filterInput(),
-            'deck: the deferred open-side focus has not landed the same frame the sheet opens — the claim below would be vacuous');
-        await awaitDeferredFocusFrames();
-        await waitForSheetSettle();
-        assertTheSettledPose(row);
-        closeThroughRealPath(row, seat);
+        const input = filterInput();
+        /** @type {(pose: { visibility: string, opacity: number }) => void} */
+        let resolveLand;
+        const landed = new Promise(resolve => { resolveLand = resolve; });
+        const onFocusIn = () => {
+            const pose = getComputedStyle(row);
+            resolveLand({ visibility: pose.visibility, opacity: parseFloat(pose.opacity) });
+        };
+        input.addEventListener('focusin', onFocusIn, { once: true });
+        try {
+            headerKit.setOpen(row, true);
+            console.assert(document.activeElement !== input,
+                'deck: the deferred open-side focus has not landed the same frame the sheet opens — the claim below would be vacuous');
+            const pose = await Promise.race([landed, waitGrace().then(() => null)]);
+            if (pose === null) {
+                console.assert(false, 'deck: the deferred open-side focus never landed — the phone handoff must defer focus to the frame after the sheet settles visible');
+            } else {
+                console.assert(isSettledPose(pose),
+                    `deck: the focus landed on a settled sheet — the pose at focus time was visibility=${pose.visibility} opacity=${pose.opacity}`);
+            }
+            closeThroughRealPath(row, seat);
+        } finally {
+            input.removeEventListener('focusin', onFocusIn);
+        }
     }
 
     /** @returns {Promise<void>} */
-    function awaitDeferredFocusFrames() {
-        // the same frame chain the fix schedules — double-rAF, the ideas.js awaitRailHeightPublish shape
-        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    }
-
-    // the 180ms open transition does not advance through the gate's rAF yields — the virtual clock jumps on a timer, so the probe waits the transition out and reads the settled pose — measured in the real gate
-    /** @returns {Promise<void>} */
-    function waitForSheetSettle() {
-        return new Promise(resolve => setTimeout(resolve, SHEET_SETTLE_MS));
-    }
-
-    /** @param {HTMLElement} row */
-    function assertTheSettledPose(row) {
-        const pose = getComputedStyle(row);
-        console.assert(pose.visibility === VISIBILITY_VISIBLE && parseFloat(pose.opacity) === 1,
-            `deck: the sheet is settled and visible at the probe's read — opacity: 1 after the 180ms transition runs — read visibility=${pose.visibility} opacity=${pose.opacity}`);
+    function waitGrace() {
+        return new Promise(resolve => setTimeout(resolve, FOCUS_LAND_TIMEOUT_MS));
     }
 
     /** @param {HTMLElement} row @param {HTMLElement} seat */
@@ -2621,6 +2775,10 @@ Press / to focus · Esc to clear`;
     // MARK: type filter sanity
     const TYPE_FIXTURE_INSTANCE = '/tmp/demo';
     const FIXTURE_IDS = Object.freeze({ IDEA: 't1', WORKFLOW: 't2', FOLLOW_UP: 't3', GRAPH: 't4', UNKNOWN: 't5' });
+    const UNREAD_FIXTURE_IDS = Object.freeze({ GRAPH_1: 'u1', GRAPH_2: 'u2', IDEA: 'u3', WORKFLOW: 'u4', FOLLOW_UP: 'u5' });
+    const EXPECTED_ALL_UNREAD_COUNT = 3;
+    const EXPECTED_GRAPH_UNREAD_COUNT = 2;
+    const EXPECTED_IDEA_UNREAD_COUNT = 1;
     const UNKNOWN_WIRE_KIND = 'future_kind';
     const INVALID_TYPE_BOGUS = 'bogus';
     const INVALID_TYPE_PROTO = '__proto__';
@@ -2667,6 +2825,8 @@ Press / to focus · Esc to clear`;
     const HIT_BLEED_TOLERANCE_PX = 0.5;
     const SVG_GEO_ATTRS = ['d', 'points', 'cx', 'cy', 'r'];
     const TYPE_BTN_FACE_RULE = /\.ntf-type-btn\b|\.ntf-types\s+button\b/;
+    const ACCENT_TOKEN = '--btn-accent-fill';
+    const GLYPH_INK_TOKEN = '--btn-glyph-ink';
     /** @type {Set<Kind>} */ const WORKFLOW_ONLY_KINDS = new Set([KIND.WORKFLOW, KIND.SESSION_RUN]);
 
     function makeTypeFixture() {
@@ -2681,6 +2841,17 @@ Press / to focus · Esc to clear`;
 
     function makeUnknownKindRow() {
         return { id: FIXTURE_IDS.UNKNOWN, kind: UNKNOWN_WIRE_KIND, title: 'x', instance_path: TYPE_FIXTURE_INSTANCE, success: true, ended_at: Date.now(), read: true };
+    }
+
+    function unreadFixture() {
+        const base = { instance_path: TYPE_FIXTURE_INSTANCE, success: true, ended_at: Date.now() };
+        return [
+            { ...base, id: UNREAD_FIXTURE_IDS.GRAPH_1, kind: KIND.NODE_RUN, node_id: UNREAD_FIXTURE_IDS.GRAPH_1, title: 'build graph 1', read: false },
+            { ...base, id: UNREAD_FIXTURE_IDS.GRAPH_2, kind: KIND.NODE_RUN, node_id: UNREAD_FIXTURE_IDS.GRAPH_2, title: 'build graph 2', read: false },
+            { ...base, id: UNREAD_FIXTURE_IDS.IDEA, kind: KIND.IDEA_DONE, title: 'ship idea', read: false },
+            { ...base, id: UNREAD_FIXTURE_IDS.WORKFLOW, kind: KIND.WORKFLOW, session: UNREAD_FIXTURE_IDS.WORKFLOW, title: 'deploy release', read: true },
+            { ...base, id: UNREAD_FIXTURE_IDS.FOLLOW_UP, kind: KIND.SESSION_RUN, session: UNREAD_FIXTURE_IDS.FOLLOW_UP, node_id: UNREAD_FIXTURE_IDS.FOLLOW_UP, title: 'deploy follow-up', read: true },
+        ];
     }
 
     /** @returns {number} */
@@ -2701,7 +2872,7 @@ Press / to focus · Esc to clear`;
     function seatText(el) {
         console.assert(el instanceof HTMLElement, 'seatText: expects an HTMLElement');
         if (el.textContent === null) throw new Error('type bar: seat textContent is null');
-        return el.textContent.trim();
+        return el.textContent.replace(/\s+/g, ' ').trim();
     }
 
     /** @param {{ items: object[], query: string, selectedType: TypeFilter, href: string }} saved */
@@ -2710,11 +2881,11 @@ Press / to focus · Esc to clear`;
         restoreDeck(saved);
     }
 
-    /** @param {() => void} body */
+    /** @template T @param {() => T} body @returns {T} */
     function withSavedDeck(body) {
         console.assert(typeof body === 'function', 'withSavedDeck: expects callback function');
         const saved = { items, query, selectedType, href: location.href };
-        try { body(); } finally { restoreSavedDeck(saved); }
+        try { return body(); } finally { restoreSavedDeck(saved); }
     }
 
     function checkTypePredicates() {
@@ -2835,6 +3006,15 @@ Press / to focus · Esc to clear`;
             'type bar: wears role="group" and aria-label');
     }
 
+    /** @param {HTMLButtonElement} btn @returns {string} */
+    function seatExpectedText(btn) {
+        console.assert(btn instanceof HTMLButtonElement, 'seatExpectedText: expects an HTMLButtonElement');
+        const type = seatType(btn);
+        const count = unreadCountFor(type);
+        const label = type === ALL_TYPES ? ALL_TYPES_LABEL : typeLabel(type);
+        return count > 0 ? `${label}${countText(count)}` : label;
+    }
+
     /** @param {HTMLButtonElement[]} btns */
     function assertTypeBarSeats(btns) {
         console.assert(Array.isArray(btns) && btns.length > 0, 'assertTypeBarSeats: expects non-empty buttons array');
@@ -2843,8 +3023,8 @@ Press / to focus · Esc to clear`;
             'type bar: non-empty data-type seats match KINDS 1-to-1');
         console.assert(btns.every(b => b.dataset.size === TYPE_BTN_SIZE && b.hasAttribute(TYPE_BAR.ARIA_PRESSED) && !b.hasAttribute(ARIA_SELECTED)),
             'type bar: every seat is .btn[data-size="sm"] with aria-pressed');
-        console.assert(seatType(btns[0]) === ALL_TYPES && seatText(btns[0]) === ALL_TYPES_LABEL, 'type bar: first seat is All');
-        console.assert(typed.every(k => seatText(typeBtn(k)) === typeLabel(k)), 'type bar: seat labels match KINDS');
+        console.assert(seatType(btns[0]) === ALL_TYPES && seatText(btns[0]) === seatExpectedText(btns[0]), 'type bar: first seat is All');
+        console.assert(typed.map(k => typeBtn(k)).every(btn => seatText(btn) === seatExpectedText(btn)), 'type bar: seat labels match KINDS, counts included');
     }
 
     function assertTypeSwitchClicks() {
@@ -3206,11 +3386,20 @@ Press / to focus · Esc to clear`;
             'type url: popstate sync clears query and keeps sheet closed for type-only URL');
     }
 
+    /** @param {HTMLElement} kit @param {HTMLElement} seat */
+    function mirrorTwinTokens(kit, seat) {
+        console.assert(kit instanceof HTMLElement && seat instanceof HTMLElement, 'mirrorTwinTokens: expects kit and seat elements');
+        const accentFill = seat.style.getPropertyValue(ACCENT_TOKEN).trim();
+        if (accentFill === '') throw new Error('type face: the seat carries no --btn-accent-fill — every type seat wears its own accent inline');
+        kit.style.setProperty(ACCENT_TOKEN, accentFill);
+    }
+
     /** @param {HTMLElement} seat @returns {HTMLButtonElement} */
     function makeBareTypeBtn(seat) {
         console.assert(seat instanceof HTMLElement, 'makeBareTypeBtn: expects seat HTMLElement');
         const kit = Object.assign(document.createElement(BTN_TAG), { type: BTN_TYPE, className: BTN_CLASS });
         kit.dataset.size = TYPE_BTN_SIZE;
+        mirrorTwinTokens(kit, seat);
         if (isSeatPressed(seat)) kit.setAttribute(TYPE_BAR.ARIA_PRESSED, TYPE_BAR.ARIA_TRUE);
         return kit;
     }
@@ -3253,6 +3442,113 @@ Press / to focus · Esc to clear`;
         console.log('OK: type bar face parity');
     }
 
+    /** @param {HTMLButtonElement} btn @returns {SVGElement | null} */
+    function svgOf(btn) {
+        console.assert(btn instanceof HTMLButtonElement, 'svgOf: expects an HTMLButtonElement');
+        const svgs = btn.querySelectorAll(SVG_TAG);
+        if (svgs.length === 0) return null;
+        const svg = svgs[0];
+        if (svgs.length !== 1 || !(svg instanceof SVGElement)) throw new Error('type bar unread pose: a seat must carry exactly one <svg>');
+        return svg;
+    }
+
+    /** @param {HTMLButtonElement} btn @returns {SVGElement} */
+    function requireSvg(btn) {
+        const svg = svgOf(btn);
+        if (svg === null) throw new Error('type bar unread pose: a kind seat must carry its glyph — the markup drifted');
+        return svg;
+    }
+
+    /** @param {string} token @returns {number[]} */
+    function rgbOf(token) {
+        console.assert(typeof token === 'string' && token.length > 0, 'rgbOf: expects a non-empty token string');
+        const hex = /^#([0-9a-f]{6})$/i.exec(token);
+        if (hex) return [parseInt(hex[1].slice(0, 2), 16), parseInt(hex[1].slice(2, 4), 16), parseInt(hex[1].slice(4, 6), 16)];
+        const rgb = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(token);
+        if (!rgb) throw new Error(`type bar unread pose: an accent token must parse as hex or rgb() — read "${token}"`);
+        return [+rgb[1], +rgb[2], +rgb[3]];
+    }
+
+    /** @param {HTMLButtonElement} btn @param {string} prop @returns {string} */
+    function tokenColorOf(btn, prop) {
+        console.assert(btn instanceof HTMLButtonElement, 'tokenColorOf: expects an HTMLButtonElement');
+        console.assert(typeof prop === 'string' && prop.length > 0, 'tokenColorOf: expects a non-empty prop name');
+        const raw = getComputedStyle(btn).getPropertyValue(prop).trim();
+        if (raw === '') throw new Error(`type bar unread pose: a seat must carry a ${prop} token`);
+        return `rgb(${rgbOf(raw).join(', ')})`;
+    }
+
+    /** @param {HTMLButtonElement} btn @returns {string} */
+    function accentColorOf(btn) { return tokenColorOf(btn, ACCENT_TOKEN); }
+
+    /** @param {HTMLButtonElement} btn @returns {string} */
+    function glyphInkColorOf(btn) { return tokenColorOf(btn, GLYPH_INK_TOKEN); }
+
+    /** @param {HTMLButtonElement} btn @param {string} claim */
+    function assertUnmountedKind(btn, claim) {
+        console.assert(btn instanceof HTMLButtonElement, 'assertUnmountedKind: expects an HTMLButtonElement');
+        console.assert(typeof claim === 'string' && claim.length > 0, 'assertUnmountedKind: expects a non-empty claim');
+        console.assert(!btn.hasAttribute(UNREAD_ATTR), `type bar unread pose: ${claim} — data-unread must be absent`);
+        console.assert(countSpan(btn) === null, `type bar unread pose: ${claim} — no count span may mount`);
+        console.assert(btn.getAttribute('title') === null, `type bar unread pose: ${claim} — no title at count 0`);
+        const svg = svgOf(btn);
+        if (svg) console.assert(getComputedStyle(svg).getPropertyValue('color') === glyphInkColorOf(btn),
+            `type bar unread pose: ${claim} — glyph de-colors to the kit's muted ink`);
+    }
+
+    /** @param {HTMLButtonElement} btn @param {number} count @param {string} claim */
+    function assertMountedSeat(btn, count, claim) {
+        console.assert(btn instanceof HTMLButtonElement, 'assertMountedSeat: expects an HTMLButtonElement');
+        console.assert(Number.isInteger(count) && count > 0, 'assertMountedSeat: expects a positive integer count');
+        console.assert(typeof claim === 'string' && claim.length > 0, 'assertMountedSeat: expects a non-empty claim');
+        console.assert(btn.hasAttribute(UNREAD_ATTR), `type bar unread pose: ${claim} — data-unread must be set`);
+        const span = countSpan(btn);
+        console.assert(span !== null && span.textContent === countText(count), `type bar unread pose: ${claim} — the span reads "${countText(count)}"`);
+        console.assert(span !== null && getComputedStyle(span).getPropertyValue('color') === accentColorOf(btn),
+            `type bar unread pose: ${claim} — the count takes the seat's own accent`);
+        console.assert(btn.getAttribute('title') === seatTooltip(seatType(btn), count),
+            `type bar unread pose: ${claim} — the tooltip reads "${seatTooltip(seatType(btn), count)}"`);
+    }
+
+    /** @param {HTMLButtonElement} btn @param {number} count @param {string} claim */
+    function assertMountedKind(btn, count, claim) {
+        assertMountedSeat(btn, count, claim);
+        const svg = requireSvg(btn);
+        console.assert(getComputedStyle(svg).getPropertyValue('color') === accentColorOf(btn),
+            `type bar unread pose: ${claim} — glyph takes the seat's own accent`);
+    }
+
+    /** @param {HTMLButtonElement} btn @param {number} count @param {string} claim */
+    function assertMountedAll(btn, count, claim) {
+        assertMountedSeat(btn, count, claim);
+        console.assert(svgOf(btn) === null, `type bar unread pose: ${claim} — the All seat carries no glyph — the markup drifted`);
+    }
+
+    /** @param {object[]} fixture */
+    function withFixture(fixture) {
+        console.assert(Array.isArray(fixture), 'withFixture: expects a fixture array');
+        items = fixture;
+        render();
+    }
+
+    function runTypeBarUnreadPose() {
+        withFixture(unreadFixture());
+        assertMountedAll(typeBtn(ALL_TYPES), EXPECTED_ALL_UNREAD_COUNT, 'All mounts its three unread');
+        assertMountedKind(typeBtn(KIND.NODE_RUN), EXPECTED_GRAPH_UNREAD_COUNT, 'Graphs mounts its two unread');
+        assertMountedKind(typeBtn(KIND.IDEA_DONE), EXPECTED_IDEA_UNREAD_COUNT, 'Ideas mounts its one unread');
+        assertUnmountedKind(typeBtn(KIND.WORKFLOW), 'Workflows stays quiet');
+        assertUnmountedKind(typeBtn(KIND.SESSION_RUN), 'follow-ups stays quiet');
+        withFixture([]);
+        assertUnmountedKind(typeBtn(ALL_TYPES), 'All clears when the last unread is read');
+        assertUnmountedKind(typeBtn(KIND.NODE_RUN), 'Graphs clears when the last unread is read');
+        assertUnmountedKind(typeBtn(KIND.IDEA_DONE), 'Ideas clears when the last unread is read');
+    }
+
+    function checkTypeBarUnreadPose() {
+        withSavedDeck(runTypeBarUnreadPose);
+        console.log('OK: type bar unread pose');
+    }
+
     /** @param {DOMRect} a @param {DOMRect} b @returns {boolean} */
     function rectsOverlap(a, b) {
         console.assert(a !== null && b !== null, 'rectsOverlap: expects two DOMRect objects');
@@ -3271,13 +3567,21 @@ Press / to focus · Esc to clear`;
     }
 
     function checkTypeBarGeometry() {
+        const claim = withSavedDeck(() => {
+            withFixture(unreadFixture());
+            return assertTypeGeometry();
+        });
+        console.log(`OK: type bar geometry (${sanityKit.mode()} · ${innerWidth}px — ${claim})`);
+    }
+
+    /** @returns {string} */
+    function assertTypeGeometry() {
         const bar = typeBar();
         const cs = getComputedStyle(bar);
         console.assert(bar.scrollWidth <= bar.clientWidth + MEASURE_TOLERANCE_PX && cs.flexWrap === FLEX_WRAP_VALUE,
             'type geometry: wraps cleanly with zero horizontal overflow');
         assertTypeSeatsContained(bar);
-        const claim = typeGeometryClaim(bar, cs);
-        console.log(`OK: type bar geometry (${sanityKit.mode()} · ${innerWidth}px — ${claim})`);
+        return typeGeometryClaim(bar, cs);
     }
 
     /** @param {HTMLElement} bar @param {CSSStyleDeclaration} cs @returns {string} */
@@ -3333,7 +3637,7 @@ Press / to focus · Esc to clear`;
         checkRightClusterOrder, checkTimerSeatSteady, checkSearchChromeOutsideList, checkSearchToggleState, checkSheetFocusReturn,
         checkSlashShortcut, checkUrlState, checkCountFeed, checkViewSwitch,
         checkTypePredicates, checkTypeBarContract, checkTypeSelectionFlow, checkTypeZeroMatchActions, checkTypeFilterStatus,
-        checkTypeZeroMatchAndAnnounce, checkTypeUrlState, checkTypeBarFaceParity, checkTypeBarGeometry,
+        checkTypeZeroMatchAndAnnounce, checkTypeUrlState, checkTypeBarFaceParity, checkTypeBarUnreadPose, checkTypeBarGeometry,
     ];
 
     // MARK: the door
