@@ -36,7 +36,14 @@ if [ $# -eq 0 ]; then
     set -- --with-claude-code --with-swift
 fi
 . ./_agent_flags.sh
-(( WITH_CC + WITH_OC + WITH_MV )) || ifail "args" "FAIL: at least one --with-* agent must be selected for install"
+if (( WITH_CC + WITH_OC + WITH_MV == 0 )); then
+    ifail "args" "FAIL: at least one --with-* agent must be selected for install
+
+Available options:
+$(agent_flag_options)
+
+Only docker variant flag(s) were given — add one of the agent flags above, e.g. --with-claude-code."
+fi
 
 ilog_detail "Agents for this install: claude-code=$WITH_CC opencode=$WITH_OC mistral-vibe=$WITH_MV"
 ilog_detail "Docker variants for this install: base=1 root=1 swift=$WITH_SWIFT swiftbridge=$WITH_SWIFTBRIDGE"

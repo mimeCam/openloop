@@ -197,7 +197,8 @@ if [ ! -f "$CONFIG_FILE" ]; then
     mkdir -p "$HOME/.config/opencode"
     cat > "$CONFIG_FILE" <<'EOF'
 {
-    "$schema": "https://opencode.ai/config.json"
+    "$schema": "https://opencode.ai/config.json",
+    "shell": "/bin/bash"
 }
 EOF
 fi

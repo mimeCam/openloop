@@ -25,7 +25,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   procps \
   sudo \
   fzf \
-  zsh \
   man-db \
   unzip \
   gnupg2 \
@@ -42,14 +41,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Ensure default node user has access to /usr/local/share
 RUN mkdir -p /usr/local/share/npm-global && \
   chown -R node:node /usr/local/share
-
-ARG USERNAME=node
-
-# Persist bash history.
-RUN SNIPPET="export PROMPT_COMMAND='history -a' && export HISTFILE=/commandhistory/.bash_history" \
-  && mkdir /commandhistory \
-  && touch /commandhistory/.bash_history \
-  && chown -R $USERNAME /commandhistory
 
 # Set `DEVCONTAINER` environment variable to help with orientation
 ENV DEVCONTAINER=true
@@ -78,17 +69,20 @@ USER node
 ENV NPM_CONFIG_PREFIX=/usr/local/share/npm-global
 ENV PATH=$PATH:/usr/local/share/npm-global/bin
 
-# Set the default shell to zsh rather than sh
-ENV SHELL=/bin/zsh
+ENV SHELL=/bin/bash
+
+# Ephemeral containers: keep no shell history. HISTFILE=/dev/null plus zeroed
+# sizes means nothing is ever written, so history cannot survive the container,
+# land in a bind mount, or leak into the next run. No PROMPT_COMMAND, ever.
+ENV HISTFILE=/dev/null \
+    HISTSIZE=0 \
+    HISTFILESIZE=0
 
 # Set the default editor and visual
 ENV EDITOR=nano
 ENV VISUAL=nano
 
-COPY scripts/docker/ /tmp/zsh-docker/
-
-# Default powerline10k theme
-RUN sh /tmp/zsh-docker/install-zsh.sh
+COPY scripts/docker/ /tmp/docker-scripts/
 
 # Install Claude
 RUN if [ "$WITH_CLAUDE_CODE" = "1" ]; then npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}; fi
@@ -122,11 +116,12 @@ RUN curl -L -o /usr/local/bin/jq https://github.com/jqlang/jq/releases/download/
 RUN apt update && apt install -y less \
     python-is-python3 build-essential make iputils-ping nano curl sudo \
     netcat-openbsd \
-    sed bat fd-find ripgrep \
+    sed fd-find ripgrep \
     lsof net-tools \
     sqlite3 \
     chromium \
     ruby-full
+RUN apt remove bat
 
 # # RUN apt update && apt install -y chromium
 # # chromedp/headless-shell/
@@ -174,13 +169,16 @@ RUN echo 'export PATH=$HOME/.cargo/bin:$PATH' >> ~/.profile
 RUN echo 'export PATH=$HOME/.cargo/bin:$PATH' >> ~/.bashrc
 RUN echo 'export PATH=$HOME/.local/bin:$PATH' >> ~/.profile
 RUN echo 'export PATH=$HOME/.local/bin:$PATH' >> ~/.bashrc
+# Debian's skeleton .bashrc re-enables history sizes; pin the ephemeral policy
+# for interactive shells too (ENV above already covers everything else).
+RUN echo 'export HISTFILE=/dev/null HISTSIZE=0 HISTFILESIZE=0' >> ~/.bashrc
 
 ENV PATH="/home/node/.local/bin:${PATH}"
-RUN if [ "$WITH_VIBE" = "1" ]; then sh /tmp/zsh-docker/install-vibe.sh; fi
+RUN if [ "$WITH_VIBE" = "1" ]; then sh /tmp/docker-scripts/install-vibe.sh; fi
 # RUN uv tool install mistral-vibe
 
 ARG OPENCODE_VERSION=1.17.20
-RUN if [ "$WITH_OPENCODE" = "1" ]; then sh /tmp/zsh-docker/install-opencode.sh; fi
+RUN if [ "$WITH_OPENCODE" = "1" ]; then sh /tmp/docker-scripts/install-opencode.sh; fi
 
 RUN if [ "$WITH_OPENCODE" = "1" ]; then \
       echo 'export PATH=$HOME/.opencode/bin:$PATH' >> ~/.profile; \

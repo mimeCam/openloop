@@ -1,4 +1,15 @@
 #!/usr/bin/env bash
+# Single source of truth for the available --with-* options (one line per option,
+# flag first). Used by failure messages that need to tell the user what they can pick.
+agent_flag_options() {
+    printf '%s\n' \
+        '  --with-claude-code   claude-code agent (default when no flags are given)' \
+        '  --with-opencode      opencode agent (opt-in)' \
+        '  --with-mistral-vibe  mistral-vibe agent (opt-in)' \
+        '  --with-swift         swift docker variant (default: ON)' \
+        '  --with-swiftbridge   swiftbridge docker variant (opt-in)'
+}
+
 # Adding an agent: extend the switch + Dockerfile ARG/install steps + install_dev.sh prune globs
 # Adding a docker variant: extend the switch + _build_docker_containers.sh + install_dev.sh keepalives + prune globs
 

@@ -499,7 +499,8 @@ private func preparePersonas(
                     name: w.name,
                     persona: nil,
                     workflow: PreparedWorkflow(
-                        agent: w.agent
+                        agent: w.agent,
+                        desc: w.desc
                     ),
                     forceRW: false
                 )
@@ -613,6 +614,32 @@ private struct PreparedPersona: Hashable {
 
 private struct PreparedWorkflow: Hashable {
     let agent: String
+    let desc: String
+}
+
+// Other personas and inner workflows in this workflow — the roster the
+// executor gets as context. Deduplicated by real id, minus the executor itself
+// and the not-a-persona scaffolds (synthetic bottom / head — inner workflows
+// ARE listed: they carry no role of their own, so their workflow name + desc
+// stand in as the representative info for what the team does).
+private func personaRoster(levels: [[PreparedRunItem]], excluding: String) -> [(name: String, role: String)] {
+    var seen = Set<String>()
+    var roster: [(name: String, role: String)] = []
+    for level in levels {
+        for item in level {
+            guard item.realId != excluding,
+                  item.realId != bottomItemId,
+                  item.realId != headItemId else { continue }
+            guard seen.insert(item.realId).inserted else { continue }
+            if let p = item.persona {
+                roster.append((item.name.notEmpty ? item.name : item.realId, p.role))
+            } else if let w = item.workflow {
+                let displayName = item.name.notEmpty ? item.name : String(item.realId.trimmingPrefix(":"))
+                roster.append((displayName, w.desc))
+            }
+        }
+    }
+    return roster
 }
 
 private func runGraph(
@@ -780,10 +807,32 @@ private func runGraph(
 
             let fakeBottom = from.realId == bottomItemId
 
+            // The team roster — shown only when there is actually a team (2+ members).
+            let teammates = personaRoster(levels: levels, excluding: from.realId)
+            let teammatesSection: String = {
+                guard teammates.count >= 2 else { return "" }
+                let lines = teammates.map { teammate in
+                    teammate.role.notEmpty
+                        ? "- \(teammate.name) — \(teammate.role)"
+                        : "- \(teammate.name)"
+                }
+                return """
+
+# Teammates & Teams
+\(lines.joined(separator: "\n"))
+
+You are one member of this team, not the whole of it. Stay in your lane: do not go into the territory of another teammate's scope — do not waste time doing somebody else's job, even if you spot it is needed or trivial.
+
+"""
+            }()
+
             let runCtx = try personaRunContext(personaId: from.realId, runId: runId, runDir: ctxRunDir)
             let prompt = """
-\(runCtx.prefix)# Task (your scope)
+\(runCtx.prefix)
+# Task (your scope)
 \(coreTask)
+
+\(teammatesSection)
 
 # Instructions
 - This step is yours alone: do only the work in `# Task (your scope)`. Everything else belongs to teammates — never do it yourself; if you see it's needed, recommend it in your report for the teammate who owns it (your report is their only input).
