@@ -27,9 +27,17 @@ public enum RunnerBridge {
             args += ["--resume-from", resumeFrom]
         }
 
+        // Born locked into the topmost parent project (see `topmostParentChroot`); the wrapper cd's into
+        // the active project before the runner runs. The runner's contract is the active project —
+        // it reads and writes there — and the wrapper is invisible to it.
+        let lock = topmostParentChroot(for: instancePath)
+        let wrapperArgs = lockedSpawnArgs(script: runnerPath, args: args, cwd: instancePath)
+
         // A dead runner must read as failed, not completed — `exec` returns stdout even on non-zero exit.
         let res = try await execDetailed(
-            runnerPath.string, args: args, chroot: instancePath,
+            "/bin/bash",
+            args: wrapperArgs,
+            chroot: lock.string,
             env: microtaskId.map { [microtaskIdEnv: $0] }
         )
         guard res.success else {

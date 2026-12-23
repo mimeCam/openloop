@@ -71,7 +71,7 @@
         return `<div class="wl-bubble ${cls}">
             <div class="${textCls}"${free}>${esc(text)}</div>
             <button class="wl-expand-btn" hidden aria-expanded="false">show more</button>
-            <button class="wl-bubble-copy">${copyIcon()}</button>
+            <button class="wl-bubble-copy" type="button" aria-label="Copy block">${copyIcon()}</button>
         </div>`;
     }
 

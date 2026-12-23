@@ -81,6 +81,10 @@
         // One copy listener, same contract — with the execCommand fallback
         // for insecure origins and the error surface this page never had.
         OpenLoopBubble.bindCopy(null, showError);
+        OpenLoopBlocks.init({
+            post: id => threadFetchJson(`/api/instances/${encodeURIComponent(instanceParam)}/blocks/${encodeURIComponent(id)}/run`, { method: 'POST' }),
+            refresh: async () => { threadJson = ''; await loadThread(false); },
+        });
         // Width and webfont arrival change how many lines a text paints —
         // re-gate the panel once geometry settles (never mid-drag).
         document.addEventListener('openloop:panel-resized', regatePanelBubbles);
@@ -756,6 +760,7 @@
         el.querySelector(SQUEEZE_TAIL_SEL)?.addEventListener('click', toggleSqueezeMode);
         bindThreadSummaryEdit(el);
         bindThreadDelete(el);
+        OpenLoopBlocks.bind(el);
     }
 
     function bindThreadSummaryEdit(el) {
@@ -783,8 +788,12 @@
 
     // The thread reads as a chat, not a report: no RESULT/SUMMARY headings, the bubbles speak (state labels stay).
     // The summary is the main answer (5 free lines), the raw result a 2-line reference — depths ride bubble.js's data-free-lines.
+    // When parsed blocks carry the answer, the summary drops to 1 line (expandable, still editable): blocks lead, the summary is backup.
     const THREAD_RESULT_LINES = 2;
     const THREAD_SUMMARY_LINES = 5;
+    const THREAD_SUMMARY_WITH_BLOCKS_LINES = 1;
+
+    function hasScriptBlocks(l) { return Array.isArray(l.script_blocks) && l.script_blocks.length > 0; }
 
     function threadEntryHtml(l, thread) {
         if (OpenLoopSqueeze.isMode()) return OpenLoopSqueeze.entryHtml(l, thread);
@@ -796,6 +805,7 @@
             threadResultSection(l) +
             threadSummarySection(l, thread) +
             auditSection(l) +
+            OpenLoopBlocks.blocksSection(l) +
             `</div>`;
     }
 
@@ -858,10 +868,12 @@
     }
 
     // The summarized answer is the thread's main message: no SUMMARY heading, the bubble speaks — fold depth 5 vs the result's 2.
+    // With parsed blocks present the depth drops to 1: the blocks are the answer, the summary stays as a one-line, expandable, editable backup.
     // The audit title word takes the old SUMMARY heading's seat in the head row — band and coloring come from the verdict alone.
     function threadSummaryInner(l, thread) {
+        const summaryLines = hasScriptBlocks(l) ? THREAD_SUMMARY_WITH_BLOCKS_LINES : THREAD_SUMMARY_LINES;
         const body = l.summary
-            ? OpenLoopBubble.bubbleHtml('summary', l.summary, null, THREAD_SUMMARY_LINES)
+            ? OpenLoopBubble.bubbleHtml('summary', l.summary, null, summaryLines)
             : '<div class="summary-missing">No summary yet — write one to allow follow-ups.</div>';
         const editing = OpenLoopSqueeze.held(l, thread); // the merge rewrites this summary — hands off
         const actions = editing ? '' :
@@ -1333,6 +1345,7 @@
     function checkBubbleSuite() {
         console.assert(typeof OpenLoopBubble?.runBubbleSanityChecks === 'function', 'door: bubble.js carries its suite');
         OpenLoopBubble.runBubbleSanityChecks();
+        OpenLoopBlocks.runBlocksSanityChecks();
     }
 
     // the session dock carries the shared hint line — the dropdown itself is pinned by suggest.js's suite
@@ -2143,14 +2156,20 @@
         console.log('OK: audit band grammar');
     }
 
-    // The thread's fold hierarchy, pinned on both pages — result 2, summary 5, no RESULT/SUMMARY headings.
+    // The thread's fold hierarchy, pinned on both pages — result 2, summary 5 (or 1 with blocks), no RESULT/SUMMARY headings.
     function checkThreadFoldDepths() {
         const html = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' }, []);
         console.assert(html.includes('data-free-lines="2"'), 'foldDepths: the raw result folds at two lines');
         console.assert(html.includes('data-free-lines="5"'), 'foldDepths: the summary folds at five lines');
         console.assert(!html.includes('>RESULT<') && !html.includes('>SUMMARY<'),
             'foldDepths: the chat cells carry no answer headings');
-        console.log('OK: thread fold depths (result 2 · summary 5 · no headings)');
+        const emptyBlocks = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's', script_blocks: [] }, []);
+        console.assert(emptyBlocks.includes('data-free-lines="5"'), 'foldDepths: an empty block list keeps the summary at five lines');
+        const withBlocks = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's', script_blocks: [{ type: 'text', contents: 'x' }] }, []);
+        console.assert(withBlocks.includes('data-free-lines="1"') && !withBlocks.includes('data-free-lines="5"'),
+            'foldDepths: parsed blocks minimise the summary to one line');
+        console.assert(withBlocks.includes('summary-edit-btn'), 'foldDepths: blocks minimise the summary, never its Edit');
+        console.log('OK: thread fold depths (result 2 · summary 5, or 1 with blocks · no headings)');
     }
 
     // pins the consumption + handoff — the fold half needs a layout engine (jsdom skips, doesn't fake)

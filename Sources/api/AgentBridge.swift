@@ -29,13 +29,19 @@ enum AgentBridge {
     }
 
     /// nil = no usable reply; `env` rides the run (IdeaExecutor's staged files mount GRAPH_RUN_DIR at /context).
+    /// The script is born locked into the topmost parent project (see `topmostParentChroot`) and cd's into
+    /// the active project before it runs — the same folder rule the yolo launchers mount.
     static func askAgent(
         _ agent: String, prompt: String, instancePath: String,
         env: [String: String]? = nil
     ) async throws -> String? {
         let script = try resolveAgentScript(for: agent)
-        return try await subprocess(
-            script, args: agentRunArgs(prompt, instancePath), chroot: FilePath(instancePath), env: env
+        return try await spawnLocked(
+            script,
+            args: agentRunArgs(prompt, instancePath),
+            chroot: topmostParentChroot(for: instancePath),
+            cwd: instancePath,
+            env: env
         )
     }
 

@@ -467,7 +467,13 @@ private func runRunner(workflowId: String, ask: String) async throws {
     guard PathIO.isFileExistent(atPath: runner.string) else {
         throw W2Error("\(runnerBinary) not found at \(runner.string)")
     }
-    _ = try await exec(runner.string, args: [workflowId, ask], chroot: Paths.curDir.string)
+    // Born locked into the topmost parent project (see `topmostParentChroot`); the wrapper cd's into
+    // the active project before the runner runs. The runner's contract is the active project — it
+    // reads workflows/personas/knowledge and writes logs/run-end rows from `Paths.curDir` — the
+    // wrapper is invisible to it.
+    let lock = topmostParentChroot(for: Paths.curDir.string)
+    let wrapperArgs = lockedSpawnArgs(script: runner, args: [workflowId, ask], cwd: Paths.curDir.string)
+    _ = try await exec("/bin/bash", args: wrapperArgs, chroot: lock.string)
 }
 
 // MARK: - Marketplace

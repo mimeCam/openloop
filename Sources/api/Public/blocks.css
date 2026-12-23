@@ -1,0 +1,126 @@
+.blocks-section { display: flex; flex-direction: column; gap: 12px; }
+
+.script-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 12px;
+    transition: box-shadow 150ms ease;
+}
+
+.script-block.safety-orange { border-color: rgba(245, 158, 11, 0.40); }
+.script-block.safety-red { border-color: rgba(255, 69, 58, 0.40); }
+.script-block.preflight { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+.script-block.running { border-style: dashed; border-color: rgba(245, 158, 11, 0.45); }
+
+.script-block-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-family: "SF Mono", ui-monospace, monospace;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.script-block-chip {
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+}
+
+.script-block-chip.safety-green { color: var(--accent-green); background: rgba(52, 199, 89, 0.10); border-color: rgba(52, 199, 89, 0.30); }
+.script-block-chip.safety-orange { color: var(--accent-amber, #f59e0b); background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.32); }
+.script-block-chip.safety-red { color: var(--accent-red); background: rgba(255, 69, 58, 0.12); border-color: rgba(255, 69, 58, 0.32); }
+.script-block-chip.safety-unrated { color: var(--text-muted); background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.16); }
+
+.script-block-actual { color: var(--text-muted); }
+.script-block-last { color: var(--text-muted); }
+
+/* Shell: the darkest, sharpest surface — a terminal, not prose. Black stays shell-only. */
+.wl-bubble.mono {
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-left: 3px solid rgba(255, 255, 255, 0.22);
+    border-radius: 6px;
+    padding: 10px 12px;
+}
+
+.wl-bubble.mono .wl-bubble-text {
+    font-family: "SF Mono", ui-monospace, monospace;
+    font-size: 11px;
+    line-height: 1.55;
+}
+
+/* Text: static, read-only prose dancing around the shells — a light, soft surface, never black, never a safety tint. */
+.wl-bubble.text {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 14px;
+    padding: 12px 14px;
+}
+
+.wl-bubble.text .wl-bubble-text {
+    font-size: 12px;
+    line-height: 1.65;
+    color: var(--text-primary);
+}
+
+.script-block-foot { display: flex; align-items: center; gap: 8px; }
+
+.script-block-runs {
+    font-family: "SF Mono", ui-monospace, monospace;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.script-block-run { margin-left: auto; flex-shrink: 0; }
+.script-block-cancel { flex-shrink: 0; }
+
+.script-block-note { margin-left: auto; font-size: 11px; color: var(--accent-red); }
+
+.script-block-preflight {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.script-block-preflight ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+
+.script-block-run-info { display: flex; flex-direction: column; gap: 8px; }
+.script-block-running-band { min-height: 24px; display: flex; align-items: center; }
+
+.script-block-refusal { font-size: 11px; color: var(--accent-red); }
+.script-block-truncated { font-size: 11px; color: var(--accent-amber, #f59e0b); }
+.script-block-no-output { font-size: 11px; color: var(--text-muted); }
+
+.script-block-exit {
+    font-family: "SF Mono", ui-monospace, monospace;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.script-block-exit.ok { color: var(--accent-green); }
+.script-block-exit.bad { color: var(--accent-red); }
+.script-block-exit.running { color: var(--accent-amber, #f59e0b); animation: blocks-breathe 2.5s ease-in-out infinite; }
+
+.script-block-live { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+
+@keyframes blocks-breathe {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .script-block { transition: none; }
+    .script-block-exit.running { animation: none; }
+}

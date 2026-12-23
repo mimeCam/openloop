@@ -397,7 +397,7 @@ body.panel-resizing #graph-canvas { transition: none; }
     align-items: center; justify-content: center;
     padding: 0;
 }
-.wl-bubble:hover .wl-bubble-copy { display: flex; }
+.wl-bubble:hover .wl-bubble-copy, .wl-bubble:focus-within .wl-bubble-copy { display: flex; }
 
 ::selection { background: var(--selection-wash); color: var(--text-primary); }
 

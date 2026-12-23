@@ -881,12 +881,15 @@ You are one member of this team, not the whole of it. Stay in your lane: do not 
                 args.append(mode)
             }
 
-            guard let output = try await subprocess(
+            // Born locked into the topmost parent project (see `topmostParentChroot`); the wrapper
+            // cd's into the active project before the script runs — the folder rule the yolo launchers mount.
+            guard let output = try await spawnLocked(
                 agentPath,
                 args: args,
-                chroot: Paths.curDir,
-                stdin: context,
-                env: runEnv(runDir: ctxRunDir, mcpPath: runCtx.mcpPath)
+                chroot: topmostParentChroot(for: Paths.curDir.string),
+                cwd: Paths.curDir.string,
+                env: runEnv(runDir: ctxRunDir, mcpPath: runCtx.mcpPath),
+                stdin: context
             ) else {
                 throw ValidationError("No output from agent `\(agent)` (\(from.name))")
             }

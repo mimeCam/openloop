@@ -204,13 +204,28 @@ public func execDetailed(
     _ binaryFullPath: String,
     args: [String],
     chroot: String? = nil,
-    env: [String: String]? = nil
+    env: [String: String]? = nil,
+    stdin: String? = nil
+) async throws -> ExecOutcome {
+    if let stdin {
+        return try await execDetailedRun(.string(stdin), binaryFullPath: binaryFullPath, args: args, chroot: chroot, env: env)
+    }
+    return try await execDetailedRun(.none, binaryFullPath: binaryFullPath, args: args, chroot: chroot, env: env)
+}
+
+private func execDetailedRun<Input: InputProtocol>(
+    _ input: Input,
+    binaryFullPath: String,
+    args: [String],
+    chroot: String?,
+    env: [String: String]?
 ) async throws -> ExecOutcome {
     let res = try await run(
         .path(.init(binaryFullPath)),
         arguments: .init(args),
         environment: toEnvironment(env),
         workingDirectory: (chroot == nil) ? nil : .init(chroot!),
+        input: input,
         output: .string(
             limit: execIoLimitBytes, encoding: UTF8.self
         ),
@@ -258,4 +273,40 @@ public func exec(
     }
 
     return res.stdout
+}
+
+// MARK: - Locked spawn (born locked into a folder, runs in another)
+
+/// The folder the child process is born in: the topmost parent project — the highest folder in the
+/// ladder with a `.openloop` in it (the folder the yolo launchers mount) — falling back to the active
+/// project itself when the ladder holds no parent. The child still runs with its working directory
+/// at the active project (`lockedSpawnArgs`'s `cwd`). One rule, applied to every child spawn —
+/// agent scripts, the runner, script blocks: chroot = the topmost parent, cwd = the active project.
+public func topmostParentChroot(for instancePath: String) -> FilePath {
+    Paths.topInstanceDir(from: FilePath(instancePath)) ?? FilePath(instancePath)
+}
+
+/// The spawn args for a child born locked into a folder, running its working directory in another:
+/// `/bin/bash -c <wrapper> <script> <cwd> <user args>`.
+/// `$0` is the script, `$1` the active project the wrapper `cd`s into, the rest the user args —
+/// the prompt rides as a positional argument, never interpolated into the wrapper string.
+public func lockedSpawnArgs(script: FilePath, args: [String], cwd: String) -> [String] {
+    ["-c", "cd -- \"$1\" && exec \"$0\" \"${@:2}\"", script.string, cwd] + args
+}
+
+/// Spawns a process born locked into `chroot` (see `topmostParentChroot`) with its working directory
+/// at `cwd` — the active project's folder, the folder the pages execute within. The script never
+/// sees the wrapper, never gets re-worded, never gets re-wrapped. On the host there is no mount:
+/// the spawn working directory is the lock, and the script can still cd anywhere — exactly as the
+/// script-block execution does.
+///
+/// `stdin` is piped through the wrapper to the script when set (the inner orchestrator threads the
+/// parent's report / piped stdin through it); ordinary api spawns leave it nil.
+public func spawnLocked(
+    _ script: FilePath, args: [String], chroot: FilePath, cwd: String,
+    env: [String: String]? = nil,
+    stdin: String? = nil
+) async throws -> String? {
+    let bashArgs = lockedSpawnArgs(script: script, args: args, cwd: cwd)
+    return try await subprocess(FilePath("/bin/bash"), args: bashArgs, chroot: chroot, stdin: stdin, env: env)
 }

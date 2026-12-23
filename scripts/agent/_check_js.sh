@@ -22,6 +22,7 @@
 # 21. one home for the width reveal: ideas.js calls bindWidthResizeReveal() exactly ONCE and ABOVE the `if (sanityDoorOpen)` split — a second call below the split ships green and kills the live page, because the door returns before the live wiring runs — owns exactly ONE resize listener (a raw twin beside the guarded one arms two timers per turn), keeps the guard sentence that refuses a second bind, and names checkResizeReveal in SANITY_CHECKS. Behaviour (the guard's throw, one timer per width change) is the door's job, never this pin's.
 # 22. the bare address is the front door: the home page's file name is never an address (no page and no script under Sources/api/Public wears index.html as an attribute value or a quoted literal — the only reason to write it is to navigate to it), the home page writes no URL (none of the scripts index.html loads — the list is read from the page, never hand-copied — assigns location / location.href / location.pathname or calls location.replace/assign or history.pushState/replaceState: graph.js and notifications.js legitimately do, index.html loads neither, and a blanket pin is born red and gets weakened instead of obeyed), and the road home is ONE spelling — viewswitch.js's HOME_HREF is the href the Projects seat wears on all three wearers (the seat contract compares hrefs to hrefOf at runtime, where no gate reads a console.assert). The address bar itself — the HTTP front door, the click, the round trip — is scripts/agent/_check_address.sh's job, never this pin's.
 # 23. notifications type bar: notifications.js calls bindTypeBar() exactly once above the `if (sanityDoorOpen)` split, keeps its re-bind guard, names all 10 type-filter checks in SANITY_CHECKS, and notifications.css carries zero .ntf-type-btn / .ntf-types button skin rules and zero data-unread glyph rules — button.css owns the glyph's unread rule, notifications.css owns the unread count's rule (one face per home).
+# 24. one blocks kit, two pages: blocks.js + blocks.css are the one home for the script-block grammar (render, pre-flight, run door, sanity suite); both HTML pages include them, neither page defines a twin, no .script-block CSS stays page-private, and both sanity doors run OpenLoopBlocks.runBlocksSanityChecks(). Pages keep only the post/refresh adapters passed to OpenLoopBlocks.init().
 # Legacy bodies stay guarded at runtime (instanceof fail-loud), not typed - do not bulk-migrate here.
 set -o errexit
 set -o nounset
@@ -1694,6 +1695,30 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - notifications type bar pin
 })();
 JS
 
+node - "$public" <<'JS' || { echo "check-js: FAILED - blocks kit pin: blocks.js/blocks.css are the one home for the script-block grammar, both pages include them and define no twin, and both doors run its sanity suite (drift above)" >&2; fail=1; }
+(() => {
+    'use strict';
+    const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+    const PAGES = Object.freeze([Object.freeze({ js: 'graph.js', html: 'graph.html' }), Object.freeze({ js: 'workflow-log.js', html: 'workflow-log.html' })]);
+    const KIT_FUNCS = Object.freeze(['blockRunKey', 'blockCardHtml', 'blockDoorHtml', 'blocksSection', 'blockHtml', 'runBlocksSanityChecks']);
+    const [, , dir] = process.argv;
+    assert(typeof dir === 'string' && dir.length > 0, 'the pin reads a directory - pass Sources/api/Public');
+    const read = file => { const t = fs.readFileSync(path.join(dir, file), 'utf8'); assert(t.length > 0, file + ' is empty'); return t; };
+    const wounds = [];
+    const kit = read('blocks.js'), kitCss = read('blocks.css');
+    for (const name of KIT_FUNCS) if (!kit.includes('function ' + name)) wounds.push('blocks.js: ' + name + ' missing');
+    if (!kitCss.includes('.script-block')) wounds.push('blocks.css: no .script-block rules');
+    for (const page of PAGES) {
+        const js = read(page.js), html = read(page.html);
+        if (!html.includes('<script src="blocks.js"></script>')) wounds.push(page.html + ': does not include blocks.js');
+        if (!html.includes('<link rel="stylesheet" href="blocks.css">')) wounds.push(page.html + ': does not include blocks.css');
+        if (!js.includes('OpenLoopBlocks.runBlocksSanityChecks()')) wounds.push(page.js + ': door does not run the blocks suite');
+        for (const name of KIT_FUNCS) if (js.includes('function ' + name)) wounds.push(page.js + ': twin definition of ' + name);
+        if (html.includes('.script-block')) wounds.push(page.html + ': page-private .script-block CSS');
+    }
+    if (wounds.length > 0) { console.error(wounds.join('\n')); process.exit(1); }
+})();
+JS
 if (( fail )); then
     if (( lint_failed )); then echo "check-js: $LINT_FINDINGS_LINE" >&2; fi
     echo "check-js: FAILED" >&2

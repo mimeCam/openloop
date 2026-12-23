@@ -30,6 +30,24 @@ private actor GraphRunRegistry {
 
 private let graphRunRegistry = GraphRunRegistry()
 
+private actor BlockRunRegistry {
+
+    private var live: Set<String> = []
+
+    fileprivate func claim(_ id: String) -> Bool {
+        assert(id.notEmpty, "a claim names one block id")
+        guard live.insert(id).inserted else { return false }
+        return true
+    }
+
+    fileprivate func release(_ id: String) {
+        live.remove(id)
+    }
+}
+
+private let blockRunRegistry = BlockRunRegistry()
+private let blockMillisecondsPerSecond: Double = 1000
+
 /// Boot-only guard for the stuck-marker sweeps — `list` polls every 5s and cannot tell a crashed job from a live one; first poll after boot is the sweep.
 private actor BootSweepLedger {
     private var swept: Set<String> = []
@@ -112,7 +130,7 @@ struct GraphHandler: Sendable {
         return toContent(try await runLogFor(
             nodeId: nodeId, prompt: body.prompt, parentRunId: body.parentRunId,
             refNodeIds: dedupeNodeIds(body.nodeIds), at: instancePath
-        ))
+        ), at: instancePath)
     }
 
     func retryRun(req: Request) async throws -> GraphRunLogContent {
@@ -120,6 +138,17 @@ struct GraphHandler: Sendable {
         let nodeId = try nodeIdFrom(req)
         let runId = try runIdFrom(req)
         return try await retryRunLog(nodeId: nodeId, runId: runId, at: instancePath)
+    }
+
+    func runBlock(req: Request) async throws -> ScriptBlockContent {
+        let instancePath = try instancePathFrom(req)
+        try throwIfGlobalShare(instancePath, what: "block execution")
+        let id = try blockIdFrom(req)
+        let record = try executableBlock(id: id, at: instancePath)
+        guard await blockRunRegistry.claim(id) else {
+            throw Abort(.conflict, reason: "Block is already running — wait for it to finish")
+        }
+        return try await runClaimedBlock(record, id: id, at: instancePath)
     }
 
     // Plain DELETE splices one turn; ?thread=true cascades the whole run
@@ -162,7 +191,7 @@ struct GraphHandler: Sendable {
             throw Abort(.notFound, reason: "Node not found: \(nodeId)")
         }
         let rows = try GraphStore.fetchRunLogs(nodeId: nodeId, at: instancePath)
-        return GraphRunLogsResponse(logs: rows.map(toContent), squeezeOps: await squeezeRegistry.snapshot())
+        return GraphRunLogsResponse(logs: rows.map { toContent($0, at: instancePath) }, squeezeOps: await squeezeRegistry.snapshot())
     }
 
     func delete(req: Request) async throws -> GraphNodesResponse {
@@ -171,6 +200,12 @@ struct GraphHandler: Sendable {
         let chain = req.query[Bool.self, at: "chain"] == true
         return try await deleteTarget(id: nodeId, chain: chain, instancePath: instancePath)
     }
+}
+
+private func fetchBlocksTolerantly(runId: String, at instancePath: String) -> [GraphStore.ScriptBlockRecord] {
+    assert(runId.notEmpty && instancePath.notEmpty, "blocks render for a run in an instance")
+    do { return try GraphStore.fetchScriptBlocks(runId: runId, at: instancePath) }
+    catch { blocksLogger.error("blocks: ledger read failed for run \(runId): \(error) — rendering without blocks"); return [] }
 }
 
 private extension GraphHandler {
@@ -285,6 +320,89 @@ private extension GraphHandler {
 
     func nodeIdFrom(_ req: Request) throws -> String {
         try req.routeParam("nid")
+    }
+
+    func blockIdFrom(_ req: Request) throws -> String {
+        try req.routeParam("bid")
+    }
+
+    func executableBlock(id: String, at instancePath: String) throws -> GraphStore.ScriptBlockRecord {
+        assert(id.notEmpty && instancePath.notEmpty, "an executable block fetch names a block in an instance")
+        guard let record = try GraphStore.fetchScriptBlock(id: id, at: instancePath) else {
+            throw Abort(.notFound, reason: "Block not found: \(id)")
+        }
+        guard record.syntaxOk else {
+            throw Abort(.badRequest, reason: "Block is not executable — bash -n failed — nothing to run")
+        }
+        assert(record.id == id && record.type == .shellScript, "an executable block is the fetched shell-script block")
+        return record
+    }
+
+    func runClaimedBlock(_ record: GraphStore.ScriptBlockRecord, id: String, at instancePath: String) async throws -> ScriptBlockContent {
+        assert(record.id == id && record.syntaxOk && instancePath.notEmpty, "only a claimed, executable block runs")
+        let started = Date()
+        let outcome = try await runHostClaimed(record, id: id, at: instancePath)
+        let updated = try await recordClaimedRun(id: id, outcome: outcome, since: started, at: instancePath)
+        await blockRunRegistry.release(id)
+        logBlockRan(id: id, outcome: outcome, updated: updated)
+        return ScriptBlockContent(updated, lastRunAtMs: updated.lastRunAt.map(unixMs))
+    }
+
+    func runHostClaimed(_ record: GraphStore.ScriptBlockRecord, id: String, at instancePath: String) async throws -> ExecOutcome {
+        assert(record.id == id && record.type == .shellScript && record.syntaxOk && instancePath.notEmpty, "a claimed host run carries its executable shell-script block")
+        do {
+            return try await ScriptBlocks.runHost(contents: record.contents, chroot: blockLockDir(for: instancePath), cwd: instancePath)
+        } catch {
+            await blockRunRegistry.release(id)
+            blocksLogger.error("script block \(id): failed to start: \(error)")
+            throw Abort(.internalServerError, reason: "Could not start the script — nothing was recorded")
+        }
+    }
+
+    func recordClaimedRun(id: String, outcome: ExecOutcome, since started: Date, at instancePath: String) async throws -> GraphStore.ScriptBlockRecord {
+        assert(id.notEmpty && instancePath.notEmpty, "a claimed run records into its instance")
+        do {
+            return try GraphStore.recordScriptBlockRun(
+                id: id, exitCode: Int(outcome.exitCode), durationMs: blockDurationMs(since: started),
+                output: outcome.combinedOutput, at: instancePath
+            )
+        } catch {
+            await blockRunRegistry.release(id)
+            blocksLogger.error("script block \(id): could not record the run: \(error)")
+            throw Abort(.notFound, reason: "Block vanished mid-run: \(id)")
+        }
+    }
+
+    func blockLockDir(for instancePath: String) -> String {
+        assert(instancePath.notEmpty, "a block lock dir belongs to an instance path")
+        guard let owner = Paths.topInstanceDir(from: FilePath(instancePath)) else {
+            preconditionFailure("`\(instancePath)` owns no `.openloop` up to home — not an instance path")
+        }
+        return owner.string
+    }
+
+    func blockDurationMs(since started: Date) -> Int {
+        max(0, Int(Date().timeIntervalSince(started) * blockMillisecondsPerSecond))
+    }
+
+    func logBlockRan(id: String, outcome: ExecOutcome, updated: GraphStore.ScriptBlockRecord) {
+        assert(id.notEmpty && updated.id == id, "a logged run is the claimed block")
+        guard let ms = updated.lastDurationMs else {
+            assertionFailure("a just-recorded run carries its duration")
+            return
+        }
+        blocksLogger.info("script block \(id): ran — exit \(outcome.exitCode) in \(ms)ms")
+    }
+
+    func throwIfGlobalShare(_ instancePath: String, what: String) throws {
+        assert(instancePath.notEmpty && what.notEmpty)
+        guard FilePath(instancePath) != Paths.globalShareRoot else {
+            blocksLogger.warn("Script block \(what) refused: the global share is a shared library, not a run target (\(instancePath)) — launch from a project instance so it runs and logs in that project")
+            throw Abort(
+                .conflict,
+                reason: "Global share is a shared library, not a run target — launch from a project instance so it runs and logs in that project"
+            )
+        }
     }
 
     func findNode(id: String, at instancePath: String) throws -> GraphNode? {
@@ -590,7 +708,7 @@ private extension GraphHandler {
         guard let run = try GraphStore.fetchRunLogs(nodeId: nodeId, at: instancePath).first(where: { $0.id == runId }) else {
             throw Abort(.notFound, reason: "Run not found: \(runId)")
         }
-        return toContent(run)
+        return toContent(run, at: instancePath)
     }
 
     // The DELETE contract for one run-log row, node and session threads alike: exists under the route's anchor (404 — the anchor compare doubles as the wrong-route guard), terminal + not in the registry (409); no "has children" guard.
@@ -602,7 +720,7 @@ private extension GraphHandler {
         try await assertRunDeletable(run, at: instancePath)
         try GraphStore.deleteRunLog(id: runId, at: instancePath)
         return GraphRunLogsResponse(
-            logs: try GraphStore.fetchRunLogs(nodeId: anchor, at: instancePath).map(toContent),
+            logs: try GraphStore.fetchRunLogs(nodeId: anchor, at: instancePath).map { toContent($0, at: instancePath) },
             squeezeOps: await squeezeRegistry.snapshot()
         )
     }
@@ -635,7 +753,7 @@ private extension GraphHandler {
         for row in thread { try await assertRunDeletable(row, at: instancePath) }
         try GraphStore.deleteRunThread(id: runId, at: instancePath)
         return GraphRunLogsResponse(
-            logs: try GraphStore.fetchRunLogs(nodeId: anchor, at: instancePath).map(toContent),
+            logs: try GraphStore.fetchRunLogs(nodeId: anchor, at: instancePath).map { toContent($0, at: instancePath) },
             squeezeOps: await squeezeRegistry.snapshot()
         )
     }
@@ -648,7 +766,7 @@ private extension GraphHandler {
         try await assertThreadNotSqueezing(run, logs: logs)
         let prefix = GraphStore.runChain(of: run, in: logs)
         assert(prefix.last?.id == run.id, "runChain's lineage ends at its seed")
-        return toContent(try GraphStore.splitRun(prefix: prefix, at: instancePath))
+        return toContent(try GraphStore.splitRun(prefix: prefix, at: instancePath), at: instancePath)
     }
 
     func assertRunSplittable(_ runId: String, logs: [GraphRunLog]) throws -> GraphRunLog {
@@ -661,14 +779,21 @@ private extension GraphHandler {
         return run
     }
 
-    func toContent(_ log: GraphRunLog) -> GraphRunLogContent {
+    func scriptBlockContents(for log: GraphRunLog, at instancePath: String) -> [ScriptBlockContent] {
+        assert(log.id.notEmpty && instancePath.notEmpty, "script blocks render for a run in an instance")
+        return fetchBlocksTolerantly(runId: log.id, at: instancePath)
+            .map { ScriptBlockContent($0, lastRunAtMs: $0.lastRunAt.map(unixMs)) }
+    }
+
+    func toContent(_ log: GraphRunLog, at instancePath: String) -> GraphRunLogContent {
         GraphRunLogContent(
             id: log.id, nodeId: log.nodeId, prompt: log.prompt, status: log.status,
             output: log.output, took: log.took,
             createdAt: unixMs(log.createdAt), completedAt: log.completedAt.map(unixMs),
             parentRunId: log.parentRunId, summary: log.summary, rootRunId: log.rootRunId,
             audit: log.audit, auditStatus: log.auditStatus,
-            squeezeOperationId: log.squeezeOperationId
+            squeezeOperationId: log.squeezeOperationId,
+            scriptBlocks: scriptBlockContents(for: log, at: instancePath)
         )
     }
 
@@ -731,7 +856,16 @@ private func executeRunLog(_ log: GraphRunLog, script: FilePath, instancePath: S
 
 private func execRunLog(_ log: GraphRunLog, script: FilePath, instancePath: String, mcpPath: String?) async -> String? {
     let env = runEnv(mcpPath: mcpPath, runDir: GraphStore.contextRunDir(log.id))
-    return try? await exec(script.string, args: AgentBridge.agentRunArgs(runExecPrompt(log), instancePath), chroot: instancePath, env: env)
+    return try? await exec(
+        "/bin/bash",
+        args: lockedSpawnArgs(
+            script: script,
+            args: AgentBridge.agentRunArgs(runExecPrompt(log), instancePath),
+            cwd: instancePath
+        ),
+        chroot: topmostParentChroot(for: instancePath).string,
+        env: env
+    )
 }
 
 private func runExecPrompt(_ log: GraphRunLog) -> String {
@@ -768,12 +902,13 @@ private func summarizeRunLog(_ log: GraphRunLog, output: String, script: FilePat
         try? GraphStore.finishRunSummary(id: log.id, summary: nil, at: instancePath)
         return
     }
-    let run = await runScript(script, args: AgentBridge.agentRunArgs(prompt, instancePath), chroot: instancePath, env: env)
+    let run = await runScript(script, args: AgentBridge.agentRunArgs(prompt, instancePath), instancePath: instancePath, env: env)
     let trimmed = run.out?.trimmingCharacters(in: .whitespacesAndNewlines)
     let summary = (trimmed?.isEmpty == true) ? nil : trimmed
     try? GraphStore.finishRunSummary(id: log.id, summary: summary, at: instancePath)
     if let summary {
         maybeAnalyze(id: log.id, question: log.prompt, summary: summary, script: script, instancePath: instancePath)
+        maybeExtractBlocks(runId: log.id, question: log.prompt, summary: summary, script: script, instancePath: instancePath)
     }
 }
 
@@ -840,10 +975,17 @@ private func prefixedPrompt(_ prompt: String, _ ctxPath: String?) -> String {
 }
 
 private func runScript(
-    _ script: FilePath, args: [String], chroot: String, env: [String: String]?
+    _ script: FilePath, args: [String], instancePath: String, env: [String: String]?
 ) async -> (out: String?, error: String?) {
     do {
-        let out = try await subprocess(script, args: args, chroot: FilePath(chroot), env: env)
+        // Born locked into the topmost parent project (see `topmostParentChroot`); the wrapper cd's
+        // into the active project before the script runs — the folder rule the yolo launchers mount.
+        let out = try await spawnLocked(
+            script, args: args,
+            chroot: topmostParentChroot(for: instancePath),
+            cwd: instancePath,
+            env: env
+        )
         return (out, nil)
     } catch {
         return (nil, "\(error)")
@@ -860,7 +1002,7 @@ private func answerOnce(_ node: GraphNode, runId: String, script: FilePath, inst
     defer { deleteMcpConfig(artifacts.mcpPath) }
     let args = AgentBridge.agentRunArgs(prefixedPrompt(node.prompt, artifacts.ctxPath), instancePath)
     let env = runEnv(mcpPath: artifacts.mcpPath, runDir: GraphStore.contextRunDir(runId))
-    return await runScript(script, args: args, chroot: instancePath, env: env)
+    return await runScript(script, args: args, instancePath: instancePath, env: env)
 }
 
 private func maybeSummarize(id: String, runId: String, script: FilePath, instancePath: String) async {
@@ -889,7 +1031,7 @@ private func runSummary(
 ) async {
     // Summaries are text filtering — MCP-free by decision (no MCP_CONFIG_PATH).
     let env = runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(runId))
-    let run = await runScript(script, args: AgentBridge.agentRunArgs(prompt, instancePath), chroot: instancePath, env: env)
+    let run = await runScript(script, args: AgentBridge.agentRunArgs(prompt, instancePath), instancePath: instancePath, env: env)
     let trimmed = run.out?.trimmingCharacters(in: .whitespacesAndNewlines)
     try? GraphStore.finishSummary(
         id: node.id, summary: (trimmed?.isEmpty == true) ? nil : trimmed, at: instancePath
@@ -958,7 +1100,7 @@ private func maybeAnalyze(id: String, question: String, summary: String, script:
         let run = await runScript(
             script,
             args: AgentBridge.agentRunArgs(prompt, instancePath),
-            chroot: instancePath,
+            instancePath: instancePath,
             env: runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(auditId)) // MCP-free, like the summarizer's
         )
         let trimmed = run.out?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -966,6 +1108,94 @@ private func maybeAnalyze(id: String, question: String, summary: String, script:
             id: id, audit: (trimmed?.isEmpty == true) ? nil : trimmed, at: instancePath
         )
     }
+}
+
+private let blocksLogger = PrintLog(module: "graph-blocks")
+
+// MARK: - Blocks (extraction)
+private let blocksEnvKey = "OPENLOOP_BLOCKS"
+private let blocksEnvDisabledValue = "0"
+private let blocksEnvEnabledValue = "1"
+private let blocksEnabled = blocksEnabledValue(env: ProcessInfo.processInfo.environment)
+
+private func blocksEnabledValue(env: [String: String]) -> Bool {
+    env[blocksEnvKey] != blocksEnvDisabledValue
+}
+
+private func shouldExtractBlocks(enabled: Bool, summary: String) -> Bool {
+    enabled && summary.notEmpty
+}
+
+private enum BlocksRunOutcome {
+    case failed(String)
+    case empty
+    case reply(String)
+}
+
+private func classifyBlocksRun(_ run: (out: String?, error: String?)) -> BlocksRunOutcome {
+    if let error = run.error { return .failed(error) }
+    guard let out = run.out, out.trimmingCharacters(in: .whitespacesAndNewlines).notEmpty else { return .empty }
+    return .reply(out)
+}
+
+private func maybeExtractBlocks(runId: String, question: String, summary: String, script: FilePath, instancePath: String, enabled: Bool = blocksEnabled) {
+    guard shouldExtractBlocks(enabled: enabled, summary: summary) else { return }
+    assert(runId.notEmpty && question.notEmpty && script.string.notEmpty, "extraction belongs to a run, with a question and a script")
+    assert(summary.notEmpty, "only a non-empty summary is extracted")
+    assert(instancePath.notEmpty, "extraction lands in an instance")
+    let jobId = UUID().uuidString
+    assert(jobId != runId, "extraction stages under a fresh jobId, never the runId")
+    guard let prompt = stageBlocksPrompt(question: question, summary: summary, jobId: jobId) else { return }
+    Task.detached { await extractBlocks(runId: runId, prompt: prompt, jobId: jobId, script: script, instancePath: instancePath) }
+}
+
+private func stageBlocksPrompt(question: String, summary: String, jobId: String) -> String? {
+    assert(jobId.notEmpty && question.notEmpty && summary.notEmpty, "staging needs a job dir, a question and a summary")
+    do { return try ScriptBlocks.qaBlocksPrompt(question: question, summary: summary, jobId: jobId) }
+    catch { blocksLogger.error("blocks: staging failed for job \(jobId): \(error)"); return nil }
+}
+
+private func extractBlocks(runId: String, prompt: String, jobId: String, script: FilePath, instancePath: String) async {
+    assert(runId.notEmpty && instancePath.notEmpty && jobId.notEmpty && script.string.notEmpty, "extraction belongs to a run in an instance, with a script")
+    assert(jobId != runId, "extraction stages under a fresh jobId, never the runId")
+    assert(prompt.notEmpty, "the agent needs a staged prompt")
+    defer { GraphStore.deleteContextRunDir(jobId) }
+    let run = await runScript(script, args: AgentBridge.agentRunArgs(prompt, instancePath), instancePath: instancePath, env: runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(jobId)))
+    await dispatchBlocksOutcome(classifyBlocksRun(run), runId: runId, jobId: jobId, instancePath: instancePath)
+}
+
+private func dispatchBlocksOutcome(_ outcome: BlocksRunOutcome, runId: String, jobId: String, instancePath: String) async {
+    switch outcome {
+    case .failed(let error): blocksLogger.error("blocks: spawn failed for run \(runId) job \(jobId): \(error)")
+    case .empty: blocksLogger.info("blocks: empty reply for run \(runId) job \(jobId)")
+    case .reply(let out): await saveBlocksReply(out: out, runId: runId, jobId: jobId, instancePath: instancePath)
+    }
+}
+
+private func saveBlocksReply(out: String, runId: String, jobId: String, instancePath: String) async {
+    assert(out.trimmingCharacters(in: .whitespacesAndNewlines).notEmpty, "only a non-empty reply reaches save")
+    assert(runId.notEmpty && jobId.notEmpty && instancePath.notEmpty, "a save belongs to a run in an instance, checked in a job dir")
+    guard let blocks = await checkedParsedBlocks(ScriptBlocks.parse(out), jobId: jobId) else { return }
+    saveBlocks(blocks, runId: runId, instancePath: instancePath)
+}
+
+private func checkedParsedBlocks(_ parsed: [ScriptBlock]?, jobId: String) async -> [ScriptBlock]? {
+    assert(jobId.notEmpty, "syntax checks stage into a job dir")
+    guard let parsed else {
+        blocksLogger.info("blocks: no parseable reply — keeping previous blocks")
+        return nil
+    }
+    return await ScriptBlocks.withSyntaxChecks(parsed, in: GraphStore.contextRunDir(jobId).string)
+}
+
+private func saveBlocks(_ blocks: [ScriptBlock], runId: String, instancePath: String) {
+    assert(runId.notEmpty && instancePath.notEmpty, "the ledger write belongs to a run in an instance")
+    do {
+        try GraphStore.insertScriptBlocks(runId: runId, blocks: blocks, at: instancePath)
+        blocksLogger.info("blocks: saved \(blocks.count), \(blocks.filter(\.syntaxOk).count) executable")
+    } catch let error as GraphStore.ScriptBlockLedgerError where error == .runMissing(runId: runId) {
+        blocksLogger.error("blocks: save skipped for run \(runId): run gone before the extraction landed")
+    } catch { blocksLogger.error("blocks: save failed for run \(runId): \(error)") }
 }
 
 // MARK: - Follow-up squeeze job (convo compression)
@@ -1052,7 +1282,7 @@ private func stageAndDetachSqueeze(
         let run = await runScript(
             script,
             args: AgentBridge.agentRunArgs(prompt, instancePath),
-            chroot: instancePath,
+            instancePath: instancePath,
             env: runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(squeezeId))
         )
         let trimmed = run.out?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1105,6 +1335,59 @@ extension GraphHandler {
         var active: Int
     }
 
+    struct ScriptBlockContent: Content, Sendable {
+        var id: String
+        var contents: String
+        var type: String
+        var safety: String?
+        var estimate: String?
+        var syntaxOk: Bool
+        var totalRuns: Int
+        var exit0Runs: Int
+        var nonZeroRuns: Int
+        var lastRunAt: Int64?
+        var lastExitCode: Int?
+        var lastDurationMs: Int?
+        var lastOutput: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, contents, type, safety, estimate
+            case syntaxOk = "syntax_ok"
+            case totalRuns = "total_runs"
+            case exit0Runs = "exit0_runs"
+            case nonZeroRuns = "non_zero_runs"
+            case lastRunAt = "last_run_at"
+            case lastExitCode = "last_exit_code"
+            case lastDurationMs = "last_duration_ms"
+            case lastOutput = "last_output"
+        }
+
+        private static func assertScriptBlockRecord(_ record: GraphStore.ScriptBlockRecord) {
+            assert(record.id.notEmpty && record.runId.notEmpty && record.contents.trimmingCharacters(in: .whitespacesAndNewlines).notEmpty, "ScriptBlockContent: a ledger record carries id, run id and verbatim contents")
+            assert(record.totalRuns >= 0 && record.exit0Runs >= 0 && record.nonZeroRuns >= 0 && record.exit0Runs + record.nonZeroRuns == record.totalRuns, "ScriptBlockContent: counters partition totalRuns")
+            if let lastDurationMs = record.lastDurationMs {
+                assert(lastDurationMs >= 0, "ScriptBlockContent: lastDurationMs is non-negative")
+            }
+        }
+
+        init(_ record: GraphStore.ScriptBlockRecord, lastRunAtMs: Int64? = nil) {
+            Self.assertScriptBlockRecord(record)
+            id = record.id
+            contents = record.contents
+            type = record.type.rawValue
+            safety = record.safety
+            estimate = record.estimate
+            syntaxOk = record.syntaxOk
+            totalRuns = record.totalRuns
+            exit0Runs = record.exit0Runs
+            nonZeroRuns = record.nonZeroRuns
+            lastRunAt = lastRunAtMs
+            lastExitCode = record.lastExitCode
+            lastDurationMs = record.lastDurationMs
+            lastOutput = record.lastOutput
+        }
+    }
+
     struct GraphRunLogContent: Content, Sendable {
         var id: String
         var nodeId: String
@@ -1124,6 +1407,7 @@ extension GraphHandler {
         var auditStatus: String?
         /// nil = plain; otherwise the squeeze operation holding this row.
         var squeezeOperationId: Int?
+        var scriptBlocks: [ScriptBlockContent]
 
         enum CodingKeys: String, CodingKey {
             case id, prompt, status, output, took, summary, audit
@@ -1134,6 +1418,7 @@ extension GraphHandler {
             case rootRunId = "root_run_id"
             case auditStatus = "audit_status"
             case squeezeOperationId = "squeeze_operation_id"
+            case scriptBlocks = "script_blocks"
         }
     }
 
@@ -1384,7 +1669,7 @@ extension GraphHandler {
         // G1 fix: without a sweep here a stale session row showed "in progress…" forever after a restart — only the graph page healed
         await sweepInterruptedTolerantly(instancePath: instancePath, logger: req.logger)
         let rows = try GraphStore.fetchRunLogs(nodeId: session, at: instancePath)
-        return GraphRunLogsResponse(logs: rows.map(toContent), squeezeOps: await squeezeRegistry.snapshot())
+        return GraphRunLogsResponse(logs: rows.map { toContent($0, at: instancePath) }, squeezeOps: await squeezeRegistry.snapshot())
     }
 
     func sessionRun(req: Request) async throws -> GraphRunLogContent {
@@ -1397,13 +1682,13 @@ extension GraphHandler {
         return toContent(try await sessionRunLog(
             session: session, prompt: body.prompt,
             parentRunId: body.parentRunId, refNodeIds: dedupeNodeIds(body.nodeIds), at: instancePath
-        ))
+        ), at: instancePath)
     }
 
     func sessionSeed(req: Request) async throws -> GraphRunLogContent {
         let instancePath = try instancePathFrom(req)
         let session = try sessionIdFrom(req)
-        return toContent(try await seedSessionRun(session: session, at: instancePath))
+        return toContent(try await seedSessionRun(session: session, at: instancePath), at: instancePath)
     }
 
     func sessionRetryRun(req: Request) async throws -> GraphRunLogContent {
@@ -1682,7 +1967,7 @@ private extension GraphHandler {
             .first(where: { $0.id == runId }) else {
             throw Abort(.notFound, reason: "Run not found: \(runId)")
         }
-        return toContent(run)
+        return toContent(run, at: instancePath)
     }
 }
 
@@ -1738,7 +2023,7 @@ extension GraphHandler {
             throw error
         }
         return GraphRunLogsResponse(
-            logs: try GraphStore.fetchRunLogs(nodeId: anchor, at: instancePath).map(toContent),
+            logs: try GraphStore.fetchRunLogs(nodeId: anchor, at: instancePath).map { toContent($0, at: instancePath) },
             squeezeOps: await squeezeRegistry.snapshot()
         )
     }
@@ -1837,9 +2122,13 @@ private func executeSessionRun(_ run: SessionRunExecution) async {
 private func execSessionRun(_ run: SessionRunExecution) async -> String? {
     let env = runEnv(mcpPath: run.mcpPath, runDir: GraphStore.contextRunDir(run.log.id))
     return try? await exec(
-        run.script.string,
-        args: AgentBridge.agentRunArgs(try sessionExecPrompt(run), run.instancePath),
-        chroot: run.instancePath,
+        "/bin/bash",
+        args: lockedSpawnArgs(
+            script: run.script,
+            args: AgentBridge.agentRunArgs(try sessionExecPrompt(run), run.instancePath),
+            cwd: run.instancePath
+        ),
+        chroot: topmostParentChroot(for: run.instancePath).string,
         env: env
     )
 }
@@ -1883,13 +2172,14 @@ private func summarizeSeedRun(
         return
     }
     let summary = await runScript(
-        script, args: AgentBridge.agentRunArgs(prompt, instancePath), chroot: instancePath,
+        script, args: AgentBridge.agentRunArgs(prompt, instancePath), instancePath: instancePath,
         env: runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(log.id))
     )
     let trimmed = summary.out?.trimmingCharacters(in: .whitespacesAndNewlines)
     if let trimmed, trimmed.notEmpty {
         try? GraphStore.finishRunSummary(id: log.id, summary: trimmed, at: instancePath)
         maybeAnalyze(id: log.id, question: log.prompt, summary: trimmed, script: script, instancePath: instancePath)
+        maybeExtractBlocks(runId: log.id, question: log.prompt, summary: trimmed, script: script, instancePath: instancePath)
     } else {
         try? GraphStore.updateRunLog(
             id: log.id, status: "failed", output: log.output, took: log.took, at: instancePath
@@ -1897,3 +2187,321 @@ private func summarizeSeedRun(
     }
     await graphRunRegistry.remove(log.id)
 }
+
+#if ISOLATED_RUN_BLOCKS
+#if !DEBUG
+#error("assert() compiles out under -O: this suite would print `completed` while checking nothing. Build debug (or drop the define for release).")
+#endif
+
+private let blocksSanitySecondsPerHour: TimeInterval = 3600
+private let blocksSanityStaleAgeHours: TimeInterval = 25
+private let blocksSanityHalfHourSeconds: TimeInterval = blocksSanitySecondsPerHour / 2
+private let blocksSanityTwoHoursSeconds: TimeInterval = 2 * blocksSanitySecondsPerHour
+private let blocksSanityStaleAgeSeconds: TimeInterval = blocksSanityStaleAgeHours * blocksSanitySecondsPerHour
+private let blocksSanityUnusedScript = FilePath("unused")
+private let blocksSanityUnusedInstancePath = "/unused"
+
+func runIsolatedBlocksSanity() async {
+    print("OK. ISOLATED_RUN_BLOCKS started.")
+    await blocksSanityRunAll()
+    print("OK. ISOLATED_RUN_BLOCKS completed.")
+}
+
+private func blocksSanityRunAll() async {
+    blocksSanityStaging()
+    blocksSanityPartialWriteCleanup()
+    blocksSanityGates()
+    blocksSanityDispatch()
+    blocksSanityOutcome()
+    blocksSanitySweep()
+    blocksSanityCleanup()
+    await blocksSanitySaveSeam()
+    blocksSanitySweepBoundary()
+    blocksSanityWireMapping()
+    blocksSanityEmptyWire()
+    blocksSanityReExtractionChurn()
+}
+
+private func blocksSanityStaging() {
+    let jobId = "blocks-sanity-\(UUID().uuidString)"
+    defer { GraphStore.deleteContextRunDir(jobId) }
+    let prompt = try! ScriptBlocks.qaBlocksPrompt(question: "the ask?", summary: "the summary", jobId: jobId)
+    blocksSanityStagedFiles(dir: GraphStore.contextRunDir(jobId))
+    blocksSanityPrompt(prompt)
+    print("OK. ISOLATED_RUN_BLOCKS C0: staging writes question.md + summary.md verbatim, no answer.md.")
+}
+
+private func blocksSanityStagedFiles(dir: FilePath) {
+    assert(try! String(contentsOfFile: dir.appending("question.md").string, encoding: .utf8) == "the ask?")
+    assert(try! String(contentsOfFile: dir.appending("summary.md").string, encoding: .utf8) == "the summary")
+    assert(!PathIO.isFileExistent(atPath: dir.appending("answer.md").string), "no answer.md is staged")
+}
+
+private func blocksSanityPrompt(_ prompt: String) {
+    assert(prompt.contains("@\(GraphStore.containerCtxDir)/question.md") && prompt.contains("@\(GraphStore.containerCtxDir)/summary.md"))
+    assert(prompt.contains("QUESTION:") && prompt.contains("SUMMARY:"))
+    assert(!prompt.contains("answer") && !prompt.contains("container") && !prompt.contains("auto-execute"))
+}
+
+private func blocksSanityPartialWriteCleanup() {
+    let jobId = "blocks-sanity-\(UUID().uuidString)"
+    blocksSanityBlockSummaryWrite(jobId: jobId)
+    var threw = false
+    do { _ = try ScriptBlocks.qaBlocksPrompt(question: "q", summary: "s", jobId: jobId) } catch { threw = true }
+    assert(threw, "a summary.md directory makes staging throw")
+    assert(!PathIO.isDirectoryExistent(atPath: GraphStore.contextRunDir(jobId).string), "failed staging removes the job dir")
+    print("OK. ISOLATED_RUN_BLOCKS C1: partial-write staging failure removes the job dir.")
+}
+
+private func blocksSanityBlockSummaryWrite(jobId: String) {
+    let dir = GraphStore.contextRunDir(jobId)
+    _ = PathIO.createDirectoryIfNotExists(atPath: dir.string)
+    try! FileManager.default.createDirectory(atPath: dir.appending("summary.md").string, withIntermediateDirectories: false, attributes: nil)
+}
+
+private func blocksSanityGates() {
+    assert(blocksEnabledValue(env: [blocksEnvKey: blocksEnvDisabledValue]) == false, "OPENLOOP_BLOCKS=0 disables")
+    assert(blocksEnabledValue(env: [:]) && blocksEnabledValue(env: [blocksEnvKey: blocksEnvEnabledValue]), "any other value enables")
+    assert(shouldExtractBlocks(enabled: true, summary: "x") && !shouldExtractBlocks(enabled: false, summary: "x"))
+    assert(!shouldExtractBlocks(enabled: true, summary: ""), "empty summary never extracts")
+    blocksSanityDisabledCallStagesNothing()
+    print("OK. ISOLATED_RUN_BLOCKS C2: gates (off-switch, empty summary, no staging when gated).")
+}
+
+private func blocksSanityDisabledCallStagesNothing() {
+    let before = blocksSanityGraphRunEntries()
+    maybeExtractBlocks(runId: "run-\(UUID().uuidString)", question: "q", summary: "s", script: blocksSanityUnusedScript, instancePath: blocksSanityUnusedInstancePath, enabled: false)
+    maybeExtractBlocks(runId: "run-\(UUID().uuidString)", question: "q", summary: "", script: blocksSanityUnusedScript, instancePath: blocksSanityUnusedInstancePath, enabled: true)
+    assert(blocksSanityGraphRunEntries() == before, "gated calls stage no job dir and spawn no Task")
+}
+
+private func blocksSanityGraphRunEntries() -> [String] {
+    let path = GraphStore.contextRunDir("").removingLastComponent().string
+    assert(PathIO.isDirectoryExistent(atPath: path), "graph-run parent must exist during sanity")
+    return try! PathIO.contentsOfDirectory(atPath: path)
+}
+
+private func blocksSanityDispatch() {
+    let parent = NSTemporaryDirectory() + "openloop-blocks-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: parent) }
+    let child = blocksSanityDispatchChild(parent: parent)
+    let args = AgentBridge.agentRunArgs("the prompt", child)
+    assert(args == [FilePath(parent).string, "_bottom_", "the prompt"], "prompt rides last, verbatim — got \(args)")
+    blocksSanityRunEnv()
+    print("OK. ISOLATED_RUN_BLOCKS C3: dispatch contract (argv + MCP-free env).")
+}
+
+private func blocksSanityDispatchChild(parent: String) -> String {
+    try! FileManager.default.createDirectory(atPath: FilePath(parent).appending(".openloop").string, withIntermediateDirectories: true)
+    let child = FilePath(parent).appending("child").string
+    try! FileManager.default.createDirectory(atPath: child, withIntermediateDirectories: true)
+    return child
+}
+
+private func blocksSanityRunEnv() {
+    let dir = GraphStore.contextRunDir("blocks-sanity-job")
+    assert(runEnv(mcpPath: nil, runDir: dir) == ["GRAPH_RUN_DIR": dir.string], "extraction env carries only GRAPH_RUN_DIR")
+}
+
+private func blocksSanityOutcome() {
+    blocksSanityFailedOutcome()
+    assert(blocksSanityIsEmpty((out: nil, error: nil)) && blocksSanityIsEmpty((out: "  \n", error: nil)), "nil/whitespace is empty")
+    blocksSanityReplyOutcome()
+    print("OK. ISOLATED_RUN_BLOCKS C4: outcome classification (failed / empty / reply).")
+}
+
+private func blocksSanityFailedOutcome() {
+    guard case .failed(let error) = classifyBlocksRun((out: "hi", error: "boom")) else { return assertionFailure("error wins over a present out") }
+    assert(error == "boom")
+}
+
+private func blocksSanityIsEmpty(_ run: (out: String?, error: String?)) -> Bool {
+    if case .empty = classifyBlocksRun(run) { return true }
+    return false
+}
+
+private func blocksSanityReplyOutcome() {
+    guard case .reply(let out) = classifyBlocksRun((out: "[]", error: nil)) else { return assertionFailure("non-empty out is a reply") }
+    assert(out == "[]")
+}
+
+private func blocksSanitySweep() {
+    let stale = "blocks-sanity-stale-\(UUID().uuidString)"
+    let fresh = "blocks-sanity-fresh-\(UUID().uuidString)"
+    blocksSanitySeedSweepDirs(stale: stale, fresh: fresh)
+    GraphStore.sweepStaleRunArtifacts()
+    assert(!PathIO.isDirectoryExistent(atPath: GraphStore.contextRunDir(stale).string), "stale job dir is swept")
+    assert(PathIO.isDirectoryExistent(atPath: GraphStore.contextRunDir(fresh).string), "fresh job dir survives")
+    GraphStore.deleteContextRunDir(fresh)
+    print("OK. ISOLATED_RUN_BLOCKS C5: sweep backstop (stale job dir swept, fresh survives).")
+}
+
+private func blocksSanitySeedSweepDirs(stale: String, fresh: String) {
+    blocksSanitySeedGraphRunDir(stale, ageSeconds: blocksSanityStaleAgeSeconds)
+    blocksSanitySeedGraphRunDir(fresh, ageSeconds: 0)
+}
+
+private func blocksSanitySeedGraphRunDir(_ id: String, ageSeconds: TimeInterval) {
+    let dir = GraphStore.contextRunDir(id)
+    assert(PathIO.createDirectoryIfNotExists(atPath: dir.string))
+    try! FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-ageSeconds)], ofItemAtPath: dir.string)
+}
+
+private func blocksSanityCleanup() {
+    let jobId = "blocks-sanity-job-\(UUID().uuidString)"
+    let runId = "blocks-sanity-run-\(UUID().uuidString)"
+    blocksSanitySeedGraphRunDir(jobId, ageSeconds: 0)
+    blocksSanitySeedGraphRunDir(runId, ageSeconds: 0)
+    GraphStore.deleteContextRunDir(jobId)
+    assert(!PathIO.isDirectoryExistent(atPath: GraphStore.contextRunDir(jobId).string) && PathIO.isDirectoryExistent(atPath: GraphStore.contextRunDir(runId).string), "cleanup removes exactly the job dir")
+    GraphStore.deleteContextRunDir(runId)
+    print("OK. ISOLATED_RUN_BLOCKS C6: cleanup removes the job dir, neighbour run dir survives.")
+}
+
+private func blocksSanitySaveSeam() async {
+    let path = NSTemporaryDirectory() + "openloop-blocks-sanity-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    blocksSanitySeedSaveRun(path: path)
+    blocksSanitySeededSave(path: path)
+    await blocksSanityUnparseablePreserves(path: path)
+    await blocksSanityExplicitEmptyClears(path: path)
+    blocksSanityMissingRunStoresNothing(path: path)
+    print("OK. ISOLATED_RUN_BLOCKS C7: save seam (batch lands; unparseable preserves; explicit [] clears; runMissing is log-only).")
+}
+
+private func blocksSanitySeedSaveRun(path: String) {
+    try! GraphStore.createTables(at: path)
+    try! GraphStore.insertRunLog(GraphRunLog(id: "r1", nodeId: "a", prompt: "p", status: "success", output: nil, took: nil, createdAt: 1, completedAt: nil), at: path)
+}
+
+private func blocksSanitySeededSave(path: String) {
+    saveBlocks([ScriptBlock(id: "b1", contents: "echo hi", syntaxOk: true)], runId: "r1", instancePath: path)
+    assert(try! GraphStore.fetchScriptBlocks(runId: "r1", at: path).map(\.id) == ["b1"], "a parsed batch lands and is fetchable")
+}
+
+private func blocksSanityUnparseablePreserves(path: String) async {
+    await saveBlocksReply(out: "not json at all", runId: "r1", jobId: "blocks-sanity-job", instancePath: path)
+    assert(try! GraphStore.fetchScriptBlocks(runId: "r1", at: path).map(\.id) == ["b1"], "an unparseable reply keeps the previous rows")
+}
+
+private func blocksSanityExplicitEmptyClears(path: String) async {
+    await saveBlocksReply(out: "[]", runId: "r1", jobId: "blocks-sanity-job", instancePath: path)
+    assert(try! GraphStore.fetchScriptBlocks(runId: "r1", at: path).isEmpty, "an explicit empty parse still replaces")
+}
+
+private func blocksSanityMissingRunStoresNothing(path: String) {
+    saveBlocks([ScriptBlock(id: "b2", contents: "echo hi", syntaxOk: true)], runId: "no-such-run", instancePath: path)
+    assert(try! GraphStore.fetchScriptBlocks(runId: "no-such-run", at: path).isEmpty, "a runMissing save stores nothing")
+}
+
+private func blocksSanitySweepBoundary() {
+    let stale = "blocks-sanity-boundary-stale-\(UUID().uuidString)"
+    let fresh = "blocks-sanity-boundary-fresh-\(UUID().uuidString)"
+    blocksSanitySeedStaleWithBlock(stale)
+    blocksSanitySeedGraphRunDir(fresh, ageSeconds: blocksSanityHalfHourSeconds)
+    GraphStore.sweepStaleRunArtifacts(maxAge: blocksSanitySecondsPerHour)
+    blocksSanitySweepBoundaryChecked(stale: stale, fresh: fresh)
+    print("OK. ISOLATED_RUN_BLOCKS C8: sweep boundary (explicit maxAge straddles seeded ages; syntax-check files die with their job dir).")
+}
+
+private func blocksSanitySeedStaleWithBlock(_ id: String) {
+    blocksSanitySeedGraphRunDir(id, ageSeconds: blocksSanityTwoHoursSeconds)
+    try! "echo hi".write(toFile: GraphStore.contextRunDir(id).appending("block-b1.sh").string, atomically: true, encoding: .utf8)
+    blocksSanityAgeDir(id, ageSeconds: blocksSanityTwoHoursSeconds)
+}
+
+private func blocksSanitySweepBoundaryChecked(stale: String, fresh: String) {
+    assert(!PathIO.isDirectoryExistent(atPath: GraphStore.contextRunDir(stale).string), "an older job dir, block-<id>.sh and all, is swept at an explicit 1h boundary")
+    assert(PathIO.isDirectoryExistent(atPath: GraphStore.contextRunDir(fresh).string), "a younger job dir survives the same sweep")
+    GraphStore.deleteContextRunDir(fresh)
+}
+
+private func blocksSanityAgeDir(_ id: String, ageSeconds: TimeInterval) {
+    try! FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-ageSeconds)], ofItemAtPath: GraphStore.contextRunDir(id).string)
+}
+
+private func blocksSanityWireMapping() {
+    let path = blocksSanityTempPath()
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    let log = blocksSanitySeedWireRun(path: path)
+    blocksSanityRecordWireRun(path: path)
+    let wire = GraphHandler().toContent(log, at: path)
+    blocksSanityWireFields(wire)
+    print("OK. ISOLATED_RUN_BLOCKS C9: toContent wire mapping (types, nil optionals, snake_case, last-run facts).")
+}
+
+private func blocksSanityTempPath() -> String {
+    NSTemporaryDirectory() + "openloop-blocks-wire-\(UUID().uuidString)"
+}
+
+private func blocksSanitySeedWireRun(path: String) -> GraphRunLog {
+    try! GraphStore.createTables(at: path)
+    let log = GraphRunLog(id: "wire-run", nodeId: "a", prompt: "p", status: "success", output: nil, took: nil, createdAt: 1, completedAt: 2)
+    try! GraphStore.insertRunLog(log, at: path)
+    blocksSanitySeedWireBlocks(path: path)
+    return log
+}
+
+private func blocksSanitySeedWireBlocks(path: String) {
+    try! GraphStore.insertScriptBlocks(runId: "wire-run", blocks: [
+        ScriptBlock(id: "t1", contents: "Run the tests first:", type: .text, syntaxOk: false),
+        ScriptBlock(id: "g1", contents: "echo hi", type: .shellScript, safety: "green", estimate: "~30s", syntaxOk: true),
+        ScriptBlock(id: "r1", contents: "echo (", type: .shellScript, safety: "red", syntaxOk: false),
+    ], at: path)
+}
+
+private func blocksSanityRecordWireRun(path: String) {
+    _ = try! GraphStore.recordScriptBlockRun(id: "g1", exitCode: 0, durationMs: 5000, output: "hi", at: path)
+}
+
+private func blocksSanityWireFields(_ wire: GraphHandler.GraphRunLogContent) {
+    assert(wire.scriptBlocks.count == 3, "wire carries the three seeded blocks")
+    assert(wire.scriptBlocks.map(\.id) == ["t1", "g1", "r1"], "wire keeps ledger order across types")
+    assert(wire.scriptBlocks[0].type == "text" && wire.scriptBlocks[0].safety == nil && wire.scriptBlocks[0].estimate == nil, "text blocks carry no tier or estimate")
+    assert(wire.scriptBlocks[1].type == "shell-script" && wire.scriptBlocks[1].syntaxOk && wire.scriptBlocks[1].totalRuns == 1, "a recorded run bumps the wire counter")
+    assert(wire.scriptBlocks[1].lastExitCode == 0 && wire.scriptBlocks[1].lastDurationMs == 5000 && wire.scriptBlocks[1].lastRunAt != nil, "last-run facts ride the wire")
+    assert(wire.scriptBlocks[2].lastExitCode == nil && wire.scriptBlocks[2].lastRunAt == nil, "unrun blocks carry no last-run facts")
+    blocksSanityWireJSON(wire)
+}
+
+private func blocksSanityWireJSON(_ wire: GraphHandler.GraphRunLogContent) {
+    let json = String(decoding: try! JSONEncoder().encode(wire), as: UTF8.self)
+    assert(json.contains("\"syntax_ok\":true") && json.contains("\"total_runs\":1") && json.contains("\"script_blocks\""), "wire uses snake_case keys")
+    assert(json.contains("\"last_exit_code\":0") && json.contains("\"last_run_at\":"), "a run's last-run facts encode")
+}
+
+private func blocksSanityEmptyWire() {
+    let path = blocksSanityTempPath()
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    try! GraphStore.createTables(at: path)
+    let log = GraphRunLog(id: "empty-run", nodeId: "a", prompt: "p", status: "success", output: nil, took: nil, createdAt: 1, completedAt: 2)
+    try! GraphStore.insertRunLog(log, at: path)
+    let wire = GraphHandler().toContent(log, at: path)
+    assert(wire.scriptBlocks.isEmpty, "a run with no ledger rows maps to no blocks")
+    assert(String(decoding: try! JSONEncoder().encode(wire), as: UTF8.self).contains("\"script_blocks\":[]"), "empty wire encodes as []")
+    print("OK. ISOLATED_RUN_BLOCKS C10: empty wire (no rows → script_blocks == []).")
+}
+
+private func blocksSanityReExtractionChurn() {
+    let path = blocksSanityTempPath()
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    try! GraphStore.createTables(at: path)
+    try! GraphStore.insertRunLog(GraphRunLog(id: "churn-run", nodeId: "a", prompt: "p", status: "success", output: nil, took: nil, createdAt: 1, completedAt: 2), at: path)
+    _ = try! GraphStore.recordScriptBlockRun(id: blocksSanityChurnOldId(path: path), exitCode: 0, durationMs: 100, output: nil, at: path)
+    try! GraphStore.insertScriptBlocks(runId: "churn-run", blocks: [ScriptBlock(id: "new-id", contents: "echo hi", type: .shellScript, safety: "green", syntaxOk: true)], at: path)
+    blocksSanityChurnChecked(path: path)
+    print("OK. ISOLATED_RUN_BLOCKS C11: re-extraction churn (counters carry, id changes, old id is gone).")
+}
+
+private func blocksSanityChurnOldId(path: String) -> String {
+    try! GraphStore.insertScriptBlocks(runId: "churn-run", blocks: [ScriptBlock(id: "old-id", contents: "echo hi", type: .shellScript, safety: "green", syntaxOk: true)], at: path)
+    return "old-id"
+}
+
+private func blocksSanityChurnChecked(path: String) {
+    let rows = try! GraphStore.fetchScriptBlocks(runId: "churn-run", at: path)
+    assert(rows.count == 1, "re-extraction keeps one block")
+    assert(rows.map(\.id) == ["new-id"] && rows[0].totalRuns == 1 && rows[0].exit0Runs == 1, "counters carry by contents+type under a fresh id")
+    assert((try! GraphStore.fetchScriptBlock(id: "old-id", at: path)) == nil, "the old id no longer fetches")
+}
+#endif

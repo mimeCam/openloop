@@ -25,6 +25,9 @@ struct api {
 #if ISOLATED_RUN_HOME
         try await testHomePageSanity()
 #endif
+#if ISOLATED_RUN_BLOCKS
+        await runIsolatedBlocksSanity()
+#endif
 #if ISOLATED_RUN
         Foundation.exit(0) // sanity check done — never start the server
 #else
@@ -286,6 +289,11 @@ private func configure(_ app: Application) async throws {
     }
     instances.grouped(":id", "graph", ":nid").delete { req async throws in
         try await GraphHandler().delete(req: req)
+    }
+
+    // Script block execution — the ledger's run-by-stored-id door: POST one block, run it on the host once more
+    instances.grouped(":id", "blocks", ":bid").post("run") { req async throws in
+        try await GraphHandler().runBlock(req: req)
     }
 
     // Workflow session follow-up endpoints — rows anchor on the session UUID in graph_run_logs (":nid" routes 404 on it)

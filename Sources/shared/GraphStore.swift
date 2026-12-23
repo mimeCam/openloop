@@ -246,6 +246,26 @@ public struct GraphStore {
     );
     """
 
+    private static let scriptBlocksTableDdl = """
+    CREATE TABLE IF NOT EXISTS script_blocks (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        contents TEXT NOT NULL,
+        type TEXT NOT NULL,
+        safety TEXT,
+        estimate TEXT,
+        syntax_ok INTEGER NOT NULL DEFAULT 0,
+        total_runs INTEGER NOT NULL DEFAULT 0,
+        exit0_runs INTEGER NOT NULL DEFAULT 0,
+        non_zero_runs INTEGER NOT NULL DEFAULT 0,
+        created_at REAL NOT NULL,
+        last_run_at REAL,
+        last_exit_code INTEGER,
+        last_duration_ms INTEGER,
+        last_output TEXT
+    );
+    """
+
     public static func createTables(at instancePath: String) throws {
         try NodeStore.ensureDir(at: instancePath)
         try createRunLogTables(at: instancePath)
@@ -268,8 +288,21 @@ public struct GraphStore {
         try db.run("CREATE INDEX IF NOT EXISTS idx_graph_run_logs_completed_at ON graph_run_logs(completed_at);")
         migrateRunLogColumns(db)
         try db.run("CREATE INDEX IF NOT EXISTS idx_graph_run_logs_root ON graph_run_logs(root_run_id);")
+        try createScriptBlocksTable(db)
         // the session insert writes row + kind marker in ONE transaction — the marker table must exist wherever the run-log tables do
         try db.execute(LogManager.notificationKindsDdl)
+    }
+
+    private static func createScriptBlocksTable(_ db: Connection) throws {
+        try db.execute(scriptBlocksTableDdl)
+        migrateScriptBlockColumns(db)
+        try db.run("CREATE INDEX IF NOT EXISTS idx_script_blocks_run ON script_blocks(run_id);")
+    }
+
+    private static func migrateScriptBlockColumns(_ db: Connection) {
+        for (column, type) in [("last_run_at", "REAL"), ("last_exit_code", "INTEGER"), ("last_duration_ms", "INTEGER"), ("last_output", "TEXT")] {
+            _ = try? db.run("ALTER TABLE script_blocks ADD COLUMN \(column) \(type);")
+        }
     }
 
     private static func migrateRunLogColumns(_ db: Connection) {
@@ -528,14 +561,29 @@ public struct GraphStore {
 
     // Takes NODE ids (cascade companion to deleteNode/deleteNodes): removes
     // every run-log row anchored at those nodes — a run thread is never left
-    // dangling under a node that no longer exists.
+    // dangling under a node that no longer exists. Blocks die with their runs.
     private static func deleteRunLogs(underNodeIds ids: Set<String>, at instancePath: String) throws {
         let db = try connect(at: instancePath)
         try db.transaction {
-            for id in ids {
-                try db.run("DELETE FROM graph_run_logs WHERE node_id = ?;", id)
+            let runIds = try runIdsForNodeIds(ids, db)
+            for id in ids { try db.run("DELETE FROM graph_run_logs WHERE node_id = ?;", id) }
+            dropScriptBlockRows(db, runIds: Array(runIds))
+        }
+    }
+
+    private static func runIdsForNodeIds(_ ids: Set<String>, _ db: Connection) throws -> Set<String> {
+        assert(ids.allSatisfy { $0.notEmpty }, "run ids are collected for non-empty node ids")
+        var runIds = Set<String>()
+        for id in ids {
+            for row in try db.prepare("SELECT id FROM graph_run_logs WHERE node_id = ?;", id) {
+                guard let runId = row[0] as? String else {
+                    assertionFailure("graph_run_logs.id is TEXT, got \(String(describing: row[0]))")
+                    continue
+                }
+                runIds.insert(runId)
             }
         }
+        return runIds
     }
 
     public static func runLog(id: String, at instancePath: String) throws -> GraphRunLog? {
@@ -551,6 +599,7 @@ public struct GraphStore {
             try bridgeRunChildren(of: id, db)
             try db.run("DELETE FROM graph_run_logs WHERE id = ?;", id)
             dropRunMarkerRows(db, runId: id)
+            dropScriptBlockRows(db, runIds: [id])
             repairRootRunIds(db)
         }
     }
@@ -577,6 +626,298 @@ public struct GraphStore {
         _ = try? db.run("DELETE FROM notification_reads WHERE ref_id = ?;", runId)
     }
 
+    private static func dropScriptBlockRows(_ db: Connection, runIds: [String]) {
+        assert(runIds.allSatisfy { $0.notEmpty }, "blocks die by run id, never by an empty id")
+        for runId in Set(runIds) {
+            _ = try? db.run("DELETE FROM script_blocks WHERE run_id = ?;", runId)
+        }
+    }
+
+    // MARK: - Blocks (extraction ledger)
+
+    public struct ScriptBlockRecord: Sendable, Equatable {
+        public let id: String
+        public let runId: String
+        public let contents: String
+        public let type: ScriptBlock.Kind
+        public let safety: String?
+        public let estimate: String?
+        public let syntaxOk: Bool
+        public let totalRuns: Int
+        public let exit0Runs: Int
+        public let nonZeroRuns: Int
+        public let createdAt: Double
+        public let lastRunAt: Double?
+        public let lastExitCode: Int?
+        public let lastDurationMs: Int?
+        public let lastOutput: String?
+
+        public init(
+            id: String, runId: String, contents: String, type: ScriptBlock.Kind,
+            safety: String?, estimate: String?, syntaxOk: Bool,
+            totalRuns: Int = 0, exit0Runs: Int = 0, nonZeroRuns: Int = 0,
+            createdAt: Double = Date().timeIntervalSinceReferenceDate,
+            lastRunAt: Double? = nil, lastExitCode: Int? = nil,
+            lastDurationMs: Int? = nil, lastOutput: String? = nil
+        ) {
+            Self.assertLedgerRecord(id: id, runId: runId, contents: contents, type: type, safety: safety, estimate: estimate, totalRuns: totalRuns, exit0Runs: exit0Runs, nonZeroRuns: nonZeroRuns, lastDurationMs: lastDurationMs)
+            self.id = id
+            self.runId = runId
+            self.contents = contents
+            self.type = type
+            self.safety = safety
+            self.estimate = estimate
+            self.syntaxOk = syntaxOk
+            self.totalRuns = totalRuns
+            self.exit0Runs = exit0Runs
+            self.nonZeroRuns = nonZeroRuns
+            self.createdAt = createdAt
+            self.lastRunAt = lastRunAt
+            self.lastExitCode = lastExitCode
+            self.lastDurationMs = lastDurationMs
+            self.lastOutput = lastOutput
+        }
+
+        private static func assertLedgerRecord(id: String, runId: String, contents: String, type: ScriptBlock.Kind, safety: String?, estimate: String?, totalRuns: Int, exit0Runs: Int, nonZeroRuns: Int, lastDurationMs: Int?) {
+            assert(id.notEmpty && runId.notEmpty && contents.trimmingCharacters(in: .whitespacesAndNewlines).notEmpty, "a ledger record carries id, run id and verbatim contents")
+            assert(totalRuns >= 0 && exit0Runs >= 0 && nonZeroRuns >= 0, "ledger counters are non-negative")
+            assert(type != .text || (safety == nil && estimate == nil), "a text ledger record carries no safety or estimate")
+            if let lastDurationMs { assert(lastDurationMs >= 0, "ledger lastDurationMs is non-negative") }
+        }
+    }
+
+    public enum ScriptBlockLedgerError: Error, Equatable {
+        case runMissing(runId: String)
+        case blockMissing(id: String)
+    }
+
+    public static let scriptBlockOutputMaxChars = 8192
+    private static let scriptBlockOutputTruncationMarker = "\n…[truncated]"
+    private static let scriptBlockFreshCounter = 0
+    private static let scriptBlockSyntaxOkStored = 1
+    private static let scriptBlockSyntaxNotOkStored = 0
+    private static let scriptBlockHistoryKeySeparator = "\u{1F}"
+
+    private static func capScriptBlockOutput(_ output: String?) -> String? {
+        guard let raw = output?.trimmingCharacters(in: .whitespacesAndNewlines), raw.notEmpty else { return nil }
+        guard raw.count > scriptBlockOutputMaxChars else { return raw }
+        return String(raw.prefix(scriptBlockOutputMaxChars)) + scriptBlockOutputTruncationMarker
+    }
+
+    public static func insertScriptBlocks(runId: String, blocks: [ScriptBlock], at instancePath: String) throws {
+        assert(runId.notEmpty, "the ledger write belongs to a run")
+        let db = try connect(at: instancePath)
+        try db.transaction { try replaceScriptBlocks(db, runId: runId, blocks: blocks) }
+    }
+
+    private static func replaceScriptBlocks(_ db: Connection, runId: String, blocks: [ScriptBlock]) throws {
+        assert(runId.notEmpty, "replace belongs to a run")
+        try requireRunExists(db, runId)
+        let history = historyByContents(try previousScriptBlocks(db, runId: runId))
+        try db.run("DELETE FROM script_blocks WHERE run_id = ?;", runId)
+        try insertBlocks(db, runId: runId, blocks: blocks, history: history, createdAt: Date().timeIntervalSinceReferenceDate)
+    }
+
+    private static func requireRunExists(_ db: Connection, _ runId: String) throws {
+        assert(runId.notEmpty, "the run-existence guard needs a run id")
+        guard let exists = try db.scalar("SELECT COUNT(*) FROM graph_run_logs WHERE id = ?;", runId) as? Int64 else {
+            assertionFailure("COUNT(*) always returns one integer row")
+            throw ScriptBlockLedgerError.runMissing(runId: runId)
+        }
+        guard exists > 0 else { throw ScriptBlockLedgerError.runMissing(runId: runId) }
+    }
+
+    private static func previousScriptBlocks(_ db: Connection, runId: String) throws -> [ScriptBlockRecord] {
+        assert(runId.notEmpty, "previous blocks belong to a run")
+        return try db.prepare(
+            "SELECT \(scriptBlockColumns) FROM script_blocks WHERE run_id = ? ORDER BY rowid ASC;", runId
+        ).compactMap(toScriptBlockRecord)
+    }
+
+    private static func historyByContents(_ rows: [ScriptBlockRecord]) -> [String: ScriptBlockRecord] {
+        Dictionary(rows.map { (historyKey($0), $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private static func historyKey(_ record: ScriptBlockRecord) -> String {
+        historyKey(contents: record.contents, type: record.type)
+    }
+
+    private static func historyKey(contents: String, type: ScriptBlock.Kind) -> String {
+        contents + scriptBlockHistoryKeySeparator + type.rawValue
+    }
+
+    private static func insertBlocks(_ db: Connection, runId: String, blocks: [ScriptBlock], history: [String: ScriptBlockRecord], createdAt: Double) throws {
+        assert(runId.notEmpty && createdAt > 0, "ledger rows belong to a run, stamped in reference-date time")
+        var history = history
+        for block in blocks { try insertBlock(db, block, runId: runId, history: &history, createdAt: createdAt) }
+    }
+
+    private static func assertInsertableBlock(_ block: ScriptBlock) {
+        assert(block.id.notEmpty, "a ledger row needs the minted block id")
+        assert(block.contents.trimmingCharacters(in: .whitespacesAndNewlines).notEmpty, "a ledger row carries verbatim contents")
+    }
+
+    private static func insertBlock(_ db: Connection, _ block: ScriptBlock, runId: String, history: inout [String: ScriptBlockRecord], createdAt: Double) throws {
+        assert(runId.notEmpty && createdAt > 0, "ledger rows belong to a run, stamped in reference-date time")
+        assertInsertableBlock(block)
+        let prior = history.removeValue(forKey: historyKey(contents: block.contents, type: block.type))
+        try db.run(
+            "INSERT INTO script_blocks (id, run_id, contents, type, safety, estimate, syntax_ok, created_at, total_runs, exit0_runs, non_zero_runs, last_run_at, last_exit_code, last_duration_ms, last_output) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
+            block.id, runId, block.contents, block.type.rawValue, block.safety, block.estimate, block.syntaxOk ? scriptBlockSyntaxOkStored : scriptBlockSyntaxNotOkStored, createdAt,
+            carriedCounter(prior, \.totalRuns), carriedCounter(prior, \.exit0Runs), carriedCounter(prior, \.nonZeroRuns),
+            prior?.lastRunAt, prior?.lastExitCode, prior?.lastDurationMs, prior?.lastOutput
+        )
+    }
+
+    private static func carriedCounter(_ prior: ScriptBlockRecord?, _ keyPath: KeyPath<ScriptBlockRecord, Int>) -> Int {
+        guard let prior else { return scriptBlockFreshCounter }
+        return prior[keyPath: keyPath]
+    }
+
+    public static func fetchScriptBlock(id: String, at instancePath: String) throws -> ScriptBlockRecord? {
+        assert(id.notEmpty, "a ledger fetch needs a block id")
+        return try scriptBlockRow(id: id, in: connect(at: instancePath))
+    }
+
+    private static func scriptBlockRow(id: String, in db: Connection) throws -> ScriptBlockRecord? {
+        assert(id.notEmpty, "a ledger fetch needs a block id")
+        return try db.prepare(
+            "SELECT \(scriptBlockColumns) FROM script_blocks WHERE id = ?;", id
+        ).compactMap(toScriptBlockRecord).first
+    }
+
+    private static func requireScriptBlockRow(id: String, in db: Connection) throws -> ScriptBlockRecord {
+        assert(id.notEmpty, "a required ledger row needs a block id")
+        guard let row = try scriptBlockRow(id: id, in: db) else { throw ScriptBlockLedgerError.blockMissing(id: id) }
+        return row
+    }
+
+    public static func recordScriptBlockRun(id: String, exitCode: Int, durationMs: Int, output: String?, at instancePath: String) throws -> ScriptBlockRecord {
+        assert(id.notEmpty, "a completed run belongs to a block")
+        assert(durationMs >= 0, "a completed run carries a non-negative duration")
+        let db = try connect(at: instancePath)
+        let bump = scriptBlockRunBump(try requireScriptBlockRow(id: id, in: db), exitCode: exitCode, durationMs: durationMs, output: output)
+        try updateScriptBlockRun(db, id: id, bump)
+        return try requireScriptBlockRow(id: id, in: db)
+    }
+
+    private struct ScriptBlockRunBump {
+        let exitCode: Int
+        let totalRuns: Int
+        let exit0Runs: Int
+        let nonZeroRuns: Int
+        let lastRunAt: Double
+        let lastDurationMs: Int
+        let lastOutput: String?
+    }
+
+    private static func scriptBlockRunBump(_ row: ScriptBlockRecord, exitCode: Int, durationMs: Int, output: String?) -> ScriptBlockRunBump {
+        assert(row.totalRuns >= 0 && row.exit0Runs >= 0 && row.nonZeroRuns >= 0, "a bump starts from non-negative counters")
+        assert(durationMs >= 0, "a bump carries a non-negative duration")
+        return ScriptBlockRunBump(
+            exitCode: exitCode,
+            totalRuns: row.totalRuns + 1,
+            exit0Runs: row.exit0Runs + (exitCode == 0 ? 1 : 0),
+            nonZeroRuns: row.nonZeroRuns + (exitCode == 0 ? 0 : 1),
+            lastRunAt: Date().timeIntervalSinceReferenceDate,
+            lastDurationMs: durationMs,
+            lastOutput: capScriptBlockOutput(output)
+        )
+    }
+
+    private static func updateScriptBlockRun(_ db: Connection, id: String, _ bump: ScriptBlockRunBump) throws {
+        assert(id.notEmpty && bump.lastDurationMs >= 0, "a terminal write belongs to a block, with a non-negative duration")
+        assert(bump.totalRuns >= 0 && bump.exit0Runs >= 0 && bump.nonZeroRuns >= 0, "a terminal write carries non-negative counters")
+        try db.transaction {
+            try db.run(
+                "UPDATE script_blocks SET total_runs = ?, exit0_runs = ?, non_zero_runs = ?, last_run_at = ?, last_exit_code = ?, last_duration_ms = ?, last_output = ? WHERE id = ?;",
+                bump.totalRuns, bump.exit0Runs, bump.nonZeroRuns, bump.lastRunAt, bump.exitCode, bump.lastDurationMs, bump.lastOutput, id
+            )
+        }
+    }
+
+    public static func fetchScriptBlocks(runId: String, at instancePath: String) throws -> [ScriptBlockRecord] {
+        assert(runId.notEmpty, "a ledger fetch needs a run id")
+        let db = try connect(at: instancePath)
+        return try db.prepare(
+            "SELECT \(scriptBlockColumns) FROM script_blocks WHERE run_id = ? ORDER BY rowid ASC;", runId
+        ).compactMap(toScriptBlockRecord)
+    }
+
+    private static let scriptBlockColumns = "id, run_id, contents, type, safety, estimate, syntax_ok, total_runs, exit0_runs, non_zero_runs, created_at, last_run_at, last_exit_code, last_duration_ms, last_output"
+    private static let scriptBlockColumnCount = scriptBlockColumns.split(separator: ",").count
+
+    private enum ScriptBlockColumn {
+        static let id = 0
+        static let runId = 1
+        static let contents = 2
+        static let type = 3
+        static let safety = 4
+        static let estimate = 5
+        static let syntaxOk = 6
+        static let totalRuns = 7
+        static let exit0Runs = 8
+        static let nonZeroRuns = 9
+        static let createdAt = 10
+        static let lastRunAt = 11
+        static let lastExitCode = 12
+        static let lastDurationMs = 13
+        static let lastOutput = 14
+    }
+
+    private static func toScriptBlockRecord(_ row: [Binding?]) -> ScriptBlockRecord? {
+        assert(row.count == scriptBlockColumnCount, "a ledger row matches scriptBlockColumns order")
+        guard let required = scriptBlockRequired(row) else { return nil }
+        return scriptBlockRecord(required: required, row: row)
+    }
+
+    private static func scriptBlockRecord(required: (id: String, runId: String, contents: String, type: ScriptBlock.Kind, createdAt: Double), row: [Binding?]) -> ScriptBlockRecord {
+        ScriptBlockRecord(
+            id: required.id, runId: required.runId, contents: required.contents, type: required.type,
+            safety: row[ScriptBlockColumn.safety] as? String, estimate: row[ScriptBlockColumn.estimate] as? String, syntaxOk: scriptBlockSyntaxOk(row[ScriptBlockColumn.syntaxOk]),
+            totalRuns: scriptBlockIntAt(row, ScriptBlockColumn.totalRuns), exit0Runs: scriptBlockIntAt(row, ScriptBlockColumn.exit0Runs), nonZeroRuns: scriptBlockIntAt(row, ScriptBlockColumn.nonZeroRuns),
+            createdAt: required.createdAt,
+            lastRunAt: row[ScriptBlockColumn.lastRunAt] as? Double, lastExitCode: scriptBlockOptionalIntAt(row, ScriptBlockColumn.lastExitCode), lastDurationMs: scriptBlockOptionalIntAt(row, ScriptBlockColumn.lastDurationMs), lastOutput: row[ScriptBlockColumn.lastOutput] as? String
+        )
+    }
+
+    private static func scriptBlockRequired(_ row: [Binding?]) -> (id: String, runId: String, contents: String, type: ScriptBlock.Kind, createdAt: Double)? {
+        assert(row.indices.contains(ScriptBlockColumn.createdAt), "a ledger row matches scriptBlockColumns order")
+        guard let id = row[ScriptBlockColumn.id] as? String, let runId = row[ScriptBlockColumn.runId] as? String,
+              let contents = row[ScriptBlockColumn.contents] as? String, let type = (row[ScriptBlockColumn.type] as? String).flatMap(ScriptBlock.Kind.init(rawValue:)),
+              let createdAt = row[ScriptBlockColumn.createdAt] as? Double else {
+            assertionFailure("corrupt script_blocks row: \(String(describing: row[ScriptBlockColumn.id]))")
+            return nil
+        }
+        return (id, runId, contents, type, createdAt)
+    }
+
+    private static func scriptBlockSyntaxOk(_ value: Binding?) -> Bool {
+        guard let raw = value as? Int64 else {
+            assertionFailure("script_blocks.syntax_ok is NOT NULL INTEGER, got \(String(describing: value))")
+            return false
+        }
+        return raw != 0
+    }
+
+    private static func scriptBlockIntAt(_ row: [Binding?], _ index: Int) -> Int {
+        assert(row.indices.contains(index), "a ledger counter index matches scriptBlockColumns order")
+        guard let raw = row[index] as? Int64 else {
+            assertionFailure("script_blocks counter at \(index) is NOT NULL INTEGER, got \(String(describing: row[index]))")
+            return 0
+        }
+        return Int(raw)
+    }
+
+    private static func scriptBlockOptionalIntAt(_ row: [Binding?], _ index: Int) -> Int? {
+        assert(row.indices.contains(index), "a ledger optional index matches scriptBlockColumns order")
+        guard let raw = row[index] as? Int64 else {
+            if row[index] != nil { assertionFailure("script_blocks optional counter at \(index) is INTEGER or NULL, got \(String(describing: row[index]))") }
+            return nil
+        }
+        return Int(raw)
+    }
+
     // The "delete a full RUN" contract (the runs-list delete): the thread
     // root AND every row of its thread go together — the conversation twin
     // of deleteNodes' subtree cascade. Ids are collected BEFORE the delete
@@ -588,6 +929,7 @@ public struct GraphStore {
             let ids = threadRunIds(id, db)
             try db.run("DELETE FROM graph_run_logs WHERE id = ? OR root_run_id = ?;", id, id)
             for runId in ids { dropRunMarkerRows(db, runId: runId) }
+            dropScriptBlockRows(db, runIds: ids)
             repairRootRunIds(db)
         }
     }
@@ -598,13 +940,14 @@ public struct GraphStore {
         return rows.compactMap { $0[0] as? String }
     }
 
-    static func purgeOldRunLogs(olderThan cutoff: Double, at instancePath: String) throws {
+    public static func purgeOldRunLogs(olderThan cutoff: Double, at instancePath: String) throws {
         let db = try connect(at: instancePath)
         guard try sqliteMasterHas("graph_run_logs", db) else { return }
         let ids = try oldRunIds(cutoff, db)
         try db.transaction {
             try db.run("DELETE FROM graph_run_logs WHERE created_at < ?;", cutoff)
             for runId in ids { dropRunMarkerRows(db, runId: runId) }
+            dropScriptBlockRows(db, runIds: ids)
             repairRootRunIds(db)
         }
     }
@@ -1108,6 +1451,7 @@ public struct GraphStore {
                 try db.run("DELETE FROM graph_run_logs WHERE id = ?;", id)
                 dropRunMarkerRows(db, runId: id)
             }
+            dropScriptBlockRows(db, runIds: ids)
             for (i, block) in blocks.enumerated() {
                 // completed_at stays NULL on purpose: a synthetic row must never surface as a fresh terminal notification.
                 // output mirrors its block: the row's answer cell is the merged text, never "(empty)".
