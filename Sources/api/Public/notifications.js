@@ -37,6 +37,9 @@
     /** @typedef {{ mount: () => () => void | Promise<void>, countUnread: (scope: ParentNode, data: { instances: object[] }) => void, settled: () => Promise<void> }} ViewSwitchKit */
     const viewSwitchKit = /** @type {Window & { OpenLoopViewSwitch: ViewSwitchKit }} */ (/** @type {unknown} */ (window)).OpenLoopViewSwitch;
     if (!viewSwitchKit) throw new Error('notifications: viewswitch.js failed to load — the switch is required wiring, not an optional skin');
+    /** @typedef {{ open: (o: object) => Promise<boolean> }} PromptKit */
+    const promptKit = /** @type {Window & { OpenLoopPrompt: PromptKit }} */ (/** @type {unknown} */ (window)).OpenLoopPrompt;
+    if (!promptKit || typeof promptKit.open !== 'function') throw new Error('notifications: prompt.js failed to load — the decision popup is required wiring');
     /** @typedef {{ isOpen: (row: HTMLElement) => boolean, setOpen: (row: HTMLElement, open: boolean) => void, mount: (scope: ParentNode) => void, STACK_BP: number, stacked: (rail: HTMLElement) => boolean }} HeaderKit */
     const headerKit = /** @type {Window & { OpenLoopHeader: HeaderKit }} */ (/** @type {unknown} */ (window)).OpenLoopHeader;
     if (!headerKit) throw new Error('notifications: header.js failed to load — the extension row is required wiring, not an optional skin');
@@ -447,7 +450,7 @@
             pose: 'empty',
             icon: bellIcon(),
             title: 'All caught up',
-            hints: ['Finished ideas, workflows, follow-ups and graphs land here.'],
+            hints: ['Finished ideas, workflows, follow-ups, graphs and decisions that need you land here.'],
             cadence: `Updates every ${POLL_SECONDS} s.`
         });
     }
@@ -580,10 +583,13 @@
         markAllBtn().classList.toggle('visible', unread > 0);
     }
 
+    /** @param {{ kind: string }} n @returns {boolean} */
+    function isBlocked(n) { return n.kind === KIND.IDEA_BLOCKED; }
+
     function rowHtml(n) {
         // .cell answers the chrome (fill · hairline · corner · shadow) — a row keeps geometry and state ink only; still, never lifting
-        return `<div class="notif cell cell--still${n.read ? '' : ' unread'}" data-id="${esc(n.id)}">
-            <span class="notif-icon ${n.success ? 'ok' : 'fail'}">${kindIcon(n)}</span>
+        return `<div class="notif cell cell--still${n.read ? '' : ' unread'}${isBlocked(n) ? ' notif--decision' : ''}" data-id="${esc(n.id)}">
+            <span class="notif-icon ${isBlocked(n) ? 'decision' : (n.success ? 'ok' : 'fail')}">${kindIcon(n)}</span>
             <div class="notif-body">${headHtml(n)}${metaHtml(n)}${promptHtml(n)}</div>
             ${actionsHtml(n)}
         </div>`;
@@ -601,6 +607,13 @@
     }
 
     function metaHtml(n) {
+        if (isBlocked(n)) {
+            return `<div class="notif-meta">
+                <span class="notif-kind">${kindLabel(n)}</span>
+                <span class="notif-status notif-status--decision">? needs decision</span>
+                <span>${ageKit.ago(n.ended_at)}</span>
+            </div>`;
+        }
         return `<div class="notif-meta">
             <span class="notif-kind">${kindLabel(n)}</span>
             <span class="notif-status ${n.success ? 'ok' : 'fail'}">${n.success ? `✓ ${okWord(n)}` : '✗ failed'}</span>
@@ -620,6 +633,9 @@
         `data-kind="${esc(n.kind)}" data-ref="${esc(n.id)}" data-inst="${esc(n.instance_path)}"`;
 
     function actionsHtml(n) {
+        if (isBlocked(n)) {
+            return `<button type="button" class="btn decide-btn" data-tone="accent" data-instance="${esc(n.instance_path)}" data-subtask="${esc(n.id)}">Decide</button><a class="notif-open" href="${deepLink(n)}" target="_blank" rel="noopener" ${openPayload(n)}>open ↗</a>`;
+        }
         const mark = n.read ? '' : `
             <button class="mark-read-btn" ${openPayload(n)}>mark read</button>`;
         return `<a class="notif-open" href="${deepLink(n)}" target="_blank" rel="noopener" ${openPayload(n)}>open ↗</a>${mark}`;
@@ -726,6 +742,14 @@
             // bare idea id. Today the row links by instance only, so nothing here depends on the id's shape.
             ...kindIcons('<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/>', ICON_PAINT.STROKED),
             link: n => `/ideas.html?${linkQuery({ instance: requiredField(n, 'instance_path') })}`
+        },
+        idea_blocked: {
+            label: 'decision',
+            filterLabel: 'Needs decision',
+            noun: 'decision',
+            okWord: 'needs decision',
+            ...kindIcons('<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.5-2.5 1.8-2.5 3.5"/><line x1="12" y1="17" x2="12" y2="17.01"/>', ICON_PAINT.STROKED),
+            link: n => `/ideas.html?${linkQuery({ instance: requiredField(n, 'instance_path') })}`
         }
     });
     /** @typedef {keyof typeof KINDS} Kind */
@@ -739,6 +763,7 @@
         SESSION_RUN: 'session_run',
         NODE_RUN: 'node_run',
         IDEA_DONE: 'idea_done',
+        IDEA_BLOCKED: 'idea_blocked',
     });
     const DEFAULT_KIND = KIND.NODE_RUN;
     /** @param {unknown} raw @returns {raw is Kind} */
@@ -774,7 +799,7 @@
     function typeUrlParam(type) {
         switch (type) {
             case ALL_TYPES: return null;
-            case KIND.WORKFLOW: case KIND.SESSION_RUN: case KIND.NODE_RUN: case KIND.IDEA_DONE: return type;
+            case KIND.WORKFLOW: case KIND.SESSION_RUN: case KIND.NODE_RUN: case KIND.IDEA_DONE: case KIND.IDEA_BLOCKED: return type;
         }
         return unhandledTypeFilter(type);
     }
@@ -792,6 +817,7 @@
             case KIND.SESSION_RUN: return KINDS.session_run;
             case KIND.NODE_RUN: return KINDS.node_run;
             case KIND.IDEA_DONE: return KINDS.idea_done;
+            case KIND.IDEA_BLOCKED: return KINDS.idea_blocked;
         }
         return unhandledKind(kind);
     }
@@ -814,7 +840,7 @@
         console.assert(n !== null && typeof n === 'object', 'matchesType: expects a notification row object');
         switch (type) {
             case ALL_TYPES: return true;
-            case KIND.WORKFLOW: case KIND.SESSION_RUN: case KIND.NODE_RUN: case KIND.IDEA_DONE: return kindKey(n) === type;
+            case KIND.WORKFLOW: case KIND.SESSION_RUN: case KIND.NODE_RUN: case KIND.IDEA_DONE: case KIND.IDEA_BLOCKED: return kindKey(n) === type;
         }
         return unhandledTypeFilter(type);
     }
@@ -906,8 +932,14 @@
     function bindRows() {
         const root = listSeat();
         htmlMatches(root, MARK_READ_BTN_SELECTOR).forEach(btn => btn.addEventListener('click', () => markRead(btn.dataset)));
-        root.querySelectorAll(OPEN_LINK_SELECTOR).forEach(bindOpenMarksRead);
+        htmlMatches(root, OPEN_LINK_SELECTOR).forEach(a => { if (a.dataset.kind !== KIND.IDEA_BLOCKED) bindOpenMarksRead(a); });
         htmlMatches(root, NOTIF_MORE_SELECTOR).forEach(btn => btn.addEventListener('click', () => onShowMoreClick(btn)));
+        htmlMatches(root, '.decide-btn').forEach(btn => btn.addEventListener('click', () => {
+            if (btn.dataset.instance === undefined || btn.dataset.subtask === undefined) {
+                throw new Error('notifications: Decide button carries no data-instance / data-subtask — actionsHtml sets both');
+            }
+            promptKit.open({ instance: btn.dataset.instance, subtaskId: btn.dataset.subtask, onDecided: load });
+        }));
         bindPlaceholderActions(root);
         markAllBtn().onclick = markAllRead;
     }
@@ -920,6 +952,7 @@
 
     // Shared guard for the implicit receipts (open chip, title link, "show more"): locate the row, fire the POST only while it is still unread.
     function markIfUnread(ds) {
+        if (ds.kind === KIND.IDEA_BLOCKED) return;
         const n = items.find(x => x.id === ds.ref && x.instance_path === ds.inst);
         if (n && !n.read) markRead(ds);
     }
@@ -952,6 +985,7 @@
     // the seat is never decremented by hand: a confirmed ack re-reads the fleet, the beacon cannot confirm, so there the count settles on the next poll
     // let, not a function declaration: the ISOLATED_RUN suite stubs and restores this binding.
     let markRead = function markRead(ds) {
+        if (ds.kind === KIND.IDEA_BLOCKED) return;
         const n = items.find(x => x.id === ds.ref && x.instance_path === ds.inst);
         if (n) n.read = true;
         render();
@@ -967,7 +1001,7 @@
             await Promise.all(
                 targets.map(inst => fetchJson(`${instBase(inst)}/read-all`, { method: 'POST' }))
             );
-            items.forEach(n => { n.read = true; });
+            items.forEach(n => { if (n.kind !== KIND.IDEA_BLOCKED) n.read = true; });
             render();
             void refreshRunning();
         } catch (e) {
@@ -3628,8 +3662,32 @@ Press / to focus · Esc to clear`;
         return `${gap}×${rowGap}px gaps · ${PHONE_SEAT_PX}px seats`;
     }
 
+    function checkBlockedRow() {
+        const n = { kind: 'idea_blocked', id: 'step-1', instance_path: '/tmp/demo', title: 'Decision needed', prompt: 'needs a call', ended_at: Date.now(), read: false };
+        const html = rowHtml(n);
+        console.assert(html.includes('notif--decision') && html.includes('unread'), 'blocked row: decision skin, always unread');
+        console.assert(html.includes('? needs decision') && !html.includes('mark-read-btn'), 'blocked row: decision status, no mark-read');
+        const decide = html.match(/<button[^>]*class="btn decide-btn"[^>]*>/);
+        console.assert(Boolean(decide && decide[0].includes('data-tone="accent"') && !decide[0].includes('data-size') && decide[0].includes('data-subtask="step-1"')),
+            'blocked row: Decide is primary and carries the last-step id');
+        console.assert(/<a class="notif-open"[^>]*href="\/ideas\.html\?instance=%2Ftmp%2Fdemo"/.test(html) && !html.includes('&idea='),
+            'blocked row: open links by instance only');
+        assertBlockedRowNeverMarksRead(n);
+        console.log('OK: blocked row');
+    }
+
+    /** @param {{ kind: string, id: string, instance_path: string, read: boolean }} n */
+    function assertBlockedRowNeverMarksRead(n) {
+        const savedItems = items, realMarkRead = markRead;
+        items = [{ ...n }]; let posted = 0; markRead = () => { posted++; };
+        markIfUnread({ kind: 'idea_blocked', ref: n.id, inst: n.instance_path });
+        const stillUnread = items[0].read === false;
+        markRead = realMarkRead; items = savedItems;
+        console.assert(posted === 0 && stillUnread, 'blocked row: open gestures never mark it read');
+    }
+
     const SANITY_CHECKS = [
-        checkCountdownChip, checkDeepLink, checkPromptClamp, checkOpenMarksRead, checkScopedInstances,
+        checkCountdownChip, checkDeepLink, checkPromptClamp, checkOpenMarksRead, checkBlockedRow, checkScopedInstances,
         checkBadgeWiring, checkFleetSeatWiring, checkHeroLayout, checkTimeWiring, checkFilterMatch,
         checkFilterHighlight, checkFilterRender, checkRailMount, checkLeftSlot, checkDeckFollowsRail, checkTheRowPose, checkRailSheetOrder,
         checkRailLadder, checkRailRooms, checkSwitchRooms,

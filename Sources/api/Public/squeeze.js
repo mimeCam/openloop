@@ -479,6 +479,8 @@
             'pose: ineligible rows carry a disabled dot');
         console.assert(entryHtml(sq('r1', { summary: null }), [sq('r1', { summary: null })]).includes('dimmed'),
             'pose: a summary-less row shows its dimmed first prompt line');
+        console.assert(!entryHtml(row, [row]).includes('slop-prose') && !entryHtml(sq('r1', { summary: null }), [sq('r1', { summary: null })]).includes('slop-prose'),
+            'pose: the squeeze one-liner stays Inter on both branches — summary and prompt alike');
         console.assert(!btnHtml([sq('r1'), sq('r2')]).includes(' hidden'), 'pose: the toggle shows for a squeezable thread');
         console.assert(btnHtml([sq('r1')]).includes(' hidden'), 'pose: the toggle hides without two squeezable turns');
         console.assert(btnHtml([sq('r1'), sq('r2')]).includes('>squeeze</span>'), 'pose: the toggle carries its label');

@@ -15,7 +15,7 @@ let keepMovingAt = 10
 private let outcomeScan = miniSubtaskWindow * 10
 private let outcomeIndent = "   "
 
-struct Step { let text: String; let outcome: StepOutcome }
+struct Step { let text: String; let outcome: StepOutcome; let feedback: String?; init(text: String, outcome: StepOutcome, feedback: String?) { self.text = text; self.outcome = outcome; self.feedback = feedback } }
 
 enum StepOutcome: Equatable {
     case unknown
@@ -74,7 +74,7 @@ func recentSteps(_ idea: IdeaInfo, read: OutcomesReader) -> [Step] {
     let window = idea.ledger.windowed(miniSubtaskWindow)
     assert(window.count <= miniSubtaskWindow, "the prompt trail is the window, never the full ledger")
     let recorded = window.contains { $0.needsNote } ? read(idea) : RunOutcomes.empty
-    return window.map { Step(text: $0.task, outcome: outcomeOf($0, recorded: recorded[$0])) }
+    return window.map { Step(text: $0.task, outcome: outcomeOf($0, recorded: recorded[$0]), feedback: $0.feedback) }
 }
 
 /// The saved note first, then the entry's OWN `.failed` verdict (it outranks a contradictory run row), then the row.
@@ -114,11 +114,16 @@ private func historyBlock(_ steps: [Step]) -> String {
 }
 
 private func historyLine(_ n: Int, _ step: Step) -> String {
-    assert(n >= 1, "the prompt numbers steps from 1 — historyBlock adds one to its 0-based window offsets")
-    return """
-    \(n). \(step.text)
-    \(indentBlock(step.outcome.promptLines))
-    """
+    numberedLine(n, task: step.text, status: step.outcome.promptLines, feedback: step.feedback)
+}
+
+private func numberedLine(_ n: Int, task: String, status: String, feedback: String?) -> String {
+    assert(n >= 1, "the prompt numbers steps from 1 — callers add one to their 0-based offsets")
+    var lines = ["\(n). \(task)", indentBlock(status)]
+    if let feedback, feedback.notEmpty {
+        lines.append(indentBlock("USER FEEDBACK: \(feedback)"))
+    }
+    return lines.joined(separator: "\n")
 }
 
 private func indentBlock(_ block: String) -> String {
@@ -151,6 +156,7 @@ func subtaskPrompt(text: String, steps: [Step], trailTotal: Int? = nil) -> Strin
     \(trailClause(trailTotal))
     Kinds of micro-task to consider: standardizing components for later reuse; extending existing functionality; adding a UI element that may be needed in the future; improving UX or creating shared UI components; implementing a reusable algorithm that is used from multiple hot paths; maintaining hot / critical code speed & resilience; hooking a UI element to real business logic. Build on what the recorded outcomes show — never repeat work an outcome confirms as finished; continuing work an outcome leaves unfinished or failed is a valid next micro-task; so is a recommendation an outcome hands to another scope — take it up when it is the next logical unit of implementation work (a chore it names is not a micro-task: take the implementation it serves).
     \(keepMovingClause(trailTotal))
+    USER FEEDBACK is the user's binding answer to a blocked step — follow it, never re-ask.
     Think of user's IDEA as final goal, achievable by hundreds of micro-tasks.
 
     EVERY micro-task is a BODY OF IMPLEMENTATION WORK: one small, self-contained piece of BUILD work that changes the project's implementation and leaves something new or changed behind. It is a real unit of work, never a token gesture: adding, extending, wiring, refactoring, extracting, replacing or removing implementation. Small, but never trivial.
@@ -186,7 +192,7 @@ func subtaskPrompt(text: String, steps: [Step], trailTotal: Int? = nil) -> Strin
 private func trailClause(_ total: Int?) -> String {
     guard let total else { return "" }
     return """
-    THE FULL TRAIL — all \(total) micro-tasks so far, oldest first, each beside its saved note or its bare verdict (absolute path at filesystem root, outside the working directory, read-only): @\(GraphStore.containerCtxDir)/\(stagedTrailFileName) — open it only when the window above leaves you unsure whether something was already done or tried.
+    THE FULL TRAIL — all \(total) micro-tasks so far, oldest first, each beside its saved note or its bare verdict, and the trail carries the user's binding answers (absolute path at filesystem root, outside the working directory, read-only): @\(GraphStore.containerCtxDir)/\(stagedTrailFileName) — open it only when the window above leaves you unsure whether something was already done or tried.
 
     """
 }
@@ -208,14 +214,16 @@ func trailFile(_ ledger: [MiniSubtask]) -> String {
 }
 
 private func trailLine(_ n: Int, _ entry: MiniSubtask) -> String {
+    assert(entry.feedback == nil || entry.result == .blocked, "feedback is an answer to a .blocked step only")
     let status = entry.note.map { StepOutcome.minimized($0).promptLines } ?? bareVerdict(entry.result)
-    return "\(n). \(entry.task)\n\(indentBlock(status))"
+    return numberedLine(n, task: entry.task, status: status, feedback: entry.feedback)
 }
 
 private func bareVerdict(_ result: MiniSubtaskResult?) -> String {
     switch result {
     case .ok?: return "VERDICT: ok — no note saved"
     case .failed?: return "RUN FAILED — no note saved"
+    case .blocked?: return "BLOCKED — awaiting the user's decision"
     case nil: return "NO VERDICT — this step never landed"
     }
 }
@@ -242,11 +250,12 @@ func minimizePrompt(task: String) -> String {
     - A chore is not a unit of work: never hand off a bare run, a check or a commit — hand off the implementation it serves, or nothing.
     - Then, under `Remaining:`, list ONLY the most important things the output leaves undone or broken — what the next micro-task must pick up (if anything).
     - If the cap bites, shorten the list, never the verdict or the handoff sentence.
+    - Keep any blocker / user-input request intact — never cut it off; if the cap bites, move overflow to Remaining / handoff, never the blocker line.
     Never retell the output and never describe how the work was done; names and facts stay exact, the wording stays plain.
     """
 }
 
-/// The last pass of a turn: one letter decides whether the IDEA itself is finished.
+/// The last pass of a turn: one letter decides whether the IDEA itself is finished, or needs a user decision.
 func donePrompt(text: String, totalSteps: Int, steps: [Step]) -> String {
     assert(totalSteps >= steps.count, "the header's total counts the whole ledger, the trail only the window")
     return """
@@ -264,8 +273,11 @@ func donePrompt(text: String, totalSteps: Int, steps: [Step]) -> String {
 
     Chores are not implementation pieces: a run, a check, a commit, a push, a report or a plan update never keeps an idea open. If every implementation piece the idea asks for is in place, the answer is Y.
 
+    A windowed step carrying USER FEEDBACK is settled — never re-block on it; the user's binding answer already settled it.
+
     Reply with ONE letter and nothing else — no punctuation, no explanation, no quotes:
     Y — fully implemented end-to-end, all implementation pieces in place
     N — anything is missing, broken or unclear; when in doubt, N
+    B — blocked on a decision only the user owns. Hard rule: check this project's precedent first — comparable past choices → reply N; routine engineering choices (naming, layout, structure, small edge cases, test failures, chores) are never B; everything else is N.
     """
 }

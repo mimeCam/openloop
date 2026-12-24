@@ -1,0 +1,45 @@
+:root {
+    --slop-sans-upstream-commit: "5773ac559bea48bc2d12abc88c2ef1474c092f9d";
+    --slop-sans-font-sha256: "fd4862a9f773024fcf4cb84196ff55a4dc04e2e06a59d3b6cccf131ece1ed2ed";
+}
+
+@font-face {
+    font-family: "Slop Sans";
+    src: url("./SlopSans.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+}
+
+.slop-prose {
+    font-family: "Slop Sans", Inter, sans-serif;
+    font-feature-settings: "calt" 1, "ss01" 0, "ss02" 0, "ss03" 0;
+    font-weight: 400;
+    letter-spacing: normal;
+}
+
+.slop-legend {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 14px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--text-muted);
+}
+
+.slop-legend-glyph {
+    flex-shrink: 0;
+    margin-top: 2px;
+    color: var(--text-muted);
+}
+
+.slop-legend-text {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+}
+
+.slop-legend-dismiss {
+    flex-shrink: 0;
+    margin-left: auto;
+}

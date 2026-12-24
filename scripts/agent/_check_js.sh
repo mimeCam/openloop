@@ -23,6 +23,8 @@
 # 22. the bare address is the front door: the home page's file name is never an address (no page and no script under Sources/api/Public wears index.html as an attribute value or a quoted literal — the only reason to write it is to navigate to it), the home page writes no URL (none of the scripts index.html loads — the list is read from the page, never hand-copied — assigns location / location.href / location.pathname or calls location.replace/assign or history.pushState/replaceState: graph.js and notifications.js legitimately do, index.html loads neither, and a blanket pin is born red and gets weakened instead of obeyed), and the road home is ONE spelling — viewswitch.js's HOME_HREF is the href the Projects seat wears on all three wearers (the seat contract compares hrefs to hrefOf at runtime, where no gate reads a console.assert). The address bar itself — the HTTP front door, the click, the round trip — is scripts/agent/_check_address.sh's job, never this pin's.
 # 23. notifications type bar: notifications.js calls bindTypeBar() exactly once above the `if (sanityDoorOpen)` split, keeps its re-bind guard, names all 10 type-filter checks in SANITY_CHECKS, and notifications.css carries zero .ntf-type-btn / .ntf-types button skin rules and zero data-unread glyph rules — button.css owns the glyph's unread rule, notifications.css owns the unread count's rule (one face per home).
 # 24. one blocks kit, two pages: blocks.js + blocks.css are the one home for the script-block grammar (render, pre-flight, run door, sanity suite); both HTML pages include them, neither page defines a twin, no .script-block CSS stays page-private, and both sanity doors run OpenLoopBlocks.runBlocksSanityChecks(). Pages keep only the post/refresh adapters passed to OpenLoopBlocks.init().
+# 25. one prompt kit, two pages: prompt.js + prompt.css are the one decision popup; both wearers include them, and both sanity doors name their blocked check (checkBlockedPaint / checkBlockedRow).
+# 26. Slop Sans, chat threads only: graph.html and workflow-log.html link slopsans.css (relative), the sheet declares the hash-pinned woff2 @font-face + the .slop-prose calt grammar (ss01–ss03 off, weight 400, no line-height, no mono reassert — shell blocks stay mono), both pages mark only the thread summary and analysis and opt blocks in, blocks.js gates text-block contents only (never shell or execution output), the squeeze pose stays Inter, slop-legend.js owns the one dismissible first-encounter note, and api.swift answers /SlopSans.woff2 font/woff2 before FileMiddleware.
 # Legacy bodies stay guarded at runtime (instanceof fail-loud), not typed - do not bulk-migrate here.
 set -o errexit
 set -o nounset
@@ -54,7 +56,7 @@ for js in "$public"/*.js; do
 done
 node --check "$here/_node_tools/rail-seats.js" || fail=1
 
-typed=(countdown.js esc.js beacon.js runningbadge.js idealever.js agetime.js placeholder.js runtimer.js sanity.js header.js viewswitch.js)
+typed=(countdown.js esc.js beacon.js runningbadge.js idealever.js agetime.js placeholder.js runtimer.js sanity.js header.js viewswitch.js prompt.js slop-legend.js)
 for js in "${typed[@]}"; do
     tsc --allowJs --checkJs --noEmit --strict --target es2022 --lib es2022,dom "$public/$js" || fail=1
 done
@@ -1717,6 +1719,100 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - blocks kit pin: blocks.js/
         if (html.includes('.script-block')) wounds.push(page.html + ': page-private .script-block CSS');
     }
     if (wounds.length > 0) { console.error(wounds.join('\n')); process.exit(1); }
+})();
+JS
+# 25. one prompt kit, two pages: prompt.js + prompt.css are the one decision popup; both wearers include them, neither defines a twin, and both doors name their blocked check.
+node - "$public" <<'JS' || { echo "check-js: FAILED - one prompt kit, two pages: ideas.html and notifications.html both load prompt.js + prompt.css, and both SANITY_CHECKS name their blocked check (drift above)" >&2; fail=1; }
+(() => {
+    const fs = require('node:fs'), path = require('node:path');
+    const dir = process.argv[2];
+    const read = file => fs.readFileSync(path.join(dir, file), 'utf8');
+    const wounds = [];
+    for (const page of ['ideas.html', 'notifications.html']) {
+        const html = read(page);
+        if (!html.includes('<script src="prompt.js"></script>')) wounds.push(page + ': does not include prompt.js');
+        if (!html.includes('<link rel="stylesheet" href="prompt.css">')) wounds.push(page + ': does not include prompt.css');
+    }
+    const door = (js, check) => { const list = read(js).match(/const SANITY_CHECKS = \[([\s\S]*?)\];/); if (!list || !new RegExp('\\b' + check + '\\b').test(list[1])) wounds.push(js + ': SANITY_CHECKS does not name ' + check); };
+    door('ideas.js', 'checkBlockedPaint'); door('notifications.js', 'checkBlockedRow');
+    if (wounds.length) { console.error(wounds.join('\n')); process.exit(1); }
+})();
+JS
+# 26. Slop Sans, chat threads only — see the header.
+node - "$public" <<'JS' || { echo "check-js: FAILED - Slop Sans, chat threads only: graph.html and workflow-log.html wear slopsans.css, the hash-pinned sheet carries the calt grammar, only thread summary + analysis + text-block contents are marked, the squeeze pose stays Inter, and api.swift answers the font font/woff2 before FileMiddleware (drift above)" >&2; fail=1; }
+(() => {
+    const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+    const FONT_SHA256 = 'fd4862a9f773024fcf4cb84196ff55a4dc04e2e06a59d3b6cccf131ece1ed2ed';
+    const dir = process.argv[2];
+    const read = file => fs.readFileSync(path.join(dir, file), 'utf8');
+    const wounds = [];
+    const between = (text, start, end) => { const i = text.indexOf(start), j = text.indexOf(end, i); return i >= 0 && j > i ? text.slice(i, j) : ''; };
+    for (const asset of ['SlopSans.woff2', 'OFL.txt', 'EcoGPT-LICENSE.txt']) {
+        const full = path.join(dir, asset);
+        if (!fs.existsSync(full) || fs.statSync(full).size === 0) wounds.push(asset + ': the bundled font / its licenses are missing or empty');
+    }
+    const fontHash = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, 'SlopSans.woff2'))).digest('hex');
+    if (fontHash !== FONT_SHA256) wounds.push('SlopSans.woff2: sha256 ' + fontHash + ' is not the pinned ' + FONT_SHA256);
+    const wearers = new Set(['graph.html', 'workflow-log.html']);
+    for (const page of fs.readdirSync(dir).filter(f => f.endsWith('.html'))) {
+        const worn = read(page).includes('<link rel="stylesheet" href="slopsans.css">');
+        if (wearers.has(page) ? !worn : worn) wounds.push(page + ': slopsans.css is worn by the two chat-thread pages only');
+    }
+    const sheet = read('slopsans.css');
+    const face = sheet.match(/@font-face\s*\{([^}]*)\}/);
+    if (!face || !/SlopSans\.woff2/.test(face[1]) || !/format\("woff2"\)/.test(face[1]) || !/font-display:\s*swap/.test(face[1]) || !/font-weight:\s*400/.test(face[1]))
+        wounds.push('slopsans.css: the @font-face must declare the bundled woff2, swap, weight 400');
+    const prose = sheet.match(/\.slop-prose\s*\{([^}]*)\}/);
+    if (!prose || !/"calt"\s*1/.test(prose[1]) || !/"ss01"\s*0/.test(prose[1]) || !/"ss02"\s*0/.test(prose[1]) || !/"ss03"\s*0/.test(prose[1]) || !/font-weight:\s*400/.test(prose[1]) || !/letter-spacing:\s*normal/.test(prose[1]))
+        wounds.push('slopsans.css: .slop-prose must enable calt only (ss01–ss03 off), weight 400, normal letter-spacing');
+    if (/\.slop-prose\s*\{[^}]*"ss0[123]"\s*1/.test(sheet)) wounds.push('slopsans.css: a stylistic width set is on in visible text — the passage scorer stays off');
+    if (!sheet.includes('--slop-sans-font-sha256: "' + FONT_SHA256 + '"') || !sheet.includes('--slop-sans-upstream-commit: "5773ac559bea48bc2d12abc88c2ef1474c092f9d"')) wounds.push('slopsans.css: :root does not pin the font sha256 and upstream commit');
+    if (prose && /line-height/.test(prose[1])) wounds.push('slopsans.css: .slop-prose sets no line-height — seats own leading');
+    if (sheet.includes('.wl-bubble.mono .wl-bubble-text.slop-prose')) wounds.push('slopsans.css: the mono reassert is back — shell blocks must stay mono');
+    if (!sheet.includes('.slop-legend')) wounds.push('slopsans.css: the first-encounter legend has no skin');
+    const graph = read('graph.js');
+    if (!graph.includes("bubbleHtml('summary', l.summary, 'slop-prose', summaryLines)")) wounds.push('graph.js: the thread summary does not wear slop-prose');
+    if (!graph.includes("bubbleHtml(band === 'bad' ? 'output error' : 'output', l.audit, 'slop-prose')")) wounds.push('graph.js: the analysis bubble does not wear slop-prose');
+    if (!graph.includes('slopProse: true')) wounds.push('graph.js: blocks init does not opt into Slop Sans');
+    const list = graph.match(/const SANITY_CHECKS = \[([\s\S]*?)\];/);
+    if (!list || !/\bcheckThreadSlopProse\b/.test(list[1])) wounds.push('graph.js: SANITY_CHECKS does not name checkThreadSlopProse');
+    if (between(graph, 'function summarySection(n)', 'function editSummaryButton').includes('slop-prose')) wounds.push('graph.js: the node-view summary is out of scope — chat threads only');
+    if (between(graph, 'function runResultSection(l)', '// — delete actions —').includes('slop-prose')) wounds.push('graph.js: the raw result is out of scope — summaries, analysis, text blocks only');
+    if (!graph.includes('slopLegend.html(slopLegend.hasProse(rows))') || !graph.includes('slopLegend.bind(el)')) wounds.push('graph.js: the thread does not gate on the slop-prose class token or bind the Slop Sans legend');
+    if (!graph.includes('the bare word in prompt text is not a class')) wounds.push('graph.js: the legend door does not pin a bare slop-prose word in prompt text');
+    const log = read('workflow-log.js');
+    if (!log.includes("bubbleHtml('summary', l.summary, 'slop-prose', summaryLines)")) wounds.push('workflow-log.js: the follow-up summary does not wear slop-prose');
+    if (!log.includes("bubbleHtml(band === 'bad' ? 'output error' : 'output', l.audit, 'slop-prose')")) wounds.push('workflow-log.js: the analysis bubble does not wear slop-prose');
+    if (!log.includes('slopProse: true')) wounds.push('workflow-log.js: blocks init does not opt into Slop Sans');
+    const logList = log.match(/const SANITY_CHECKS = \[([\s\S]*?)\];/);
+    if (!logList || !/\bcheckThreadSlopProse\b/.test(logList[1])) wounds.push('workflow-log.js: SANITY_CHECKS does not name checkThreadSlopProse');
+    if (between(log, 'function renderDetailBubbles', '// ── Edge drawing').includes('slop-prose')) wounds.push('workflow-log.js: the raw-log detail view is out of scope — chat threads only');
+    if (!log.includes('slopLegend.html(slopLegend.hasProse(body))') || !log.includes('slopLegend.bind(el)')) wounds.push('workflow-log.js: the thread does not gate on the slop-prose class token or bind the Slop Sans legend');
+    if (!log.includes('the bare word in prompt text is not a class')) wounds.push('workflow-log.js: the legend door does not pin a bare slop-prose word in prompt text');
+    const squeeze = read('squeeze.js');
+    if (between(squeeze, 'function lineHtml', 'function dotHtml').includes('slop-prose')) wounds.push('squeeze.js: the one-liner must stay Inter on both branches');
+    if (!squeeze.includes('pose: the squeeze one-liner stays Inter')) wounds.push('squeeze.js: the Inter pin is not asserted in checkPoseMarkup');
+    const blocks = read('blocks.js');
+    if (!blocks.includes('slopProseEnabled = next.slopProse === true')) wounds.push('blocks.js: the opt-in is not read from init');
+    if (!blocks.includes('proseExtra(null)')) wounds.push('blocks.js: text-block contents do not go through proseExtra');
+    if (between(blocks, 'function blockCardHtml', 'function waitingSeconds').includes('proseExtra')) wounds.push('blocks.js: shell contents must stay mono — never through proseExtra');
+    if (between(blocks, 'function blockOutputHtml', 'function blockTruncatedHtml').includes('proseExtra')) wounds.push('blocks.js: execution output must never wear slop-prose');
+    if (!blocks.includes('checkSlopProse()') || !blocks.includes('shell contents stay mono') || !blocks.includes('text contents wear slop-prose')) wounds.push('blocks.js: the sanity suite does not pin text-only Slop Sans');
+    const legend = read('slop-legend.js');
+    if (!legend.includes('Squiggles mark stock phrases in agent answers — a cue, not a verdict.') || !legend.includes('Chrome on Mac only; elsewhere the text stays clean.')) wounds.push('slop-legend.js: the final legend copy is missing');
+    if (!legend.includes('let dismissed = false') || !legend.includes('function bind(scope)')) wounds.push('slop-legend.js: dismissal is module state, bound once per render');
+    if (!legend.includes('const SLOP_PROSE_CLASS_TOKEN = \' slop-prose"\'' ) || !legend.includes('function hasProse(markup)') || !legend.includes('hasProse, bind')) wounds.push('slop-legend.js: the class-token detection is not the one hasProse owner');
+    for (const page of ['graph.html', 'workflow-log.html']) {
+        if (!read(page).includes('<script src="slop-legend.js"></script>')) wounds.push(page + ': does not load slop-legend.js');
+    }
+    const swift = fs.readFileSync(path.join(dir, '..', 'api.swift'), 'utf8');
+    if (swift.indexOf('app.middleware.use(FontAssetMiddleware(publicPath: publicPath))') < 0
+        || swift.indexOf('app.middleware.use(FontAssetMiddleware(publicPath: publicPath))') > swift.indexOf('app.middleware.use(assetMiddleware(for: publicPath))'))
+        wounds.push('api.swift: FontAssetMiddleware must be registered before assetMiddleware');
+    if (!swift.includes('private let slopSansPath = "/\\(slopSansFileName)"') || !swift.includes('private let slopSansContentType = HTTPMediaType(type: "font", subType: "woff2")') || !swift.includes('request.url.path == slopSansPath') || !swift.includes('response.headers.contentType = slopSansContentType'))
+        wounds.push('api.swift: the font middleware must answer only the font path with font/woff2');
+    if (!swift.includes('assertSlopSansResponse')) wounds.push('api.swift: the ISOLATED_RUN_HOME door does not prove the font Content-Type');
+    if (wounds.length) { console.error(wounds.join('\n')); process.exit(1); }
 })();
 JS
 if (( fail )); then

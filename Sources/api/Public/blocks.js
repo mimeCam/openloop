@@ -2,7 +2,8 @@
     'use strict';
 
     const BLOCK_SAFETY_TINTS = Object.freeze(['green', 'orange', 'red']);
-    const BLOCK_FOLD_LINES = 3;
+    const BLOCK_FREE_LINES = 10; // painted lines or fewer → shown in full, no "show more"
+    const BLOCK_CLAMP_LINES = 3; // more than BLOCK_FREE_LINES → folded pose shows this many lines
     const BLOCK_FIRST_LINE_MAX_LENGTH = 48;
     const BLOCK_TYPE_TEXT = 'text';
     const BLOCK_TYPE_SHELL_SCRIPT = 'shell-script';
@@ -17,6 +18,7 @@
     const ISOLATED_RUN = false;
 
     let deps = null;
+    let slopProseEnabled = false;
     const runningBlocks = new Set();
     const blockRefusals = new Map();
     const preflightBlocks = new Set();
@@ -26,11 +28,18 @@
 
     function esc(s) { return window.esc(s); }
     function age() { return window.OpenLoopAge; }
-    function bubble(cls, text, extra, freeLines) { return window.OpenLoopBubble.bubbleHtml(cls, text, extra, freeLines); }
+    function bubble(cls, text, extra, freeLines, clampLines) { return window.OpenLoopBubble.bubbleHtml(cls, text, extra, freeLines, clampLines); }
+    function proseExtra(extra) {
+        console.assert(extra === null || typeof extra === 'string', 'proseExtra: extra is a class string or null');
+        if (!slopProseEnabled) return extra;
+        return extra ? `${extra} slop-prose` : 'slop-prose';
+    }
 
     function init(next) {
         console.assert(next && typeof next.post === 'function' && typeof next.refresh === 'function', 'blocks.init: post + refresh adapters are required');
+        console.assert(next.slopProse === undefined || typeof next.slopProse === 'boolean', 'blocks.init: slopProse is a boolean flag, never a string');
         console.assert(deps === null, 'blocks.init: pages init once');
+        slopProseEnabled = next.slopProse === true;
         deps = next;
         document.addEventListener('keydown', onEscapeKey);
     }
@@ -123,7 +132,7 @@
         const tier = blockTier(block);
         const running = isBlockRunning(block);
         const cls = `script-block${tier ? ` safety-${tier}` : ''}${running ? ' running' : ''}${isPreflight(block) ? ' preflight' : ''}`;
-        return `<div class="${cls}" data-block-id="${esc(block.id)}" data-block-key="${esc(blockRunKey(block))}" data-safety="${tier ? tier : ''}">${blockHeadHtml(block)}${bubble('mono', block.contents, 'script-block-text', BLOCK_FOLD_LINES)}${blockPreflightHtml(block)}${blockFootHtml(block, running)}${blockRunInfoHtml(block)}${blockRefusalHtml(block)}${blockLiveHtml(block)}</div>`;
+        return `<div class="${cls}" data-block-id="${esc(block.id)}" data-block-key="${esc(blockRunKey(block))}" data-safety="${tier ? tier : ''}">${blockHeadHtml(block)}${bubble('mono', block.contents, 'script-block-text', BLOCK_FREE_LINES, BLOCK_CLAMP_LINES)}${blockPreflightHtml(block)}${blockFootHtml(block, running)}${blockRunInfoHtml(block)}${blockRefusalHtml(block)}${blockLiveHtml(block)}</div>`;
     }
 
     function waitingSeconds(key) {
@@ -171,7 +180,7 @@
     }
     function textBlockHtml(block) {
         console.assert(block.type === BLOCK_TYPE_TEXT && typeof block.contents === 'string', 'textBlockHtml: a text block with contents');
-        return bubble(BLOCK_TYPE_TEXT, block.contents, null, BLOCK_FOLD_LINES);
+        return bubble(BLOCK_TYPE_TEXT, block.contents, proseExtra(null), BLOCK_FREE_LINES, BLOCK_CLAMP_LINES);
     }
     function blockHtml(block) {
         const renderers = { [BLOCK_TYPE_TEXT]: textBlockHtml, [BLOCK_TYPE_SHELL_SCRIPT]: blockCardHtml };
@@ -304,17 +313,18 @@
         console.log('OK: red armed');
     }
     function checkRunningAndResult() {
-        runningBlocks.add(blockRunKey(fixture({})));
+        const key = blockRunKey(fixture({}));
+        runningBlocks.add(key); startedAt.set(key, Date.now()); // beginRun's pair — waitingSeconds asserts the start
         const running = blockCardHtml(fixture({}));
         console.assert(running.includes('waiting') && running.includes('no cancel'), 'blocks: running band says waiting, no cancel');
-        runningBlocks.delete(blockRunKey(fixture({})));
-        const ran = blockCardHtml(fixture({ last_exit_code: 0, last_run_at: Date.now(), last_duration_ms: 4200, last_output: '', total_runs: 1, exit0_runs: 1 }));
+        runningBlocks.delete(key); startedAt.delete(key);
+        const ran = blockCardHtml(fixture({ last_exit_code: 0, last_run_at: Date.now(), last_duration_ms: 4200, last_output: '', total_runs: 1, exit0_runs: 1, non_zero_runs: 0 }));
         console.assert(ran.includes('No output') && ran.includes('1 run · 1 passed, 0 failed'), 'blocks: empty output + history partition');
         console.log('OK: running + result');
     }
     function checkRefusalsAndTruncation() {
         console.assert(blockRefusalMessage(409).includes('already running or disabled'), 'blocks: 409 copy is neutral, never asserts already running');
-        const card = blockCardHtml(fixture({ last_exit_code: 0, last_duration_ms: 1000, last_output: 'out' + BLOCK_TRUNCATED_MARKER, total_runs: 1 }));
+        const card = blockCardHtml(fixture({ last_exit_code: 0, last_duration_ms: 1000, last_output: 'out' + BLOCK_TRUNCATED_MARKER, total_runs: 1, exit0_runs: 1, non_zero_runs: 0 }));
         console.assert(card.includes(`Output cut at ${BLOCK_OUTPUT_MAX_KIB} KiB`), 'blocks: truncation marker is visible');
         console.log('OK: refusals + truncation');
     }
@@ -333,7 +343,33 @@
         console.assert(shell.includes('class="wl-bubble mono"') && shell.includes('script-block-text'), 'blocks: shell blocks render as mono inside a script-block card');
         console.log('OK: text vs shell');
     }
-    function checkBlocksGrammar() { checkBasics(); checkTiers(); checkPreflight(); checkRedArmed(); checkRunningAndResult(); checkRefusalsAndTruncation(); checkTextVsShell(); }
+    function checkSlopProse() {
+        const was = slopProseEnabled;
+        try {
+            slopProseEnabled = false;
+            console.assert(!textBlockHtml({ type: BLOCK_TYPE_TEXT, contents: 'hello' }).includes('slop-prose'),
+                'blocks: Slop Sans off when not opted in');
+            slopProseEnabled = true;
+            console.assert(textBlockHtml({ type: BLOCK_TYPE_TEXT, contents: 'hello' }).includes('class="wl-bubble-text slop-prose"'),
+                'blocks: text contents wear slop-prose when opted in');
+            console.assert(!blockCardHtml(fixture({})).includes('slop-prose'),
+                'blocks: shell contents stay mono — code is not prose, even when opted in');
+            const ran = blockCardHtml(fixture({ last_exit_code: 0, last_output: 'host stdout', total_runs: 1, exit0_runs: 1, non_zero_runs: 0 }));
+            console.assert(ran.includes('host stdout') && !ran.includes('wl-bubble-text slop-prose">host stdout'),
+                'blocks: execution output never wears slop-prose — it is host stdout, not an LLM reply');
+        } finally { slopProseEnabled = was; }
+        console.log('OK: block Slop Sans opt-in (text contents only)');
+    }
+    function checkBlockFoldDepths() {
+        const text = textBlockHtml({ type: BLOCK_TYPE_TEXT, contents: 'hello' });
+        console.assert(text.includes('data-free-lines="10"') && text.includes('data-clamp-lines="3"'),
+            'blocks: text blocks stay free to 10 painted lines, then fold to 3');
+        const shell = blockCardHtml(fixture({}));
+        console.assert(shell.includes('data-free-lines="10"') && shell.includes('data-clamp-lines="3"'),
+            'blocks: shell blocks stay free to 10 painted lines, then fold to 3');
+        console.log('OK: block fold depths (free 10 · clamp 3)');
+    }
+    function checkBlocksGrammar() { checkBasics(); checkTiers(); checkPreflight(); checkRedArmed(); checkRunningAndResult(); checkRefusalsAndTruncation(); checkTextVsShell(); checkSlopProse(); checkBlockFoldDepths(); }
     function runBlocksSanityChecks() { checkBlocksGrammar(); console.log('All blocks.js sanity checks passed.'); }
 
     window.OpenLoopBlocks = Object.freeze({ init, bind, blocksSection, blockHtml, blockCardHtml, runBlocksSanityChecks });

@@ -39,7 +39,7 @@ struct IdeaHandler: Sendable {
         assert(now.isFinite, "now must be a finite reference-date timestamp")
         let running = all.filter { $0.state == .running }
         return IdeaQueueResponse(ideas: rotation(all, running: running, now: now), paused: pausedIdeas(all),
-                                 done: doneIdeas(all), running: running,
+                                 done: doneIdeas(all), blocked: blockedIdeas(all), running: running,
                                  current: running.first { IdeaExecutor.isMine($0.claimedBy) },
                                  machine: IdeaExecutor.machineIdentity,
                                  enginePaused: enginePaused, projectPauses: projectPauses)
@@ -49,8 +49,8 @@ struct IdeaHandler: Sendable {
     private func rotation(_ all: [IdeaInfo], running: [IdeaInfo], now: Double) -> [IdeaInfo] {
         let closed = IdeaExecutor.foreignClaimedProjects(all, now: now)
         let queue = queueOrder(all)
-        assert(queue.count + pausedIdeas(all).count + doneIdeas(all).count + running.count == all.count,
-               "every idea is queued, paused, done, or running")
+        assert(queue.count + pausedIdeas(all).count + doneIdeas(all).count + blockedIdeas(all).count + running.count == all.count,
+               "every idea is queued, paused, done, blocked, or running")
         let free = queue.filter { !closed.contains($0.instanceId) }
         let locked = queue.filter { closed.contains($0.instanceId) }
         assert(free.count + locked.count == queue.count, "free and locked lanes must partition the queue")
@@ -64,6 +64,49 @@ struct IdeaHandler: Sendable {
         guard text.notEmpty else { throw Abort(.badRequest, reason: "Idea text is empty") }
         try await ensureOwnWorkflow(body.workflowId, at: instancePath)
         return try await persist(text: text, workflowId: body.workflowId, at: instancePath)
+    }
+
+    func getOne(req: Request) async throws -> IdeaInfo {
+        let instancePath = try await req.validatedInstancePath()
+        let ideaId = try req.routeParam("iid")
+        guard isSafeId(ideaId) else { throw Abort(.badRequest, reason: "Unsafe idea id `\(ideaId)`") }
+        let fp = ideasDir(instancePath).appending("\(ideaId).\(json)")
+        guard let idea = await IdeaExecutor.loadIdeaWithRetry(fp) else {
+            throw Abort(.notFound, reason: "No idea `\(ideaId)` at this instance")
+        }
+        let wfNames = try await ownWorkflowNames(for: instancePath)
+        return info(file: "\(ideaId).\(json)", idea: idea, wfNames: wfNames, at: instancePath)
+    }
+
+    func feedback(req: Request) async throws -> Response {
+        let (fp, fresh) = try await loadFreshIdea(req)
+        let text = try await feedbackText(req)
+        if let refusal = feedbackRefusal(fresh) { throw Abort(.conflict, reason: refusal) }
+        var idea = fresh
+        answer(&idea, with: text)
+        try await FileLoader.saveIdea(idea, at: fp)
+        return Response(status: .ok)
+    }
+
+    private func loadFreshIdea(_ req: Request) async throws -> (FilePath, Idea) {
+        let instancePath = try await req.validatedInstancePath()
+        if isShareInstance(instancePath) {
+            throw Abort(.badRequest, reason: "The global share is read-only — answer a blocked idea in its own project.")
+        }
+        let ideaId = try req.routeParam("iid")
+        guard isSafeId(ideaId) else { throw Abort(.badRequest, reason: "Unsafe idea id `\(ideaId)`") }
+        let fp = ideasDir(instancePath).appending("\(ideaId).\(json)")
+        guard let fresh = await IdeaExecutor.loadIdeaWithRetry(fp) else {
+            throw Abort(.notFound, reason: "No idea `\(ideaId)` at this instance")
+        }
+        return (fp, fresh)
+    }
+
+    private func feedbackText(_ req: Request) async throws -> String {
+        let text = try req.content.decode(FeedbackRequest.self).feedback
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.notEmpty else { throw Abort(.badRequest, reason: "Feedback is empty") }
+        return text
     }
 
     // MARK: - Pause / resume (the web UI's lever on the rotation)
@@ -140,16 +183,8 @@ struct IdeaHandler: Sendable {
 
     /// Internal, not private: the sanity suite pins the moves without manufacturing a `Request`.
     static func illegalMove(on idea: Idea, to state: IdeaState) -> String? {
-        switch state {
-        case .idle:
-            return idea.state == .running
-                ? "This idea is running — resuming it would drop a live turn; wait for the turn to finish." : nil
-        case .paused:
-            return idea.state == .done
-                ? "This idea is done — resume it to bring it back into the rotation; pausing a finished idea means nothing." : nil
-        case .running, .done:
-            return "`\(state.rawValue)` is written by the executor alone — no lever sets it."
-        }
+        if idea.state == .blocked { return "This idea needs a decision — answer first." }
+        return leverRefusal(on: idea, to: state)
     }
 
     // MARK: - Engine pause / resume (the machine-level lever — distinct from the per-idea one)
@@ -204,14 +239,22 @@ struct IdeaHandler: Sendable {
     }
 
     fileprivate func pausedIdeas(_ ideas: [IdeaInfo]) -> [IdeaInfo] {
-        ideas.filter { $0.state == .paused }
-            .sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
+        shelf(ideas, .paused, by: \.createdAt)
     }
 
     /// The finished shelf, newest-finished first. Internal, not private: the executor's sanity suite pins its order.
     func doneIdeas(_ ideas: [IdeaInfo]) -> [IdeaInfo] {
-        ideas.filter { $0.state == .done }
-            .sorted { (doneKey($0), $0.id) > (doneKey($1), $1.id) }
+        shelf(ideas, .done, by: doneKey)
+    }
+
+    fileprivate func blockedIdeas(_ ideas: [IdeaInfo]) -> [IdeaInfo] {
+        shelf(ideas, .blocked, by: queueKey)
+    }
+
+    /// One shelf: a single state, newest by its key first, id breaking ties.
+    private func shelf(_ ideas: [IdeaInfo], _ state: IdeaState, by key: (IdeaInfo) -> Int64) -> [IdeaInfo] {
+        ideas.filter { $0.state == state }
+            .sorted { (key($0), $0.id) > (key($1), $1.id) }
     }
 
     /// The retirement moment, else creation — an idea retired before the stamp existed has only that moment.
@@ -319,8 +362,50 @@ struct IdeaHandler: Sendable {
 private func inRotation(_ state: IdeaState) -> Bool {
     switch state {
     case .idle: return true
-    case .running, .paused, .done: return false
+    case .running, .paused, .done, .blocked: return false
     }
+}
+
+private func isShareInstance(_ instancePath: String) -> Bool {
+    FilePath(instancePath) == Paths.globalShareRoot
+}
+
+private func feedbackRefusal(_ idea: Idea) -> String? {
+    guard idea.state == .blocked, let last = idea.miniSubtasks.last,
+          last.result == .blocked, last.feedback == nil else {
+        return "This idea is not waiting on a decision — it is \(idea.state.rawValue)."
+    }
+    return nil
+}
+
+private func answer(_ idea: inout Idea, with feedback: String) {
+    assert(!feedback.isEmpty && !idea.miniSubtasks.isEmpty, "answer needs a non-blank text and a last step to write it on")
+    assert(idea.state == .blocked && idea.miniSubtasks.last?.result == .blocked && idea.miniSubtasks.last?.feedback == nil,
+           "answer writes only an unanswered .blocked last step on a .blocked idea")
+    idea.miniSubtasks.indices.last.map { idea.miniSubtasks[$0].feedback = feedback }
+    idea.state = .idle
+    idea.doneAt = nil
+    idea.claimedBy = nil
+    assert(idea.blockedInvariantHolds, "answering must leave no unanswered .blocked step")
+}
+
+private func leverRefusal(on idea: Idea, to state: IdeaState) -> String? {
+    switch state {
+    case .idle: return idleRefusal(on: idea)
+    case .paused: return pausedRefusal(on: idea)
+    case .running, .done, .blocked:
+        return "`\(state.rawValue)` is written by the executor alone — no lever sets it."
+    }
+}
+
+private func idleRefusal(on idea: Idea) -> String? {
+    idea.state == .running
+        ? "This idea is running — resuming it would drop a live turn; wait for the turn to finish." : nil
+}
+
+private func pausedRefusal(on idea: Idea) -> String? {
+    idea.state == .done
+        ? "This idea is done — resume it to bring it back into the rotation; pausing a finished idea means nothing." : nil
 }
 
 extension IdeaHandler {
@@ -338,7 +423,7 @@ extension IdeaHandler {
         var steps: Int
         var miniSubtasks: [MiniSubtask]?
         /// The machine holding the current turn (`MachineIdentity.id`); nil = nobody — `running` names one always, `paused` names one only while
-        /// that machine is still finishing its step, `idle`/`done` never (`Idea.ownerIsLegal`).
+        /// that machine is still finishing its step, `idle`/`done`/`blocked` never (`Idea.ownerIsLegal`).
         var claimedBy: String? = nil
         /// True while a NAMED holder's claim is younger than the executor's 16 h window, whatever the state — a stale seat or a dead machine's
         /// leftover marker reads false, so the page never paints a lock or a "finishing" that no longer exists. False on every unowned idea.
@@ -386,6 +471,7 @@ extension IdeaHandler {
         var ideas: [IdeaInfo]
         var paused: [IdeaInfo]
         var done: [IdeaInfo]
+        var blocked: [IdeaInfo]
         var running: [IdeaInfo]
         /// THIS machine's own seat (kept beside `running` until the frontend migrates to the rail).
         var current: IdeaInfo?
@@ -394,10 +480,14 @@ extension IdeaHandler {
         var projectPauses: [String: Bool]
 
         enum CodingKeys: String, CodingKey {
-            case ideas, paused, done, current, running, machine
+            case ideas, paused, done, blocked, current, running, machine
             case enginePaused = "engine_paused"
             case projectPauses = "project_pauses"
         }
+    }
+
+    struct FeedbackRequest: Content, Sendable {
+        var feedback: String
     }
 
     struct IdeaEngineStateResponse: Content, Sendable {
@@ -479,9 +569,43 @@ extension IdeaHandler {
         // C56 (repeat no-op lever → bytes + mtime) retired into swift test — Tests/sharedTests/IdeaLeverNoOpTests.swift
         isolatedSanityCheckAResumeDuringTheFinishingStepIsRefused(h)
         isolatedSanityCheckAPauseOnAnotherMachinesLiveIdeaIsStillRefused(h)
+        isolatedSanityCheckBlockedFeedback()
         assert(0.0.refToUnixMs == unixMsAtReferenceDate, "reference-date → unix ms conversion")
         print("OK. ISOLATED_RUN_IDEAS (api) completed.")
     }
+}
+
+private func isolatedSanityCheckBlockedFeedback() {
+    var blocked = blockedFeedbackFixture()
+    assertBlockedAcceptsAndLeverRefuses(blocked)
+    answer(&blocked, with: "blue")
+    assertBlockedAnswer(blocked)
+    assertBlockedShelfOrder()
+    print("OK. ISOLATED_RUN_IDEAS (api) blocked: feedback refusal/answer + lever refusal + blocked shelf order.")
+}
+
+private func blockedFeedbackFixture() -> Idea {
+    Idea(text: "t", workflowId: "w", createdAt: 1, state: .blocked, lastExecutedAt: 2,
+         miniSubtasks: [MiniSubtask(id: "s1", task: "pick", result: .blocked, output: "which one?")])
+}
+
+private func assertBlockedAcceptsAndLeverRefuses(_ blocked: Idea) {
+    assert(feedbackRefusal(blocked) == nil, "a fresh blocked idea accepts feedback")
+    assert(IdeaHandler.illegalMove(on: blocked, to: .paused) != nil && IdeaHandler.illegalMove(on: blocked, to: .idle) != nil,
+           "the lever refuses a blocked idea — answer first")
+    assert(feedbackRefusal(Idea(text: "t", workflowId: "w", createdAt: 1)) != nil,
+           "a non-blocked idea refuses feedback")
+}
+
+private func assertBlockedAnswer(_ blocked: Idea) {
+    assert(blocked.state == .idle && blocked.miniSubtasks.last?.feedback == "blue" && blocked.lastExecutedAt == 2 && blocked.doneAt == nil,
+           "answering writes feedback, returns to idle, keeps lastExecutedAt")
+    assert(feedbackRefusal(blocked) != nil, "an answered idea refuses a second feedback")
+}
+
+private func assertBlockedShelfOrder() {
+    let pool = [wireInfo("b1", at: "/p", state: .blocked, last: 200), wireInfo("b2", at: "/p", state: .blocked, last: 100)]
+    assert(IdeaHandler().blockedIdeas(pool).map(\.id) == ["b1", "b2"], "blocked shelf is newest-blocked first")
 }
 
 private func isolatedSanityCheckClaimOwnership(_ h: IdeaHandler, dir: String) async throws {

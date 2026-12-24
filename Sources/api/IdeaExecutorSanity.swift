@@ -65,6 +65,9 @@ extension IdeaExecutor {
         try await checkDoneCheckProse(logger: log)
         try await checkDoneCheckFailureKeepsTheTurn(logger: log)
         try await checkDoneCheckDeadline(logger: log)
+        try await checkDoneCheckBlocks(logger: log)
+        try await checkDoneCheckBFallsBackWithoutNote(logger: log)
+        try await checkMidTurnPauseBeatsB(logger: log)
         try await checkDoneNeverClaimed(logger: log)
         try await checkAPauseIssuedMidStepKeepsTheFinishingMachine(logger: log)
         try await checkMinimizeFailureStaysPending(logger: log)
@@ -140,6 +143,8 @@ extension IdeaExecutor {
         assert(p.contains("ONE letter") && p.contains("no punctuation") && p.contains("when in doubt, N"),
                "done-check prompt: one letter, and the doubt defaults to N")
         assert(p.contains("Judge the IDEA, not the notes"), "done-check prompt: the notes are not proof")
+        assert(p.contains("B — blocked") && p.contains("precedent first") && p.contains("routine engineering choices") && p.contains("never re-block on it"),
+               "done-check prompt: B is precedent-gated, and a settled feedback step never re-blocks")
         print("OK. ISOLATED_RUN_IDEAS (executor) C25: done-check prompt.")
     }
 
@@ -289,23 +294,25 @@ extension IdeaExecutor {
     }
 
     private static func checkDoneReply() {
-        assert(parseDone("Y") == true && parseDone(" y ") == true, "a bare Y is a done answer")
-        assert(parseDone("N") == false && parseDone("\nn") == false, "a bare N keeps the idea rotating")
-        assert(parseDone("\"Y\"") == true && parseDone("`Y`") == true && parseDone("Y.") == true,
+        assert(parseDone("Y") == .done && parseDone(" y ") == .done, "a bare Y is a done answer")
+        assert(parseDone("N") == .keepGoing && parseDone("\nn") == .keepGoing, "a bare N keeps the idea rotating")
+        assert(parseDone("B") == .blocked && parseDone(" b ") == .blocked && parseDone("BLOCKED") == .blocked,
+               "a bare B blocks on a user decision")
+        assert(parseDone("\"Y\"") == .done && parseDone("`Y`") == .done && parseDone("Y.") == .done,
                "wrappers are stripped — a quoted Y is still a Y")
-        assert(parseDone("**Y**") == true && parseDone("__Y__") == true && parseDone("*Y*") == true,
+        assert(parseDone("**Y**") == .done && parseDone("__Y__") == .done && parseDone("*Y*") == .done,
                "markdown emphasis is wrapper — a bold or italic Y is still a Y")
-        assert(parseDone("YES") == true && parseDone("No") == false, "the spelled-out pair reads the same")
-        assert(parseDone("y") == true && parseDone("n") == false && parseDone("Yes") == true && parseDone("nO") == false,
+        assert(parseDone("YES") == .done && parseDone("No") == .keepGoing, "the spelled-out pair reads the same")
+        assert(parseDone("y") == .done && parseDone("n") == .keepGoing && parseDone("Yes") == .done && parseDone("nO") == .keepGoing,
                "case never decides the answer — y/Y and n/N read the same")
-        assert(parseDone("` Y `") == true && parseDone("\" Y \"") == true && parseDone("```\nY\n```") == true,
+        assert(parseDone("` Y `") == .done && parseDone("\" Y \"") == .done && parseDone("```\nY\n```") == .done,
                "whitespace BETWEEN wrappers is wrapper too — a spaced or fenced Y is still the clean Y it is")
         assert(parseDone("Y N") == nil && parseDone("Y.E.S") == nil && parseDone("<Y>") == nil,
                "only the ends are peeled — the middle must still be the whole vocabulary, and it did not grow")
         assert(parseDone("Y — the tests are missing") == nil, "prose is never an answer")
         assert(parseDone("Maybe") == nil && parseDone("") == nil && parseDone(nil) == nil,
                "no answer at all on anything else")
-        print("OK. ISOLATED_RUN_IDEAS (executor) C26: done-check reply hygiene (asymmetric — only a clean Y retires).")
+        print("OK. ISOLATED_RUN_IDEAS (executor) C26: done-check reply hygiene (asymmetric — only a clean Y retires, B blocks).")
     }
 
     private static func checkPromptWindow() {
@@ -394,6 +401,17 @@ extension IdeaExecutor {
                "a saved note replaces the raw row for that micro-task")
         assert(p.contains("2. two\n   RUN FAILED:\n   boom"),
                "an entry without a note still falls back to its recorded row — verdict from the flag, not the text")
+        let answered = notedInfo([
+            MiniSubtask(id: "s1", task: "pick", result: .blocked, output: "which one?", feedback: "blue, please"),
+        ])
+        let answeredPrompt = subtaskPrompt(text: "t", steps: recentSteps(answered, read: { _ in RunOutcomes.empty }))
+        assert(answeredPrompt.contains("USER FEEDBACK: blue, please"),
+               "an answered blocked step renders its USER FEEDBACK under the note")
+        assert(trailFile([MiniSubtask(id: "s1", task: "pick", result: .blocked, output: "which one?", feedback: "blue"),
+                          MiniSubtask(id: "s2", task: "two"), MiniSubtask(id: "s3", task: "three"),
+                          MiniSubtask(id: "s4", task: "four"), MiniSubtask(id: "s5", task: "five"),
+                          MiniSubtask(id: "s6", task: "six")]).contains("USER FEEDBACK: blue"),
+               "the trail renders USER FEEDBACK too")
         let allNoted = notedInfo([
             MiniSubtask(id: "s1", task: "one", result: .ok, output: "one done"),
             MiniSubtask(id: "s2", task: "two", result: .ok, output: "two done"),
@@ -798,6 +816,64 @@ private extension IdeaExecutor {
                 && oneLandedStep($0, task: "Add the toggle", result: .ok, note: "all done")
         }, "a timed-out done check retires nothing — the idea releases idle with its turn intact")
         print("OK. ISOLATED_RUN_IDEAS (executor) C31: the done check's own wall-clock deadline.")
+    }
+
+    private static func checkDoneCheckBlocks(logger: Logger) async throws {
+        let dir = try await seedExecutorFixture(ideas: ["decision idea"])
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let ledger = SanityLedger(reply: "Pick a name", done: "B")
+        let head = try await headOf(dir, logger: logger)
+        await processOne(head, logger: logger,
+                         ask: { i, w in await ledger.ask(i, w) },
+                         run: { i, s in try await ledger.recordRun(i, s) },
+                         minimize: { i, t, o in await ledger.minimize(i, t, o) },
+                         doneCheck: { i, s in await ledger.doneCheck(i, s) })
+        try await assertIdeaFile(dir: dir, id: head.id, {
+            $0.state == .blocked && $0.doneAt == nil && $0.claimedBy == nil
+                && $0.blockedInvariantHolds
+                && $0.miniSubtasks.last?.result == .blocked && $0.miniSubtasks.last?.feedback == nil
+                && $0.miniSubtasks.last?.output == "all done"
+        }, "a B on a still-running idea with a landed note blocks, unowned and unstamped")
+        print("OK. ISOLATED_RUN_IDEAS (executor) C63: B blocks a running idea with a landed note.")
+    }
+
+    private static func checkDoneCheckBFallsBackWithoutNote(logger: Logger) async throws {
+        let dir = try await seedExecutorFixture(ideas: ["noted later"])
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let ledger = SanityLedger(reply: "Pick a name", note: nil, done: "B")
+        let head = try await headOf(dir, logger: logger)
+        await processOne(head, logger: logger,
+                         ask: { i, w in await ledger.ask(i, w) },
+                         run: { i, s in try await ledger.recordRun(i, s) },
+                         minimize: { i, t, o in await ledger.minimize(i, t, o) },
+                         doneCheck: { i, s in await ledger.doneCheck(i, s) })
+        try await assertIdeaFile(dir: dir, id: head.id, {
+            $0.state == .idle && $0.claimedBy == nil
+                && $0.miniSubtasks.last?.result == .ok && $0.miniSubtasks.last?.output == nil
+        }, "B with no landed note releases idle, leaving the ok step pending for settlePending")
+        print("OK. ISOLATED_RUN_IDEAS (executor) C64: B with no landed note falls back to N.")
+    }
+
+    private static func checkMidTurnPauseBeatsB(logger: Logger) async throws {
+        let dir = try await seedExecutorFixture(ideas: ["pausable decision"])
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let head = try await headOf(dir, logger: logger)
+        let fp = ideaPath(dir, head.id)
+        await processOne(head, logger: logger,
+                         ask: { _, _ in "the step" },
+                         run: { _, _ in try await pauseMidTurn(fp); return "did the step" },
+                         minimize: { _, _, _ in "the step is done" },
+                         doneCheck: { _, _ in "B" })
+        try await assertIdeaFile(dir: dir, id: head.id, {
+            $0.state == .paused && $0.claimedBy == nil
+                && $0.miniSubtasks.last?.result == .ok
+        }, "a mid-turn pause beats a pending B — paused, never blocked")
+        print("OK. ISOLATED_RUN_IDEAS (executor) C65: a mid-turn pause beats a pending B.")
+    }
+
+    private static func pauseMidTurn(_ fp: FilePath) async throws {
+        var mid = try await FileLoader.loadIdeaAtPath(fp)
+        try await IdeaHandler().applyLever(.paused, to: &mid, at: fp)
     }
 
     private static func checkDoneNeverClaimed(logger: Logger) async throws {

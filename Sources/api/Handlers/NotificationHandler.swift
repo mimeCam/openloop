@@ -15,6 +15,7 @@ private enum NotificationKind: String {
     case nodeRun = "node_run"
     case sessionRun = "session_run"
     case ideaDone = "idea_done"
+    case ideaBlocked = "idea_blocked"
 }
 
 // Per-instance: everything derives from the instance's own logs.db.
@@ -39,6 +40,9 @@ struct NotificationHandler: Sendable {
               NotificationKind(rawValue: kind) != nil,
               let ref = req.parameters.get("ref") else {
             throw Abort(.badRequest)
+        }
+        if kind == NotificationKind.ideaBlocked.rawValue {
+            throw Abort(.conflict, reason: "A blocked idea is answered with feedback, not marked read")
         }
         try Notifications.markRead(kind: kind, refId: ref, at: instancePath)
         return Response(status: .ok)
@@ -86,7 +90,7 @@ private extension NotificationHandler {
         switch kind {
         case .workflow: return n.refId
         case .sessionRun: return n.nodeId
-        case .nodeRun, .ideaDone: return nil
+        case .nodeRun, .ideaDone, .ideaBlocked: return nil
         }
     }
 
@@ -99,6 +103,8 @@ private extension NotificationHandler {
             return await workflowName(n.workflowId, at: instancePath) ?? n.workflowId ?? "workflow"
         case .ideaDone:
             return "Idea finished" // the headline names the event; the idea's own text rides the prompt slot
+        case .ideaBlocked:
+            return "Decision needed"
         }
     }
 

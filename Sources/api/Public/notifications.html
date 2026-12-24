@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="button.css">
     <link rel="stylesheet" href="header.css">
     <link rel="stylesheet" href="viewswitch.css">
+    <link rel="stylesheet" href="prompt.css">
     <!-- the view's one face — the tokens are scoped to .ntf-room (worn by <body>) -->
     <link rel="stylesheet" href="notifications.css">
 </head>
@@ -135,6 +136,10 @@
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="5"/></svg>
                 Graphs
             </button>
+            <button type="button" class="btn ntf-type-btn" data-size="sm" data-type="idea_blocked" aria-pressed="false" style="--btn-accent-fill: var(--accent-amber)">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.5-2.5 1.8-2.5 3.5"/><line x1="12" y1="17" x2="12" y2="17.01"/></svg>
+                Needs decision
+            </button>
         </div>
         <div id="filter-status" class="filter-status" hidden></div>
         <!-- SR announcements live outside #list — it is innerHTML-wiped every render -->
@@ -155,6 +160,7 @@
     <script src="panel.js"></script>
     <script src="sanity.js"></script>
     <script src="lang.js"></script>
+    <script src="prompt.js"></script>
     <script src="notifications.js"></script>
 </body>
 </html>

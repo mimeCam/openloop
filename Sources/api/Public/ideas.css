@@ -347,6 +347,14 @@
     background: rgba(245, 158, 11, 0.07);
     border-left-color: rgba(245, 158, 11, 0.55);
 }
+.idea-card--blocked { background: rgba(245, 158, 11, 0.06); border-color: rgba(245, 158, 11, 0.30); border-left: 2px solid var(--accent-amber, #f59e0b); }
+.idea-slot-badge--blocked { color: #92400e; background: rgba(245, 158, 11, 0.10); border: 1px solid rgba(245, 158, 11, 0.40); }
+.room-dark .idea-card--blocked { background: rgba(245, 158, 11, 0.08); }
+.room-dark .idea-slot-badge--blocked { color: #fbbf24; background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.45); }
+.idea-blocked-divider { max-width: var(--archive-measure); margin-inline: auto; margin-top: 14px; border-top: 1px solid var(--border-light); padding-top: 14px; }
+.idea-decision-track { margin-top: 10px; display: flex; flex-direction: row; gap: 16px; overflow-x: auto; scrollbar-width: thin; scroll-padding-inline: 16px; }
+.idea-decision-track > .idea-card { flex: 0 0 clamp(240px, 64vw, 336px); min-width: 0; cursor: pointer; }
+.idea-trail-feedback { display: block; margin-top: 4px; font-family: var(--font-mono, monospace); font-size: 11px; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: break-word; }
 /* the hold dims held-shelf cards; live cards stay legible and paused cards already dim themselves */
 .idea-card--held[data-lane="held"] .idea-card-text { color: var(--text-muted); }
 .idea-card--held[data-lane="held"] .idea-card-date { color: var(--text-secondary); } /* 7.9:1 on the amber wash */

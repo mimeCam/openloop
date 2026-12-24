@@ -141,7 +141,7 @@ enum IdeaExecutor {
         switch state {
         case .idle: return true
         case .running: return !isFresh(stamp, now: now)
-        case .paused, .done: return false
+        case .paused, .done, .blocked: return false
         }
     }
 
@@ -278,21 +278,47 @@ enum IdeaExecutor {
             return
         }
         guard let done = parseDone(raw) else {
-            logger.warning("ideas: the done check gave no usable Y/N for `\(idea.id)` — the idea stays in the rotation (\(replyPeek(raw)))")
+            logger.warning("ideas: the done check gave no usable Y/N/B for `\(idea.id)` — the idea stays in the rotation (\(replyPeek(raw)))")
             return
         }
-        guard done else {
+        switch done {
+        case .keepGoing:
             logger.info("ideas: `\(idea.id)` is not finished yet — the done check said N")
             return
-        }
-        do {
-            let retired = try await markDone(idea, logger: logger)
-            if retired {
-                logger.info("ideas: `\(idea.id)` is DONE — the done check says the idea is implemented end-to-end")
+        case .done:
+            do {
+                let retired = try await markDone(idea, logger: logger)
+                if retired {
+                    logger.info("ideas: `\(idea.id)` is DONE — the done check says the idea is implemented end-to-end")
+                }
+            } catch {
+                logger.warning("ideas: the done check said Y for `\(idea.id)` but the retirement could not be saved — the queue re-asks after the next micro-task: \(error)")
             }
-        } catch {
-            logger.warning("ideas: the done check said Y for `\(idea.id)` but the retirement could not be saved — the queue re-asks after the next micro-task: \(error)")
+        case .blocked:
+            do {
+                let blocked = try await markBlocked(idea, logger: logger)
+                if blocked {
+                    logger.info("ideas: `\(idea.id)` is BLOCKED — the done check needs a user decision")
+                }
+            } catch {
+                logger.warning("ideas: the done check said B for `\(idea.id)` but blocking could not be saved — the queue re-asks after the next micro-task: \(error)")
+            }
         }
+    }
+
+    private static func markBlocked(_ idea: IdeaInfo, logger: Logger) async throws -> Bool {
+        guard var fresh = await ownedIdea(idea, what: "block", logger: logger) else { return false }
+        guard fresh.state == .running else {
+            logger.warning("ideas: `\(idea.id)` left the running state before the B verdict landed — blocked is not written over a \(fresh.state.rawValue) idea")
+            return false
+        }
+        guard hasLandedNote(of: fresh) else {
+            logger.info("ideas: `\(idea.id)` got B with no landed note on its last step — falling back to N so settlePending retries the minimize")
+            return false
+        }
+        writeBlocked(&fresh)
+        try await FileLoader.saveIdea(fresh, at: ideaFile(idea))
+        return true
     }
 
     /// The one writer of `done`: a pause written mid-turn wins, exactly as `release` keeps it.
@@ -380,6 +406,9 @@ enum IdeaExecutor {
             case .failed?:
                 assertionFailure(".failed never enters `pending` — the filter above excludes it")
                 continue
+            case .blocked?:
+                assertionFailure(".blocked never enters `pending` — the filter above excludes it (result non-nil, not ok)")
+                continue
             }
         }
     }
@@ -457,7 +486,7 @@ enum IdeaExecutor {
         switch idea.state {
         case .running: return .idle
         case .paused: return .paused
-        case .idle, .done: return nil
+        case .idle, .done, .blocked: return nil
         }
     }
 
@@ -654,13 +683,26 @@ enum IdeaExecutor {
         raw.flatMap { normalizeAgentLine($0, cap: minimizedCap) }
     }
 
-    /// ONE letter, `Y` or `N`: wrappers peel off both ends, prose is no answer. Asymmetric on purpose — a wrongly
+    /// ONE letter, `Y`, `N` or `B`: wrappers peel off both ends, prose is no answer. Asymmetric on purpose — a wrongly
     /// retired idea is lost for good, a wrongly kept one costs one micro-task.
-    static func parseDone(_ raw: String?) -> Bool? {
+    static func parseDone(_ raw: String?) -> DoneVerdict? {
         assert(!doneWrapper.contains("Y"), "the wrapper set must never peel the answer itself")
         guard let raw else { return nil }
-        return DoneAnswer(rawValue: raw.trimmingCharacters(in: doneWrapper).uppercased())?.retires
+        return DoneAnswer(rawValue: raw.trimmingCharacters(in: doneWrapper).uppercased())?.verdict
     }
+}
+
+private func hasLandedNote(of idea: Idea) -> Bool {
+    idea.miniSubtasks.last?.note != nil
+}
+
+private func writeBlocked(_ idea: inout Idea) {
+    assert(idea.state == .running && hasLandedNote(of: idea), "only a running idea with a landed note on its last step can block")
+    idea.miniSubtasks.indices.last.map { idea.miniSubtasks[$0].result = .blocked }
+    idea.state = .blocked
+    idea.doneAt = nil
+    idea.claimedBy = nil
+    assert(idea.blockedInvariantHolds, "markBlocked must leave exactly one unanswered .blocked last step")
 }
 
 /// The done check's whole vocabulary — adding a word means adding a case.
@@ -669,14 +711,23 @@ private enum DoneAnswer: String {
     case yes = "YES"
     case n = "N"
     case no = "NO"
+    case b = "B"
+    case blocked = "BLOCKED"
 
     /// Exhaustive, no `default`: a new word cannot reach the runtime until it says what it does.
-    var retires: Bool {
+    var verdict: DoneVerdict {
         switch self {
-        case .y, .yes: return true
-        case .n, .no: return false
+        case .y, .yes: return .done
+        case .n, .no: return .keepGoing
+        case .b, .blocked: return .blocked
         }
     }
+}
+
+enum DoneVerdict: Equatable {
+    case done
+    case keepGoing
+    case blocked
 }
 
 private struct SubtaskSeat {

@@ -72,6 +72,9 @@
     const expandedIdeas = new Set();
     const payloadById = new Map();
     let painted = false;
+    /** @typedef {{ open: (o: object) => Promise<boolean> }} PromptKit */
+    const promptKit = /** @type {Window & { OpenLoopPrompt: PromptKit }} */ (/** @type {unknown} */ (window)).OpenLoopPrompt;
+    if (!promptKit || typeof promptKit.open !== 'function') throw new Error('ideas: prompt.js failed to load — the decision popup is required wiring');
     /** @typedef {'loading' | 'empty' | 'fail'} Pose */
     /** @type {Record<Pose, Pose>} */
     const POSE = Object.freeze({ loading: 'loading', empty: 'empty', fail: 'fail' });
@@ -95,6 +98,9 @@
     /** @type {HTMLElement} */ let heldSec;
     /** @type {HTMLElement} */ let heldCaption;
     /** @type {HTMLElement} */ let heldCards;
+    /** @type {HTMLElement} */ let blockedSec;
+    /** @type {HTMLElement} */ let blockedCaption;
+    /** @type {HTMLElement} */ let blockedCards;
     /** @typedef {{ reducedMotion: () => boolean }} PanelKit */
     const panel = /** @type {Window & { OpenLoopPanel: PanelKit }} */ (/** @type {unknown} */ (window)).OpenLoopPanel;
     if (!panel) throw new Error('ideas: panel.js failed to load — the reveal\'s motion policy is required wiring, not an optional skin');
@@ -134,13 +140,22 @@
         if (!Array.isArray(data.done)) {
             throw new Error('Server sent a malformed finished list.');
         }
+        if (!Array.isArray(data.blocked)) {
+            throw new Error('Server sent a malformed blocked list.');
+        }
         assertRunningLane(data);
         data.ideas.forEach(assertIdeaShape);
         data.paused.forEach(assertIdeaShape);
+        data.blocked.forEach(assertIdeaShape);
         for (const idea of data.done) {
             assertIdeaShape(idea);
             if (idea.state !== 'done') {
                 throw new Error('Server sent a non-done idea in the finished lane.');
+            }
+        }
+        for (const idea of data.blocked) {
+            if (idea.state !== 'blocked') {
+                throw new Error('Server sent a non-blocked idea in the blocked lane.');
             }
         }
     }
@@ -230,11 +245,14 @@
             if (typeof step !== 'object' || step === null || typeof step.id !== 'string' || typeof step.task !== 'string') {
                 throw new Error('Server sent a malformed micro-task.');
             }
-            if (step.result !== undefined && step.result !== 'ok' && step.result !== 'failed') {
+            if (step.result !== undefined && step.result !== 'ok' && step.result !== 'failed' && step.result !== 'blocked') {
                 throw new Error(`Unknown micro-task result: ${step.result}`);
             }
             if (step.output !== undefined && typeof step.output !== 'string') {
                 throw new Error('Server sent a malformed micro-task output.');
+            }
+            if (step.feedback !== undefined && typeof step.feedback !== 'string') {
+                throw new Error('Server sent a malformed micro-task feedback.');
             }
         }
     }
@@ -285,7 +303,7 @@
     }
 
     // MARK: card paint — every lane maps explicitly; Record<Lane,…> flags a gap at check time, assertLane at run time
-    /** @typedef {'next'|'current'|'elsewhere'|'paused'|'done'|'held'|'rot'} Lane */
+    /** @typedef {'next'|'current'|'elsewhere'|'paused'|'done'|'held'|'rot'|'blocked'} Lane */
     /** @typedef {{ classes: string, badge: string, ink: string[] }} LaneSpec */
     const HELD_CARD_CLASS = 'idea-card--held';
     const HELD_BADGE_CLASS = 'idea-slot-badge--held';
@@ -322,6 +340,11 @@
             ink: ['background-color', 'border-left-color', 'border-left-width']
         },
         rot: { classes: 'cell idea-card', badge: '', ink: [] },
+        blocked: {
+            classes: 'cell idea-card idea-card--blocked',
+            badge: '<span class="idea-slot-badge idea-slot-badge--blocked">? DECISION NEEDED</span>',
+            ink: ['background-color', 'border-top-color', 'border-left-color', 'border-left-width']
+        },
         // the elsewhere shelf: alive, but another machine's turn — no seat, no beacon, no lever, and the kit's own shadow
         elsewhere: {
             classes: 'cell idea-card idea-card--elsewhere',
@@ -397,7 +420,7 @@
         switch (lane) {
             case 'paused': return finishingHolderOf(idea);
             case 'elsewhere': return elsewhereHolderOf(idea);
-            case 'next': case 'current': case 'done': case 'held': case 'rot': return '';
+            case 'next': case 'current': case 'done': case 'held': case 'rot': case 'blocked': return '';
         }
     }
 
@@ -520,14 +543,15 @@
     /** @param {FixtureIdea} idea */
     function trailRegionId(idea) { return `trail-${idea.id}`; }
 
-    /** @param {{ task: string, result?: 'ok'|'failed', output?: string }} step @param {number} number */
+    /** @param {{ task: string, result?: 'ok'|'failed'|'blocked', output?: string, feedback?: string }} step @param {number} number */
     function trailRowHtml(step, number) {
         assertIdeas(Number.isInteger(number) && number >= TRAIL_FIRST_NUMBER,
             `trail: a row is numbered off its own ledger position — got ${number}`);
         const failed = failedStep(step);
         const cls = failed ? ' idea-trail-row--failed' : '';
         const outcome = outcomeHtml(step, 'idea-trail-outcome');
-        return `<div class="idea-trail-row${cls}"><span class="idea-trail-idx">#${number}</span><span class="idea-trail-text">${failed ? TRAIL_FAILED_MARK : ''}${esc(taskOf(step))}${outcome}</span></div>`;
+        const feedback = step.feedback ? `<span class="idea-trail-feedback">USER FEEDBACK: ${esc(step.feedback)}</span>` : '';
+        return `<div class="idea-trail-row${cls}"><span class="idea-trail-idx">#${number}</span><span class="idea-trail-text">${failed ? TRAIL_FAILED_MARK : ''}${esc(taskOf(step))}${outcome}${feedback}</span></div>`;
     }
 
     /** @param {FixtureIdea} idea */
@@ -569,10 +593,10 @@
     }
 
     // MARK: pause / resume
-    /** @typedef {'idle'|'running'|'paused'|'done'} IdeaStateWire */
+    /** @typedef {'idle'|'running'|'paused'|'done'|'blocked'} IdeaStateWire */
 
     /** @type {Record<IdeaStateWire, true>} */
-    const KNOWN_STATES = { idle: true, running: true, paused: true, done: true };
+    const KNOWN_STATES = { idle: true, running: true, paused: true, done: true, blocked: true };
 
     function assertIdeas(condition, message) {
         if (!condition) throw new Error(message);
@@ -593,6 +617,9 @@
     /** @param {FixtureIdea} idea @param {Lane} lane @returns {string} */
     function stateBtnHtml(idea, lane) {
         assertState(idea.state);
+        if (idea.state === 'blocked') {
+            return `<button type="button" class="btn idea-decide-btn" data-tone="accent" data-instance="${esc(idea.instance_id)}" data-id="${esc(idea.id)}">Decide</button>`;
+        }
         // nothing on the elsewhere card is actionable here — no lever to deaden (the server's 409 is the second line)
         if (idea.state === 'done' || lane === 'elsewhere') return '';
         // `live` and `finishingBy` are the SERVER's verdicts, never a `state === 'running'` guess — a stale seat must not promise a turn
@@ -787,12 +814,21 @@
 
     function buildSkeleton() {
         listEl.replaceChildren();
+        buildBlockedSection();
         buildTrack();
         buildElsewhereSection();
         buildDoneSection();
         buildPausedSection();
         buildHeldSection();
-        listEl.append(queueSec, elsewhereSec, doneSec, pausedSec, heldSec, el('p', 'ideas-stage2', 'One idea at a time · round-robin · least-recently-touched first — the runner works while you don’t.'));
+        listEl.append(blockedSec, queueSec, elsewhereSec, doneSec, pausedSec, heldSec, el('p', 'ideas-stage2', 'One idea at a time · round-robin · least-recently-touched first — the runner works while you don’t.'));
+    }
+
+    function buildBlockedSection() {
+        blockedSec = el('div', 'idea-blocked-divider');
+        blockedSec.hidden = true;
+        blockedCaption = el('div', 'idea-lane-caption');
+        blockedCards = el('div', 'idea-decision-track');
+        blockedSec.append(blockedCaption, blockedCards);
     }
 
     // MARK: the rotation track — the scroller and its lane are built once (buildTrack); a poll only re-orders the lane in place (settle)
@@ -1062,6 +1098,14 @@
             `── held · project's ideas paused (${seats.length}) ──`);
     }
 
+    /** @param {{ blocked: FixtureIdea[] }} data */
+    function paintBlocked(data) {
+        const seats = [...data.blocked].sort((a, b) =>
+            ((b.last_executed_at ?? b.created_at) - (a.last_executed_at ?? a.created_at)) || a.id.localeCompare(b.id));
+        paintShelf(blockedSec, blockedCaption, blockedCards, seats.map(idea => paintedCard(idea, 'blocked')),
+            `── needs your decision (${seats.length}) ──`);
+    }
+
     // MARK: the reveal — the ONE move the track owns: the track opens at the seat (and re-opens there on width resize), never on background refreshes
     /** @param {HTMLElement} card @returns {string} */
     function cardId(card) {
@@ -1102,7 +1146,7 @@
         revealInTrack(seat);
     }
 
-    /** @param {{ ideas: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[], project_pauses: Record<string, boolean> }} data @param {TrackCut} [cut] */
+    /** @param {{ ideas: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[], blocked: FixtureIdea[], project_pauses: Record<string, boolean> }} data @param {TrackCut} [cut] */
     function updateTag(data, cut = trackOf(data)) {
         const failed = failedStepsOf(data);
         const active = countClauses([
@@ -1116,18 +1160,19 @@
 
     /** the shelves' clauses, in the page's own order — a zero count says nothing. `paused` keeps counting EVERY paused idea;
      * `still finishing` is its sub-count — the word "still" is what makes the subset legible at a glance
-     * @param {{ done: FixtureIdea[], paused: FixtureIdea[] }} data @param {TrackCut} cut @returns {string[]} */
+     * @param {{ done: FixtureIdea[], paused: FixtureIdea[], blocked: FixtureIdea[] }} data @param {TrackCut} cut @returns {string[]} */
     function shelfCounts(data, cut) {
         return countClauses([
             [data.done.length, 'done'], [data.paused.length, 'paused'],
-            [finishingCount(data), 'still finishing'], [cut.held.length, 'held']
+            [finishingCount(data), 'still finishing'], [cut.held.length, 'held'],
+            [data.blocked.length, 'needs decision']
         ]);
     }
 
     /** current rides running, so its steps are counted once — never twice
-     * @param {{ ideas: FixtureIdea[], paused: FixtureIdea[], running: FixtureIdea[] }} data @returns {number} */
+     * @param {{ ideas: FixtureIdea[], paused: FixtureIdea[], running: FixtureIdea[], blocked: FixtureIdea[] }} data @returns {number} */
     function failedStepsOf(data) {
-        return [...data.ideas, ...data.paused, ...data.running]
+        return [...data.ideas, ...data.paused, ...data.running, ...data.blocked]
             .reduce((sum, idea) => sum + subtasksOf(idea).filter(failedStep).length, 0);
     }
 
@@ -1141,6 +1186,7 @@
         for (const idea of data.ideas) payloadById.set(idea.id, idea);
         for (const idea of data.paused) payloadById.set(idea.id, idea);
         for (const idea of data.done) payloadById.set(idea.id, idea);
+        for (const idea of data.blocked) payloadById.set(idea.id, idea);
         for (const idea of data.running) payloadById.set(idea.id, idea); // the elsewhere card's trail repaints from here
         if (data.current) payloadById.set(data.current.id, data.current);
     }
@@ -1159,10 +1205,10 @@
         else paintLanes(cut, data, scrollMode);
     }
 
-    /** @param {TrackCut} cut @param {{ running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[] }} data */
+    /** @param {TrackCut} cut @param {{ running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[], blocked: FixtureIdea[] }} data */
     function isEmptyQueue(cut, data) {
         // a foreign live seat or held idea counts: a queue with work off the track is never empty
-        const lanes = [cut.upcoming, cut.held, data.paused, data.done, elsewhereOf(data)];
+        const lanes = [cut.upcoming, cut.held, data.paused, data.done, data.blocked, elsewhereOf(data)];
         return cut.current === undefined && lanes.every(lane => lane.length === 0);
     }
 
@@ -1178,8 +1224,9 @@
         for (const card of Object.values(cards)) delete card.dataset.moved;
     }
 
-    /** @param {TrackCut} cut @param {{ ideas: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[] }} data @param {TrackScrollMode} scrollMode */
+    /** @param {TrackCut} cut @param {{ ideas: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[], blocked: FixtureIdea[] }} data @param {TrackScrollMode} scrollMode */
     function paintHosts(cut, data, scrollMode) {
+        paintBlocked(data);
         paintQueue(cut, data, scrollMode);
         paintElsewhere(elsewhereOf(data));
         paintDone(data);
@@ -1187,7 +1234,7 @@
         paintHeld(cut.held);
     }
 
-    /** @param {TrackCut} cut @param {{ ideas: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[] }} data @param {TrackScrollMode} scrollMode */
+    /** @param {TrackCut} cut @param {{ ideas: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, done: FixtureIdea[], paused: FixtureIdea[], blocked: FixtureIdea[] }} data @param {TrackScrollMode} scrollMode */
     function paintLanes(cut, data, scrollMode) {
         assertTrackScrollMode(scrollMode);
         ensureSkeleton();
@@ -1376,9 +1423,50 @@
         return window.setTimeout(revealSeatOnResize, RESIZE_REVEAL_DEBOUNCE_MS);
     }
 
+    /** @param {FixtureIdea | undefined} idea */
+    function openDecision(idea) {
+        if (!idea) return;
+        promptKit.open({ instance: idea.instance_id, idea: idea, onDecided: () => refresh(TRACK_SCROLL.preserve) });
+    }
+
+    /** @param {Element} target @returns {boolean} */
+    function decisionClick(target) {
+        return decideButtonClick(target) || blockedCardClick(target);
+    }
+
+    /** @param {Element} target @returns {boolean} */
+    function decideButtonClick(target) {
+        const decideBtn = target.closest('.idea-decide-btn');
+        if (!(decideBtn instanceof HTMLButtonElement)) return false;
+        if (decideBtn.dataset.id === undefined) throw new Error('ideas: Decide button carries no data-id — stateBtnHtml sets it once');
+        const idea = payloadById.get(decideBtn.dataset.id);
+        if (idea) openDecision(idea); else openById(decideBtn);
+        return true;
+    }
+
+    /** @param {Element} target @returns {boolean} */
+    function blockedCardClick(target) {
+        const card = target.closest('.idea-card');
+        if (!(card instanceof HTMLElement) || card.dataset.lane !== 'blocked' || !card.dataset.ideaId) return false;
+        if (target.closest('button, a, input, textarea, select')) return false;
+        const idea = payloadById.get(card.dataset.ideaId);
+        if (!idea) return false;
+        openDecision(idea);
+        return true;
+    }
+
+    /** @param {HTMLButtonElement} btn */
+    function openById(btn) {
+        if (btn.dataset.instance === undefined || btn.dataset.id === undefined) {
+            throw new Error('ideas: Decide button carries no data-instance / data-id — stateBtnHtml sets both');
+        }
+        promptKit.open({ instance: btn.dataset.instance, ideaId: btn.dataset.id });
+    }
+
     /** @param {MouseEvent} e */
     function handleListClick(e) {
         if (!(e.target instanceof Element)) return;
+        if (decisionClick(e.target)) return;
         const stateBtn = e.target.closest(LEVER_SELECTOR);
         if (stateBtn instanceof HTMLButtonElement) { toggleIdeaState(stateBtn); return; }
         const btn = e.target.closest(TRAIL_TOGGLE_SELECTOR);
@@ -1415,7 +1503,7 @@
      * @property {number} [last_executed_at]
      * @property {number} [done_at]
      * @property {number} steps
-     * @property {{ id: string, task: string, result?: 'ok'|'failed', output?: string }[]} [mini_subtasks]
+     * @property {{ id: string, task: string, result?: 'ok'|'failed'|'blocked', output?: string, feedback?: string }[]} [mini_subtasks]
      * @property {string} [claimed_by]
      * @property {boolean} [live]
      * @property {boolean} [held]
@@ -1425,7 +1513,7 @@
     const MY_CLAIM = 'this-machine';
     const CLAIMED_AT_MS = 1700000000000;
 
-    /** @returns {{ ideas: FixtureIdea[], paused: FixtureIdea[], done: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, machine: { id: string, name: string }, engine_paused: boolean, project_pauses: Record<string, boolean> }} */
+    /** @returns {{ ideas: FixtureIdea[], paused: FixtureIdea[], done: FixtureIdea[], blocked: FixtureIdea[], running: FixtureIdea[], current?: FixtureIdea, machine: { id: string, name: string }, engine_paused: boolean, project_pauses: Record<string, boolean> }} */
     function sanityFixture() {
         /** @type {{ id: string, task: string, result?: 'ok'|'failed' }[]} */
         const dozen = Array.from({ length: 12 }, (_, i) => ({
@@ -1442,11 +1530,20 @@
             paused: [{ id: 'p', text: 'park', workflow_id: 'w', created_at: 50, state: 'paused', instance_id: '/proj/x',
                        steps: 2, mini_subtasks: [{ id: 'p1', task: 'paused one' }, { id: 'p2', task: 'paused two' }] }],
             done: [],
+            blocked: [],
             running: [],
             machine: { id: MY_CLAIM, name: 'box' },
             engine_paused: false,
             project_pauses: {}
         };
+    }
+
+    function sanityBlockedFixture() {
+        const f = sanityFixture();
+        f.blocked = [{ id: 'bl', text: 'needs a call', workflow_id: 'w', created_at: 40, last_executed_at: 600, instance_id: '/proj/x', state: 'blocked', steps: 2,
+            mini_subtasks: [{ id: 'bl0', task: 'earlier pick', result: 'blocked', output: 'old note', feedback: 'blue' },
+                            { id: 'bl1', task: 'pick one', result: 'blocked', output: 'which one?' }] }];
+        return f;
     }
 
     function sanityFinishingFixture() {
@@ -2673,6 +2770,49 @@
         console.log('OK: checkStateButtons');
     }
 
+    function checkBlockedPaint() {
+        withPaintedQueue(sanityBlockedFixture(), list => {
+            assertBlockedShelf(list);
+            assertBlockedCard(list);
+            assertBlockedTrailToggle(list);
+        });
+        console.log('OK: checkBlockedPaint');
+    }
+
+    /** @param {HTMLElement} list */
+    function assertBlockedShelf(list) {
+        const shelf = need(list.querySelector('.idea-blocked-divider'), 'blocked shelf');
+        const track = need(list.querySelector('.idea-track'), 'track');
+        console.assert(list.firstElementChild === shelf && !shelf.hidden, 'blocked: shelf opens the stage, before the track');
+        console.assert(Boolean(track.compareDocumentPosition(shelf) & Node.DOCUMENT_POSITION_PRECEDING), 'blocked: shelf precedes the track');
+        console.assert(need(shelf.querySelector('.idea-lane-caption'), 'blocked caption').textContent === '── needs your decision (1) ──',
+            'blocked: caption names the count');
+    }
+
+    /** @param {HTMLElement} list */
+    function assertBlockedCard(list) {
+        const card = need(list.querySelector('.idea-decision-track .idea-card--blocked'), 'blocked card');
+        console.assert(need(card.querySelector('.idea-slot-badge--blocked'), 'blocked badge').textContent.includes('? DECISION NEEDED'),
+            'blocked: card wears the decision badge');
+        console.assert(needText(card.querySelector('.idea-step-outcome'), 'blocked strip outcome').includes('which one?'),
+            'blocked: strip shows the last step output');
+        const decide = need(card.querySelector('.idea-decide-btn'), 'blocked Decide');
+        console.assert(decide.getAttribute('data-tone') === 'accent' && !decide.hasAttribute('data-size'),
+            'blocked: Decide is the primary (accent, md) action');
+        console.assert(!card.querySelector('.idea-lever-btn'), 'blocked: no pause/resume lever');
+    }
+
+    /** @param {HTMLElement} list */
+    function assertBlockedTrailToggle(list) {
+        const card = need(list.querySelector('.idea-decision-track [data-idea-id="bl"]'), 'blocked card for trail');
+        const toggle = needButton(card.querySelector('.idea-steps-toggle'), 'blocked trail toggle');
+        toggleTrail(toggle);
+        console.assert(!need(card.querySelector('.idea-trail'), 'blocked trail').hidden, 'blocked: trail toggle opens history, not the popup');
+        console.assert(needText(card.querySelector('.idea-trail'), 'blocked trail').includes('USER FEEDBACK: blue'),
+            'blocked: trail renders the earlier answer');
+        expandedIdeas.delete('bl');
+    }
+
     // MARK: the finishing pose — a pause issued mid-step: the parked card names the machine still on its step and promises the refusal
     /** --finishing-ink as the browser computes it: amber-800 on paper, amber-500 in the dark room (ideas.css) */
     const FINISHING_INK = 'rgb(146, 64, 14)';
@@ -3563,7 +3703,8 @@
         paused: () => paintedCard({ ...sanityFixture().paused[0], id: 'face-paused' }, 'paused'),
         done: () => paintedCard({ ...sanityDoneFixture().done[0], id: 'face-done' }, 'done'),
         held: () => paintedCard({ ...sanityFixture().ideas[0], id: 'face-held' }, 'held'),
-        rot: () => paintedCard({ ...sanityFixture().ideas[1], id: 'face-rot' }, 'rot')
+        rot: () => paintedCard({ ...sanityFixture().ideas[1], id: 'face-rot' }, 'rot'),
+        blocked: () => paintedCard({ ...sanityBlockedFixture().blocked[0], id: 'face-blocked' }, 'blocked')
     };
 
     /** @param {LaneSpec} spec @returns {string} */
@@ -4895,7 +5036,7 @@
         checkTrackReveal, checkResizeReveal,
         checkQueuePaint, checkCardPaint, checkBeaconOnCurrentEntry, checkRunningPaint, checkElsewherePaint, checkStateButtons,
         checkFinishingPaint, checkFinishingResumeRefusal,
-        checkHeldPaint, checkDonePaint,
+        checkHeldPaint, checkBlockedPaint, checkDonePaint,
         checkTrail, checkTrailCut, checkTrailBorn, checkSettledLanes, checkSingleStepLedger, checkSubtaskEscaping,
         checkStillPoll, checkDrawerSurvivesPoll, checkPruneOpen, checkToggleRepaint,
         checkStillShelves, checkShelfExit, checkOneCardPerIdea, checkSettleAnimation, checkPoseOnce, checkFocusKept,

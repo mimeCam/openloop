@@ -90,8 +90,8 @@ private func fixtureOwner(for state: IdeaState) -> String? {
     switch state {
     case .paused: return leverMachineId
     case .idle: return nil
-    case .running, .done:
-        assertionFailure("the lever's matrix holds only paused and idle — running and done are the executor's alone")
+    case .running, .done, .blocked:
+        assertionFailure("the lever's matrix holds only paused and idle — running, done and blocked are the executor's alone")
         return nil
     }
 }

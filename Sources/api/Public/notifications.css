@@ -286,6 +286,9 @@ mark.hl {
 .notif-status { font-weight: 500; }
 .notif-status.ok { color: var(--accent-green); }
 .notif-status.fail { color: var(--accent-red); }
+.notif-status--decision { color: var(--accent-amber); }
+.notif-icon.decision { color: var(--accent-amber); }
+.notif.notif--decision { border-left: 3px solid var(--accent-amber); background: linear-gradient(90deg, rgba(245, 158, 11, 0.07), var(--cell-surface) 40%); }
 .notif-meta {
     display: flex;
     flex-wrap: wrap;

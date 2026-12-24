@@ -80,6 +80,8 @@
     /** @typedef {{ resolve: Function, tapAssign: Function, segments: Function, runLadderSanityChecks: Function }} LadderKit */
     const ladder = /** @type {Window & { OpenLoopLadder: LadderKit }} */ (/** @type {unknown} */ (window)).OpenLoopLadder;
     if (!ladder) throw new Error('graph: ladder.js failed to load — the resolver twin is required wiring, not an optional skin');
+    const slopLegend = /** @type {Window & { OpenLoopSlopLegend: { html: (prose: boolean) => string, hasProse: (markup: string) => boolean, bind: (scope: ParentNode) => void, reset: () => void, runSanityChecks: () => void } }} */ (/** @type {unknown} */ (window)).OpenLoopSlopLegend;
+    if (!slopLegend) throw new Error('graph: slop-legend.js failed to load — the Slop Sans note is required wiring, not an optional skin');
     const chipTitle = `Auto-refresh every ${POLL_SECONDS}s`;
     const chipFailTitle = `Couldn't refresh — retrying every ${POLL_SECONDS}s`;
     const CHIP_WARN_AT_SECONDS = 2;
@@ -2084,6 +2086,7 @@
 
     function bindThreadMessages(el) {
         if (!el) return;
+        slopLegend.bind(el);
         bindSummaryEdit(el);
         bindRunDelete(el);
         bindRunSplit(el);
@@ -2126,7 +2129,9 @@
 
     // The rows plus the shared module's end-of-thread pill — it decides when the pill shows.
     function threadRowsHtml(thread) {
-        return thread.map(l => threadEntryHtml(l, thread)).join('') + OpenLoopSqueeze.tailHtml(thread);
+        console.assert(Array.isArray(thread), 'threadRowsHtml: a thread is an array');
+        const rows = thread.map(l => threadEntryHtml(l, thread)).join('');
+        return `${slopLegend.html(slopLegend.hasProse(rows))}${rows}${OpenLoopSqueeze.tailHtml(thread)}`;
     }
 
     // The thread reads as a chat, not a report: no RESULT/SUMMARY headings, the bubbles speak (state labels stay).
@@ -2232,7 +2237,7 @@
     function summarySectionInner(l, thread) {
         const summaryLines = hasScriptBlocks(l) ? THREAD_SUMMARY_WITH_BLOCKS_LINES : THREAD_SUMMARY_LINES;
         const body = l.summary
-            ? OpenLoopBubble.bubbleHtml('summary', l.summary, null, summaryLines)
+            ? OpenLoopBubble.bubbleHtml('summary', l.summary, 'slop-prose', summaryLines)
             : '<div class="summary-missing">No summary yet — write one to allow follow-ups.</div>';
         const editing = OpenLoopSqueeze.held(l, thread); // the merge rewrites this summary — hands off
         const actions = editing ? '' :
@@ -2264,8 +2269,7 @@
     function auditSection(l) {
         const band = auditBand(l);
         if (band !== 'warn' && band !== 'bad') return '';
-        return `<div class="audit-section"><div class="detail-section-label audit ${band}">ANALYSIS</div>` +
-            OpenLoopBubble.bubbleHtml(band === 'bad' ? 'output error' : 'output', l.audit) + `</div>`;
+        return `<div class="audit-section"><div class="detail-section-label audit ${band}">ANALYSIS</div>${OpenLoopBubble.bubbleHtml(band === 'bad' ? 'output error' : 'output', l.audit, 'slop-prose')}</div>`;
     }
 
     function runSummaryEditHtml(l) {
@@ -3088,7 +3092,7 @@
         checkFmtDur, checkChainPath, checkClampPanelWidth,
         checkRenderBubbleTruncation, checkAddRootPinned, checkRunLogHtml,
         checkRunLogEmpty, checkRunLogTip, checkListDelete, checkRunsSectionButtons,
-        checkRunDisabledAttr, checkRunViewHtml, checkThreadFoldDepths,
+        checkRunDisabledAttr, checkRunViewHtml, checkThreadFoldDepths, checkThreadSlopProse,
         checkThreadDelete, checkThreadSplit, checkSqueezeToggleSeat,
         checkSqueezeOneLinePose, checkSqueezeModeFooter, checkSqueezeSqueezingLabel,
         checkSqueezeStaleMarker, checkSqueezeBlocking, checkSqueezeWaitingLock,
@@ -3119,6 +3123,7 @@
         OpenLoopPanel.runPanelSanityChecks();
         OpenLoopBubble.runBubbleSanityChecks();
         OpenLoopBlocks.runBlocksSanityChecks();
+        slopLegend.runSanityChecks();
         ladder.runLadderSanityChecks(); // the resolver twin under the same gate
     }
 
@@ -3354,6 +3359,32 @@
             'foldDepths: parsed blocks minimise the summary to one line');
         console.assert(withBlocks.includes('summary-edit-btn'), 'foldDepths: blocks minimise the summary, never its Edit');
         console.log('OK: thread fold depths (result 2 · summary 5, or 1 with blocks · no headings)');
+    }
+
+    function checkThreadSlopProse() {
+        const SLOP_PROSE_SEATS_PER_TURN = 2;
+        const audit = 'beyond scope: '.repeat(8);
+        console.assert(audit.length > AUDIT_WARN_CHARS && audit.length <= AUDIT_BAD_CHARS, 'slopProse: fixture audit must land in the warn band');
+        const html = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o', summary: 's', audit }, []);
+        console.assert(html.split('slop-prose').length - 1 === SLOP_PROSE_SEATS_PER_TURN,
+            'slopProse: exactly the summary and the analysis wear it (prompt + result stay Inter)');
+        console.assert(html.includes('class="wl-bubble-text slop-prose"'),
+            'slopProse: the summary and analysis text elements carry the marker');
+        console.assert(!summarySection({ id: 'n1', summary: 's', status: 'success' }).includes('slop-prose'),
+            'slopProse: the node view summary is out of scope — chat threads only');
+        checkThreadSlopLegend();
+        console.log('OK: thread Slop Sans (summary + analysis only)');
+    }
+
+    function checkThreadSlopLegend() {
+        const plain = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o' };
+        console.assert(!threadRowsHtml([plain]).includes('slop-legend'), 'slopLegend: a prose-less thread shows no legend');
+        console.assert(!threadRowsHtml([{ ...plain, prompt: 'slop-prose' }]).includes('slop-legend'),
+            'slopLegend: the bare word in prompt text is not a class — no legend');
+        slopLegend.reset();
+        console.assert(threadRowsHtml([{ ...plain, summary: 's' }]).includes('slop-legend'),
+            'slopLegend: a Slop-bearing thread leads with the legend');
+        slopLegend.reset();
     }
 
     // per-turn delete pins: a quiet kit bin in every row's meta, disabled in flight, copy cross-pinned with workflow-log.js
@@ -5682,6 +5713,7 @@
         OpenLoopBlocks.init({
             post: id => fetchJson(`/api/instances/${encodeURIComponent(instanceParam)}/blocks/${encodeURIComponent(id)}/run`, { method: 'POST' }),
             refresh: async () => { if (selectedId) { logsJson = ''; await loadLogs(selectedId); } },
+            slopProse: true,
         });
         bindCanvasDismiss();
         // Panel physics (clamp, drag, mobile sheet) live in panel.js,

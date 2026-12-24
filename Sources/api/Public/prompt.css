@@ -1,0 +1,35 @@
+.prompt-overlay { position: fixed; inset: 0; z-index: 500; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.45); padding: 16px; box-sizing: border-box; }
+.prompt-card { width: min(440px, 100vw - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; background: #fff; color: #1a1a2e; border: 1px solid rgba(0, 0, 0, 0.1); border-radius: 12px; padding: 18px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25); --field-surface: #f1f5f9; --field-border: rgba(0, 0, 0, 0.1); --field-border-hover: rgba(0, 0, 0, 0.18); --field-ink: #1a1a2e; --field-placeholder-ink: #6e6e8a; --field-accent: #6a4de8; }
+.prompt-overlay[data-room="dark"] .prompt-card { background: #16181f; color: #f0f0f5; border-color: rgba(255, 255, 255, 0.12); --field-surface: rgba(255, 255, 255, 0.04); --field-border: rgba(255, 255, 255, 0.1); --field-border-hover: rgba(255, 255, 255, 0.18); --field-ink: #f0f0f5; --field-placeholder-ink: #8e8ea0; --field-accent: #34c759; }
+.prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.prompt-title { font-size: 15px; font-weight: 700; margin: 0; }
+.prompt-project { font-family: var(--font-mono, monospace); font-size: 11px; color: #6e6e8a; }
+.prompt-overlay[data-room="dark"] .prompt-project { color: #8e8ea0; }
+.prompt-idea { font-size: 13px; line-height: 1.5; color: #4a4a68; white-space: pre-wrap; overflow-wrap: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.prompt-overlay[data-room="dark"] .prompt-idea { color: #c9c9d6; }
+.prompt-label { font-family: var(--font-mono, monospace); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #6e6e8a; }
+.prompt-overlay[data-room="dark"] .prompt-label { color: #8e8ea0; }
+.prompt-task { font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word; }
+.prompt-output { font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word; background: rgba(0, 0, 0, 0.04); border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 8px; padding: 10px 12px; }
+.prompt-overlay[data-room="dark"] .prompt-output { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.08); }
+.prompt-answer-label { font-size: 13px; font-weight: 700; }
+.prompt-helper { font-size: 12px; line-height: 1.5; color: #6e6e8a; margin: 0; }
+.prompt-overlay[data-room="dark"] .prompt-helper { color: #8e8ea0; }
+.prompt-textarea { width: 100%; min-height: 96px; resize: vertical; box-sizing: border-box; }
+.prompt-textarea:focus { overflow-y: auto; }
+.prompt-actions { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+.prompt-error { color: #d70015; font-size: 12px; line-height: 1.5; }
+.prompt-overlay[data-room="dark"] .prompt-error { color: #ff6961; }
+.prompt-hint { font-size: 11px; color: #6e6e8a; }
+.prompt-overlay[data-room="dark"] .prompt-hint { color: #8e8ea0; }
+.prompt-loading { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.prompt-loading-caption { font-size: 12px; color: #8e8ea0; }
+.prompt-spinner { width: 32px; height: 32px; border-radius: 50%; border: 3px solid rgba(0, 0, 0, 0.15); border-top-color: #6a4de8; animation: prompt-spin 0.8s linear infinite; }
+.prompt-overlay[data-room="dark"] .prompt-spinner { border-color: rgba(255, 255, 255, 0.15); border-top-color: #34c759; }
+@keyframes prompt-spin { to { transform: rotate(360deg); } }
+.prompt-saved { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.prompt-check { font-size: 40px; color: #16a34a; animation: prompt-pop 0.35s ease; }
+@keyframes prompt-pop { from { transform: scale(0.5); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.prompt-saved-line { font-size: 13px; line-height: 1.5; margin: 0; }
+.prompt-close { flex: none; }
+@media (prefers-reduced-motion: reduce) { .prompt-spinner { animation-duration: 2s; } .prompt-check { animation: none; } }

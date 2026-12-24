@@ -81,6 +81,7 @@ public enum IdeaState: String, Codable, Sendable {
     case running
     case paused
     case done
+    case blocked
 }
 
 /// The pre-`idle` vocabulary value for a rotating idea — still read, never written again.
@@ -104,7 +105,7 @@ public extension IdeaState {
         switch self {
         case .running: return true
         case .paused: return hasOwner
-        case .idle, .done: return false
+        case .idle, .done, .blocked: return false
         }
     }
 }
@@ -113,6 +114,7 @@ public extension IdeaState {
 public enum MiniSubtaskResult: String, Codable, Sendable {
     case ok
     case failed
+    case blocked
 }
 
 public extension MiniSubtaskResult {
@@ -135,15 +137,17 @@ public struct MiniSubtask: Codable, Equatable, Sendable {
     public let task: String
     public var result: MiniSubtaskResult?
     public var output: String?
+    public var feedback: String?
 
-    public init(id: String, task: String, result: MiniSubtaskResult? = nil, output: String? = nil) {
+    public init(id: String, task: String, result: MiniSubtaskResult? = nil, output: String? = nil, feedback: String? = nil) {
         self.id = id
         self.task = task
         self.result = result
         self.output = output
+        self.feedback = feedback
     }
 
-    private enum CodingKeys: String, CodingKey { case id, task, result, output }
+    private enum CodingKeys: String, CodingKey { case id, task, result, output, feedback }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -151,6 +155,8 @@ public struct MiniSubtask: Codable, Equatable, Sendable {
         task = try c.decode(String.self, forKey: .task)
         result = try MiniSubtaskResult.fromDisk(try c.decodeIfPresent(String.self, forKey: .result))
         output = try c.decodeIfPresent(String.self, forKey: .output)
+        feedback = try c.decodeIfPresent(String.self, forKey: .feedback)
+        assert(feedback == nil || result == .blocked, "feedback is an answer to a .blocked step only")
     }
 }
 
@@ -199,6 +205,7 @@ public struct Idea: Codable, Equatable, Sendable {
         miniSubtasks = try c.decodeIfPresent([MiniSubtask].self, forKey: .miniSubtasks) ?? []
         claimedBy = try c.decodeIfPresent(String.self, forKey: .claimedBy).flatMap { $0.isEmpty ? nil : $0 }
         assert(ownerIsLegal, "Idea.ownerIsLegal is false — `state` and `claimed_by` disagree (see the predicate; the rule is not restated here)")
+        assert(blockedInvariantHolds, "Idea.blockedInvariantHolds is false — `blocked` must sit exactly on an unanswered `.blocked` last step, with no earlier unanswered `.blocked` step")
     }
 }
 
@@ -216,13 +223,20 @@ public extension Idea {
         return state.holdsStep(hasOwner: carriesOwner)
     }
 
-    /// Exhaustive on purpose: a new IdeaState cannot inherit the owner rule silently. Running REQUIRES a holder, paused leaves it optional, idle/done forbid one.
+    /// Exhaustive on purpose: a new IdeaState cannot inherit the owner rule silently. Running REQUIRES a holder, paused leaves it optional, idle/done/blocked forbid one.
     var ownerIsLegal: Bool {
         switch state {
         case .running: return carriesOwner
         case .paused: return true
-        case .idle, .done: return !carriesOwner
+        case .idle, .done, .blocked: return !carriesOwner
         }
+    }
+
+    var blockedInvariantHolds: Bool {
+        guard let last = miniSubtasks.last else { return state != .blocked }
+        let lastUnansweredBlocked = last.result == .blocked && last.feedback == nil
+        guard (state == .blocked) == lastUnansweredBlocked else { return false }
+        return !miniSubtasks.dropLast().contains { $0.result == .blocked && $0.feedback == nil }
     }
 }
 
@@ -245,8 +259,8 @@ private func leverOwner(for state: IdeaState, on idea: Idea) -> String? {
     switch state {
     case .paused: return idea.claimedBy
     case .idle: return nil
-    case .running, .done:
-        assertionFailure("the lever writes only paused or idle — running and done are the executor's alone")
+    case .running, .done, .blocked:
+        assertionFailure("the lever writes only paused or idle — running, done and blocked are the executor's alone")
         return nil
     }
 }

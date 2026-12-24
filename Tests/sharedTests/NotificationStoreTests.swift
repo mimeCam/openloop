@@ -351,6 +351,28 @@ final class NotificationStoreTests: XCTestCase {
         XCTAssertEqual(unread.map(\.refId), [ideaMarkerKey(id: "retired", endedAt: 300)])
     }
 
+    func testBlockedIdeaIsANotificationKeyedOnLastStepAndAlwaysUnread() async throws {
+        let dir = FilePath(instanceDir).appending(".openloop/ideas")
+        try FileManager.default.createDirectory(atPath: dir.string, withIntermediateDirectories: true)
+        try await FileLoader.saveIdea(
+            Idea(text: "pick a colour", workflowId: "wf", createdAt: 1, state: .blocked, lastExecutedAt: 100,
+                 miniSubtasks: [MiniSubtask(id: "step-9", task: "choose", result: .blocked, output: "which one?")]),
+            at: dir.appending("blocked.\(json)"))
+        try await FileLoader.saveIdea(
+            Idea(text: "idle one", workflowId: "wf", createdAt: 1, state: .idle),
+            at: dir.appending("idle.\(json)"))
+        let items = try await Notifications.list(at: instanceDir).filter { $0.kind == "idea_blocked" }
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items.first?.refId, "step-9", "refId is the last micro-task id — a re-block is a new notification")
+        XCTAssertEqual(items.first?.prompt, "pick a colour")
+        XCTAssertEqual(items.first?.endedAt ?? 0, 100, accuracy: 0.001)
+        XCTAssertFalse(items.first?.read ?? true)
+        try await Notifications.markAllRead(at: instanceDir)
+        let after = try await Notifications.list(at: instanceDir).filter { $0.kind == "idea_blocked" }
+        XCTAssertEqual(after.count, 1)
+        XCTAssertFalse(after.first?.read ?? true, "mark-all never marks a blocked idea read")
+    }
+
     /// A project can hold a finished idea and no logs.db at all — the ack provisions the markers' home
     /// instead of silently no-opping (a pill that never clears).
     func testAckWithoutDbProvisionsIt() async throws {

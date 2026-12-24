@@ -219,6 +219,27 @@ final class IdeaCodableTests: XCTestCase {
         XCTAssertTrue(Idea(text: "t", workflowId: "w", createdAt: 1, state: .paused, claimedBy: "m").ownerIsLegal, "finishing is legal")
         XCTAssertFalse(Idea(text: "t", workflowId: "w", createdAt: 1, state: .idle, claimedBy: "m").ownerIsLegal, "idle names nobody")
         XCTAssertFalse(Idea(text: "t", workflowId: "w", createdAt: 1, state: .done, doneAt: 1, claimedBy: "m").ownerIsLegal, "done names nobody")
+        XCTAssertFalse(Idea(text: "t", workflowId: "w", createdAt: 1, state: .blocked, claimedBy: "m").ownerIsLegal, "blocked names nobody")
+    }
+
+    func testBlockedRoundTripWithFeedbackOmittedWhenNil() async throws {
+        let blocked = Idea(text: "t", workflowId: "w", createdAt: 1, state: .blocked, lastExecutedAt: 2,
+                           miniSubtasks: [MiniSubtask(id: "s1", task: "pick a colour", result: .blocked, output: "which one?")])
+        XCTAssertTrue(blocked.blockedInvariantHolds)
+        let fp = FilePath(tmp).appending("blocked.\(json)")
+        try await FileLoader.saveIdea(blocked, at: fp)
+        let raw = try String(contentsOfFile: fp.string, encoding: .utf8)
+        XCTAssertTrue(raw.contains("\"blocked\"") && !raw.contains("\"feedback\""), "nil feedback is absent, never null — raw: \(raw)")
+        let back = try await FileLoader.loadIdeaAtPath(fp)
+        XCTAssertEqual(back.state, .blocked)
+        XCTAssertEqual(back.miniSubtasks, blocked.miniSubtasks)
+        let answered = Idea(text: "t", workflowId: "w", createdAt: 1, state: .idle, lastExecutedAt: 2,
+                            miniSubtasks: [MiniSubtask(id: "s1", task: "pick a colour", result: .blocked, output: "which one?", feedback: "blue")])
+        XCTAssertTrue(answered.blockedInvariantHolds, "an answered blocked step rides idle")
+        let fp2 = FilePath(tmp).appending("answered.\(json)")
+        try await FileLoader.saveIdea(answered, at: fp2)
+        let back2 = try await FileLoader.loadIdeaAtPath(fp2)
+        XCTAssertEqual(back2.miniSubtasks.first?.feedback, "blue")
     }
 
     func testRunningAndOwnedPausedHoldAnActiveStepWhilePlainPausedIdleAndDoneNeverDo() {
@@ -228,6 +249,7 @@ final class IdeaCodableTests: XCTestCase {
         XCTAssertFalse(IdeaState.paused.holdsStep(hasOwner: false), "plain parked paused holds no step — avoids isMine(nil) freeze")
         XCTAssertFalse(IdeaState.idle.holdsStep(hasOwner: true) || IdeaState.idle.holdsStep(hasOwner: false), "idle never holds a step")
         XCTAssertFalse(IdeaState.done.holdsStep(hasOwner: true) || IdeaState.done.holdsStep(hasOwner: false), "done never holds a step")
+        XCTAssertFalse(IdeaState.blocked.holdsStep(hasOwner: true) || IdeaState.blocked.holdsStep(hasOwner: false), "blocked never holds a machine slot")
     }
 
     func testIdeaHoldsStepDelegatesToStateAndOwnerPresence() {

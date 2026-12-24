@@ -44,6 +44,8 @@
      *     FACE_PROPS: string[] }} SanityKit */
     const sanityKit = /** @type {Window & { OpenLoopSanity: SanityKit }} */ (/** @type {unknown} */ (window)).OpenLoopSanity;
     if (!sanityKit) throw new Error('workflow-log: sanity.js failed to load — the mirror is required wiring, not an optional skin');
+    const slopLegend = /** @type {Window & { OpenLoopSlopLegend: { html: (prose: boolean) => string, hasProse: (markup: string) => boolean, bind: (scope: ParentNode) => void, reset: () => void, runSanityChecks: () => void } }} */ (/** @type {unknown} */ (window)).OpenLoopSlopLegend;
+    if (!slopLegend) throw new Error('workflow-log: slop-legend.js failed to load — the Slop Sans note is required wiring, not an optional skin');
 
     // ── Follow-up thread state (the panel's second, exclusive mode) ─────────
     let instanceParam     = null;   // set in init, threads POST against it
@@ -84,6 +86,7 @@
         OpenLoopBlocks.init({
             post: id => threadFetchJson(`/api/instances/${encodeURIComponent(instanceParam)}/blocks/${encodeURIComponent(id)}/run`, { method: 'POST' }),
             refresh: async () => { threadJson = ''; await loadThread(false); },
+            slopProse: true,
         });
         // Width and webfont arrival change how many lines a text paints —
         // re-gate the panel once geometry settles (never mid-drag).
@@ -742,7 +745,7 @@
     function rowsHtml(rows) {
         console.assert(Array.isArray(rows), 'rowsHtml: rows must be an Array');
         const body = rows.length ? rows.map(l => threadEntryHtml(l, rows)).join('') : EMPTY_THREAD_HTML;
-        return `${body}${OpenLoopSqueeze.tailHtml(rows)}`;
+        return `${slopLegend.html(slopLegend.hasProse(body))}${body}${OpenLoopSqueeze.tailHtml(rows)}`;
     }
 
     function settleThreadRows(el, snap, reading) {
@@ -756,6 +759,7 @@
 
     function bindThreadRows(el) {
         console.assert(el instanceof Element, 'bindThreadRows: el must be an Element');
+        slopLegend.bind(el);
         OpenLoopSqueeze.bindDots(el);
         el.querySelector(SQUEEZE_TAIL_SEL)?.addEventListener('click', toggleSqueezeMode);
         bindThreadSummaryEdit(el);
@@ -873,7 +877,7 @@
     function threadSummaryInner(l, thread) {
         const summaryLines = hasScriptBlocks(l) ? THREAD_SUMMARY_WITH_BLOCKS_LINES : THREAD_SUMMARY_LINES;
         const body = l.summary
-            ? OpenLoopBubble.bubbleHtml('summary', l.summary, null, summaryLines)
+            ? OpenLoopBubble.bubbleHtml('summary', l.summary, 'slop-prose', summaryLines)
             : '<div class="summary-missing">No summary yet — write one to allow follow-ups.</div>';
         const editing = OpenLoopSqueeze.held(l, thread); // the merge rewrites this summary — hands off
         const actions = editing ? '' :
@@ -905,8 +909,7 @@
     function auditSection(l) {
         const band = auditBand(l);
         if (band !== 'warn' && band !== 'bad') return '';
-        return `<div class="audit-section"><div class="detail-section-label audit ${band}">ANALYSIS</div>` +
-            OpenLoopBubble.bubbleHtml(band === 'bad' ? 'output error' : 'output', l.audit) + `</div>`;
+        return `<div class="audit-section"><div class="detail-section-label audit ${band}">ANALYSIS</div>${OpenLoopBubble.bubbleHtml(band === 'bad' ? 'output error' : 'output', l.audit, 'slop-prose')}</div>`;
     }
 
     // Mirrors graph.js's runSummaryEditHtml — same 7-line canvas, same
@@ -1304,7 +1307,7 @@
         checkThreadEditFields, checkThreadDelete, checkKitSeatMarkup,
         checkKitSeatFaces, checkNoPageFaces, checkKitFloor, checkPageDiet, checkPageChrome,
         checkMinimapCollapse, checkSqueezeRenderSupport, checkSqueezeStarter, checkAuditBand,
-        checkThreadFoldDepths, checkDeepLinkBeacon, checkDockStructure, checkSuggestWiring,
+        checkThreadFoldDepths, checkThreadSlopProse, checkDeepLinkBeacon, checkDockStructure, checkSuggestWiring,
         checkSeatsSuite, checkPanelSuite, checkBubbleSuite,
     ];
 
@@ -1346,6 +1349,7 @@
         console.assert(typeof OpenLoopBubble?.runBubbleSanityChecks === 'function', 'door: bubble.js carries its suite');
         OpenLoopBubble.runBubbleSanityChecks();
         OpenLoopBlocks.runBlocksSanityChecks();
+        slopLegend.runSanityChecks();
     }
 
     // the session dock carries the shared hint line — the dropdown itself is pinned by suggest.js's suite
@@ -2170,6 +2174,32 @@
             'foldDepths: parsed blocks minimise the summary to one line');
         console.assert(withBlocks.includes('summary-edit-btn'), 'foldDepths: blocks minimise the summary, never its Edit');
         console.log('OK: thread fold depths (result 2 · summary 5, or 1 with blocks · no headings)');
+    }
+
+    function checkThreadSlopProse() {
+        const SLOP_PROSE_SEATS_PER_TURN = 2;
+        const audit = 'beyond scope: '.repeat(8);
+        console.assert(audit.length > AUDIT_WARN_CHARS && audit.length <= AUDIT_BAD_CHARS, 'slopProse: fixture audit must land in the warn band');
+        const html = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's', audit }, []);
+        console.assert(html.split('slop-prose').length - 1 === SLOP_PROSE_SEATS_PER_TURN,
+            'slopProse: exactly the summary and the analysis wear it (prompt + result stay Inter)');
+        const log = renderDetailBubbles({ success: true, msg: { parents: [], input: 'in', output: 'out' } });
+        console.assert(!log.includes('slop-prose'), 'slopProse: the raw-log detail view stays Inter');
+        const row = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' };
+        console.assert(!OpenLoopSqueeze.entryHtml(row, [row]).includes('slop-prose'), 'slopProse: the squeeze pose stays Inter');
+        checkThreadSlopLegend();
+        console.log('OK: thread Slop Sans (summary + analysis only)');
+    }
+
+    function checkThreadSlopLegend() {
+        const plain = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o' };
+        console.assert(!rowsHtml([plain]).includes('slop-legend'), 'slopLegend: a prose-less thread shows no legend');
+        console.assert(!rowsHtml([{ ...plain, prompt: 'slop-prose' }]).includes('slop-legend'),
+            'slopLegend: the bare word in prompt text is not a class — no legend');
+        slopLegend.reset();
+        console.assert(rowsHtml([{ ...plain, summary: 's' }]).includes('slop-legend'),
+            'slopLegend: a Slop-bearing thread leads with the legend');
+        slopLegend.reset();
     }
 
     // pins the consumption + handoff — the fold half needs a layout engine (jsdom skips, doesn't fake)

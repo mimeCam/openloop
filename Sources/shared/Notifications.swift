@@ -57,7 +57,9 @@ public struct NotificationKindMarker: Sendable, Equatable {
 /// Reads notifications straight out of the per-instance state — no ledger, no poller.
 public enum Notifications {
 
-    public static func list(limit: Int = 100, at instancePath: String) async throws -> [NotificationItem] {
+    public static let listLimit = 100
+
+    public static func list(limit: Int = listLimit, at instancePath: String) async throws -> [NotificationItem] {
         let hasDb = PathIO.isFileExistent(atPath: try LogManager.logsDbPath(at: instancePath))
         var items: [NotificationItem] = []
         if hasDb {
@@ -65,7 +67,9 @@ public enum Notifications {
             items += try rawItems(at: instancePath)
         }
         items += await ideaItems(at: instancePath)
-        items.sort { $0.endedAt > $1.endedAt }
+        let blocked = items.filter { $0.kind == "idea_blocked" }.sorted { $0.endedAt > $1.endedAt }
+        let rest = items.filter { $0.kind != "idea_blocked" }.sorted { $0.endedAt > $1.endedAt }
+        items = blocked + rest
         // No db = nothing was ever marked read here (the markers live in it) — everything reads unread.
         let readSets = hasDb ? try readSets(at: instancePath) : [:]
         for i in items.indices {
@@ -89,7 +93,7 @@ public enum Notifications {
 
     /// "All" means all: the run rows AND the finished shelf, whose markers live nowhere else.
     public static func markAllRead(at instancePath: String) async throws {
-        let retired = await ideaItems(at: instancePath)
+        let retired = await ideaItems(at: instancePath).filter { $0.kind == "idea_done" }
         guard try provisionMarkers(at: instancePath) else { return }
         try LogManager.markAllNotificationsRead(at: instancePath)
         for item in retired {
@@ -123,15 +127,19 @@ public enum Notifications {
     }
 
     private static func ideaItem(file: String, in dir: FilePath) async -> NotificationItem? {
-        guard let idea = await FileLoader.loadIdeaIfReadable(dir.appending(file)), idea.state == .done else {
+        guard let idea = await FileLoader.loadIdeaIfReadable(dir.appending(file)) else { return nil }
+        switch idea.state {
+        case .done:
+            let moment = retirementMoment(of: idea)
+            return ideaNotification(kind: "idea_done", refId: ideaMarkerKey(id: String(file.dropLast(".\(json)".count)), endedAt: moment),
+                                    idea: idea, moment: moment, success: true)
+        case .blocked:
+            guard let last = idea.miniSubtasks.last, last.result == .blocked, last.feedback == nil else { return nil }
+            return ideaNotification(kind: "idea_blocked", refId: last.id, idea: idea,
+                                    moment: idea.lastExecutedAt ?? idea.createdAt, success: false)
+        case .idle, .running, .paused:
             return nil
         }
-        let moment = retirementMoment(of: idea)
-        return NotificationItem(
-            kind: "idea_done", refId: ideaMarkerKey(id: String(file.dropLast(".\(json)".count)), endedAt: moment),
-            workflowId: idea.workflowId, nodeId: nil, prompt: idea.text,
-            success: true, took: nil, endedAt: moment, read: false
-        )
     }
 
     /// The moment a retirement dings: `done_at`, else the last claim, else creation — the ideas page paints this chain.
@@ -153,8 +161,8 @@ public enum Notifications {
     private static func marked(
         _ item: NotificationItem, readSets: [String: Set<String>]
     ) -> NotificationItem {
-        // A kind readSets does not carry is unknown to this build — unread.
-        let read = readSets[item.kind]?.contains(item.refId) ?? false
+        // A blocked idea is answered with feedback, never marked read; a kind readSets does not carry is unknown — unread.
+        let read = item.kind == "idea_blocked" ? false : readSets[item.kind]?.contains(item.refId) ?? false
         return NotificationItem(
             kind: item.kind, refId: item.refId, workflowId: item.workflowId,
             nodeId: item.nodeId, prompt: item.prompt, success: item.success,
@@ -187,6 +195,11 @@ public enum Notifications {
         return latestPerCollapseKey(logs, markers: markers)
             .map { item(for: $0, marker: markers[$0.id]) }
     }
+}
+
+private func ideaNotification(kind: String, refId: String, idea: Idea, moment: Double, success: Bool) -> NotificationItem {
+    NotificationItem(kind: kind, refId: refId, workflowId: idea.workflowId, nodeId: nil,
+                     prompt: idea.text, success: success, took: nil, endedAt: moment, read: false)
 }
 
 /// One id + one retirement moment = one receipt: a re-done idea is a NEW event and must ding again.

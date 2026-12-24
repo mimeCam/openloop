@@ -362,6 +362,9 @@ body.panel-resizing #graph-canvas { transition: none; }
 .wl-bubble-text[data-free-lines="2"].truncated { -webkit-line-clamp: 2; }
 .wl-bubble-text[data-free-lines="5"].truncated { -webkit-line-clamp: 5; }
 .wl-bubble-text[data-free-lines="1"].truncated { -webkit-line-clamp: 1; } /* squeeze pose: one line per turn */
+/* Explicit folded depth (data-clamp-lines) wins over the free-lines-implied depth above —
+   for surfaces whose free threshold and folded depth differ (parsed blocks: free to 10, folded to 3). */
+.wl-bubble-text[data-clamp-lines="3"].truncated { -webkit-line-clamp: 3; }
 .wl-bubble-text.expanded {
     -webkit-line-clamp: unset;
     -webkit-mask-image: none;

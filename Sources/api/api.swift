@@ -192,6 +192,12 @@ private func configure(_ app: Application) async throws {
     instances.grouped(":id", "ideas", ":iid").post("resume") { req async throws in
         try await IdeaHandler().resume(req: req)
     }
+    instances.grouped(":id", "ideas", ":iid").get { req async throws in
+        try await IdeaHandler().getOne(req: req)
+    }
+    instances.grouped(":id", "ideas", ":iid", "feedback").post { req async throws in
+        try await IdeaHandler().feedback(req: req)
+    }
 
     // Persona logs endpoint
     instances.grouped(":id", "logs", "personas").get { req async throws in
@@ -413,21 +419,50 @@ private func identityLogLine(_ buildInfo: BuildInfo.Snapshot) -> Logger.Message 
 
 private let publicDirectoryName = "Public"
 private let homePageFileName = "index.html"
+private let slopSansFileName = "SlopSans.woff2"
+private let slopSansPath = "/\(slopSansFileName)"
+private let slopSansContentType = HTTPMediaType(type: "font", subType: "woff2")
 private let assetCachePolicy = FileMiddleware.CachePolicy.noCache
-private let homePageCacheControl = HTTPHeaders.CacheControl(noCache: true)
+private let noCacheControl = HTTPHeaders.CacheControl(noCache: true)
 
 private func serveFrontend(on app: Application, from publicPath: FilePath) {
+    assert(PathIO.isFileExistent(atPath: slopSansFile(at: publicPath).string), "the Slop Sans font must be bundled beside the other public assets")
+    app.middleware.use(FontAssetMiddleware(publicPath: publicPath))
     app.middleware.use(assetMiddleware(for: publicPath))
     app.get { req async throws in
         let home = publicPath.appending(homePageFileName).string
         let response = try await req.fileio.asyncStreamFile(at: home)
-        response.headers.cacheControl = homePageCacheControl
+        response.headers.cacheControl = noCacheControl
         return response
     }
 }
 
 private func assetMiddleware(for publicPath: FilePath) -> FileMiddleware {
     FileMiddleware(publicDirectory: publicPath.string, defaultFile: nil, cachePolicy: assetCachePolicy)
+}
+
+private func slopSansFile(at publicPath: FilePath) -> FilePath {
+    let font = publicPath.appending(slopSansFileName)
+    assert(font.string.hasPrefix(publicPath.string), "the Slop Sans font must stay inside the public directory")
+    return font
+}
+
+private struct FontAssetMiddleware: AsyncMiddleware {
+    let publicPath: FilePath
+
+    func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
+        guard request.url.path == slopSansPath else {
+            return try await next.respond(to: request)
+        }
+        let font = slopSansFile(at: publicPath)
+        guard PathIO.isFileExistent(atPath: font.string) else {
+            return try await next.respond(to: request)
+        }
+        let response = try await request.fileio.asyncStreamFile(at: font.string)
+        response.headers.contentType = slopSansContentType
+        response.headers.cacheControl = noCacheControl
+        return response
+    }
 }
 
 private func publicDirectory() -> FilePath {
@@ -470,10 +505,12 @@ private func testHomePageSanity() async throws {
     print("OK. ISOLATED_RUN_HOME started.")
     let publicPath = publicDirectory()
     assertHomeExists(at: publicPath)
+    assertSlopSansExists(at: publicPath)
     let app = try await Application.make(.testing)
     serveFrontend(on: app, from: publicPath)
     try await assertHomePageResponse(on: app)
     try await assertMiddlewareDoesNotOwnRoot(publicPath: publicPath)
+    try await assertSlopSansResponse(on: app)
     try await app.asyncShutdown()
     print("OK. ISOLATED_RUN_HOME completed.")
 }
@@ -494,6 +531,33 @@ private func assertBothRevalidate(asset: Response, home: Response) {
 
 private func cacheControlHeader(_ response: Response) -> String {
     String(describing: response.headers.first(name: .cacheControl))
+}
+
+private func assertSlopSansExists(at publicPath: FilePath) {
+    let font = slopSansFile(at: publicPath).string
+    guard PathIO.isFileExistent(atPath: font) else {
+        fatalError("openloop-api: no Slop Sans font at \(font) — re-run ./_build_and_install_local.sh (it copies Sources/api/Public there)")
+    }
+}
+
+private func assertSlopSansResponse(on app: Application) async throws {
+    let font = try await get(slopSansPath, on: app)
+    assert(font.status == .ok, "GET \(slopSansPath) must answer 200, got \(font.status)")
+    assert(font.body.count > 0, "the font body is never empty")
+    assert(font.headers.contentType == slopSansContentType,
+           "the font must answer font/woff2, got \(String(describing: font.headers.contentType))")
+    assert(font.headers.cacheControl?.noCache == true, "the font revalidates like every asset, got \(cacheControlHeader(font))")
+    try await assertSlopSansPassThrough(on: app)
+    print("OK. ISOLATED_RUN_HOME checkpoint 3 (font answers font/woff2, pass-through keeps its own mapping).")
+}
+
+private func assertSlopSansPassThrough(on app: Application) async throws {
+    let css = try await get(revalidationProbeAsset, on: app)
+    assert(css.status == .ok, "GET \(revalidationProbeAsset) must answer 200, got \(css.status)")
+    assert(css.headers.contentType == HTTPMediaType(type: "text", subType: "css"),
+           "pass-through assets keep FileMiddleware's mapping, got \(String(describing: css.headers.contentType))")
+    let missing = try await get("/Nope.woff2", on: app)
+    assert(missing.status == .notFound, "an unknown .woff2 must fall through to 404, got \(missing.status)")
 }
 
 private func assertMiddlewareDoesNotOwnRoot(publicPath: FilePath) async throws {

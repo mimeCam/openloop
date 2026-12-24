@@ -4,6 +4,7 @@
 // The rule is visual, not typographic: ≤ FREE_LINES (10) painted lines where the text lives → shown in full, no chrome; more → folds to CLAMP_LINES (3) + one quiet one-way door, "show more".
 // The line count belongs to the surface, not the string — the same text may be free in the wide panel and folded on a 240px card, and both readings are correct.
 // A surface may claim its own threshold: bubbleHtml's freeLines rides as data-free-lines, and the gate + panel.css's matching clamp rule fold past THAT count.
+// The visible depth when folded is separate: bubbleHtml's clampLines rides as data-clamp-lines and overrides the free-lines-implied clamp, for surfaces whose free threshold and folded depth differ (parsed blocks: free to 10, folded to 3).
 //
 // Render contract (one script turn — no frame of unfolded long text ever paints): build FREE markup with bubbleHtml(), inject it, call gateBubbles() synchronously; the scrollHeight read forces layout BEFORE paint.
 // Both pages' panels are only ever translated off-screen, never display:none — a hidden box measures 0 lines.
@@ -65,11 +66,13 @@
 
     // Markup only, always FREE: no truncated class, the door hidden; `extra` rides the text element for page typography ('result-snippet', 'summary-text') — never a second truncation voice.
     // `freeLines` claims the surface's threshold (data-free-lines) instead of the shared FREE_LINES — lines are a property of the reading; only gateBubbles() may fold, after layout, per surface.
-    function bubbleHtml(cls, text, extra, freeLines) {
+    // `clampLines` claims only the folded pose's visible depth (data-clamp-lines), leaving the threshold alone — omitted, the folded depth follows freeLines (or CLAMP_LINES when neither is claimed).
+    function bubbleHtml(cls, text, extra, freeLines, clampLines) {
         const textCls = extra ? `wl-bubble-text ${extra}` : 'wl-bubble-text';
         const free = freeLines ? ` data-free-lines="${freeLines}"` : '';
+        const clamp = clampLines ? ` data-clamp-lines="${clampLines}"` : '';
         return `<div class="wl-bubble ${cls}">
-            <div class="${textCls}"${free}>${esc(text)}</div>
+            <div class="${textCls}"${free}${clamp}>${esc(text)}</div>
             <button class="wl-expand-btn" hidden aria-expanded="false">show more</button>
             <button class="wl-bubble-copy" type="button" aria-label="Copy block">${copyIcon()}</button>
         </div>`;
@@ -199,16 +202,19 @@
 
     // Expansion memory across the 5s poll re-renders — only OPEN doors are recorded: a FREE text that later grows re-enters in its correct (folded) pose, an OPEN one never relocks (open wins when text grows under an open fold).
     // Key = first 200 chars, so appended growth (streaming) keeps the key.
+    // The kind (parent + text classes) rides with it: a parsed text block
+    // re-states the summary's opening verbatim, so prefix alone names two
+    // bubbles in one row. Occurrence separates true twins of one kind.
     function snapshotExpansion(container) {
         const open = new Map();
         container.querySelectorAll('.wl-bubble-text.expanded')
-            .forEach(t => open.set(expansionKey(t), true));
+            .forEach(t => open.set(indexedKey(container, t), true));
         return open;
     }
 
     function restoreExpansion(container, snap) {
         container.querySelectorAll('.wl-bubble-text').forEach(t => {
-            if (!snap.get(expansionKey(t))) return;
+            if (!snap.get(indexedKey(container, t))) return;
             t.classList.remove('truncated');
             t.classList.add('expanded');
             const btn = doorOf(t);
@@ -216,15 +222,38 @@
         });
     }
 
-    function expansionKey(t) {
-        return t.textContent.slice(0, 200);
+    function bubbleIdentity(t) {
+        const parent = t.parentElement;
+        // Fold state (expanded / truncated) is pose, not identity: the
+        // snapshot reads an open bubble, the restore reads its folded twin.
+        const kind = t.className.split(/\s+/).filter(c => c !== 'expanded' && c !== 'truncated').join(' ');
+        return `${parent ? parent.className : ''}\n${kind}\n${t.textContent.slice(0, 200)}`;
+    }
+
+    function occurrenceOf(scope, t) {
+        const identity = bubbleIdentity(t);
+        let occurrence = 0;
+        for (const candidate of scope.querySelectorAll(BUBBLE_TEXT_SEL)) {
+            if (candidate === t) return occurrence;
+            if (bubbleIdentity(candidate) === identity) occurrence += 1;
+        }
+        return occurrence;
+    }
+
+    function indexedKey(scope, t) {
+        return `${bubbleIdentity(t)}\n#${occurrenceOf(scope, t)}`;
+    }
+
+    function bubbleAt(scope, identity, occurrence) {
+        const matches = [...scope.querySelectorAll(BUBBLE_TEXT_SEL)].filter(t => bubbleIdentity(t) === identity);
+        return matches[occurrence] ?? null;
     }
 
     // MARK: Reading stillness
-    /** @typedef {{ runId: string, key: string, delta: number, rowDelta: number }} ReadingAnchor */
-    /** @typedef {{ runId: string, key: string, offset: number }} ReadingEnd */
+    /** @typedef {{ runId: string, key: string, occurrence: number, delta: number, rowDelta: number }} ReadingAnchor */
+    /** @typedef {{ runId: string, key: string, occurrence: number, offset: number }} ReadingEnd */
     /** @typedef {{ start: ReadingEnd | null, end: ReadingEnd | null }} ReadingRange */
-    /** @typedef {{ runId: string | null, selector: string, key: string | null }} ReadingFocus */
+    /** @typedef {{ runId: string | null, selector: string, key: string | null, occurrence: number }} ReadingFocus */
     /** @typedef {{ body: Element, anchor: ReadingAnchor | null, range: ReadingRange | null, focus: ReadingFocus | null }} ReadingSnap */
 
     /** @param {Element} el @returns {Element} */
@@ -293,7 +322,7 @@
         const row = bubble.closest(RUN_LOG_SEL);
         if (!(row instanceof HTMLElement) || !row.dataset.runId) return null;
         const { top } = body.getBoundingClientRect();
-        return { runId: row.dataset.runId, key: expansionKey(bubble),
+        return { runId: row.dataset.runId, key: bubbleIdentity(bubble), occurrence: occurrenceOf(row, bubble),
             delta: bubble.getBoundingClientRect().top - top, rowDelta: row.getBoundingClientRect().top - top };
     }
 
@@ -318,18 +347,19 @@
         body.scrollTop += Math.round((target.getBoundingClientRect().top - body.getBoundingClientRect().top) - baseline);
     }
 
-    /** @param {ParentNode} row @param {string} key @returns {Element | null} */
-    function bubbleOf(row, key) {
+    /** @param {ParentNode} row @param {string} key @param {number} [occurrence] @returns {Element | null} */
+    function bubbleOf(row, key, occurrence = 0) {
         console.assert(row !== null && typeof row.querySelectorAll === 'function', 'bubbleOf: row must be a ParentNode');
         console.assert(typeof key === 'string', 'bubbleOf: key must be a string');
-        return [...row.querySelectorAll(BUBBLE_TEXT_SEL)].find(t => expansionKey(t) === key) ?? null;
+        console.assert(Number.isInteger(occurrence) && occurrence >= 0, 'bubbleOf: occurrence must be a non-negative integer');
+        return bubbleAt(row, key, occurrence);
     }
 
     /** @param {ParentNode} el @param {ReadingAnchor} anchor @returns {Element | null} */
     function bubbleOfAnchor(el, anchor) {
         console.assert(el !== null && anchor !== null && typeof anchor.runId === 'string', 'bubbleOfAnchor: el and anchor required');
         const row = rowById(el, anchor.runId);
-        return row ? bubbleOf(row, anchor.key) : null;
+        return row ? bubbleOf(row, anchor.key, anchor.occurrence) : null;
     }
 
     /** @param {Element} el @returns {ReadingRange | null} */
@@ -349,7 +379,8 @@
         if (!bubble || !runId || !(text instanceof Text)) return null;
         console.assert(node !== text || offset <= text.length, 'readingEnd: offset exceeds text length');
         const edge = offset > 0 ? text.length : 0;
-        return { runId, key: expansionKey(bubble), offset: node === text ? offset : edge };
+        const row = bubble.closest(RUN_LOG_SEL);
+        return { runId, key: bubbleIdentity(bubble), occurrence: row ? occurrenceOf(row, bubble) : 0, offset: node === text ? offset : edge };
     }
 
     /** @param {ParentNode} el @param {ReadingEnd | null} end @returns {Range | null} */
@@ -357,7 +388,7 @@
         if (!end) return null;
         console.assert(Number.isInteger(end.offset) && end.offset >= 0, 'rangeFromAnchor: offset must be a non-negative integer');
         const row = rowById(el, end.runId);
-        const text = row ? bubbleOf(row, end.key)?.firstChild : null;
+        const text = row ? bubbleOf(row, end.key, end.occurrence)?.firstChild : null;
         if (!(text instanceof Text) || text.length < end.offset) return null;
         return collapsedRange(text, end.offset);
     }
@@ -421,14 +452,17 @@
         const active = document.activeElement;
         if (!active || !el.contains(active) || active.classList.length === 0) return null;
         const selector = [...active.classList].map(c => `.${CSS.escape(c)}`).join('');
-        return { runId: rowKeyOf(active), selector, key: bubbleKeyOf(active) };
+        const text = active.closest(BUBBLE_SEL)?.querySelector(BUBBLE_TEXT_SEL);
+        const row = text?.closest(RUN_LOG_SEL);
+        return { runId: rowKeyOf(active), selector, key: bubbleKeyOf(active),
+            occurrence: text && row ? occurrenceOf(row, text) : 0 };
     }
 
     /** @param {Element} el @returns {string | null} */
     function bubbleKeyOf(el) {
         console.assert(el instanceof Element, 'bubbleKeyOf: el must be an Element');
         const text = el.closest(BUBBLE_SEL)?.querySelector(BUBBLE_TEXT_SEL);
-        return text ? expansionKey(text) : null;
+        return text ? bubbleIdentity(text) : null;
     }
 
     /** @param {ParentNode} el @param {ReadingFocus} saved @returns {HTMLElement | null} */
@@ -437,8 +471,12 @@
         const row = saved.runId ? rowById(el, saved.runId) : el;
         if (!row) return null;
         const hits = [...row.querySelectorAll(saved.selector)].filter(b => bubbleKeyOf(b) === saved.key);
-        const [only] = hits;
-        return hits.length === UNIQUE_FOCUS_MATCH_COUNT && only instanceof HTMLElement ? only : null;
+        if (saved.key === null) {
+            const [only] = hits;
+            return hits.length === UNIQUE_FOCUS_MATCH_COUNT && only instanceof HTMLElement ? only : null;
+        }
+        const target = hits[saved.occurrence ?? 0];
+        return target instanceof HTMLElement ? target : null;
     }
 
     /** @param {ParentNode} el @param {ReadingFocus | null} saved */
@@ -504,8 +542,13 @@
         console.assert(!html.includes('truncated'), "bubbleHtml: markup is FREE — folding is gateBubbles' job, never a char guess");
         console.assert(!html.includes('wl-bubble-label'), 'bubbleHtml: the dead label param stays dead');
         console.assert(!html.includes('data-free-lines'), 'bubbleHtml: no override claimed → no data attribute');
+        console.assert(!html.includes('data-clamp-lines'), 'bubbleHtml: no clamp claim → no data attribute');
         const sized = bubbleHtml('output', 'hi', null, 5);
         console.assert(sized.includes('data-free-lines="5"'), 'bubbleHtml: a surface free-lines claim rides as data');
+        console.assert(!sized.includes('data-clamp-lines'), 'bubbleHtml: a free-lines claim alone leaves the folded depth implied');
+        const decoupled = bubbleHtml('output', 'hi', null, 10, 3);
+        console.assert(decoupled.includes('data-free-lines="10"') && decoupled.includes('data-clamp-lines="3"'),
+            'bubbleHtml: a clamp claim rides beside its free-lines threshold');
         console.log('OK: bubbleHtml shape (free markup, hidden door, escaped)');
     }
 
@@ -534,8 +577,20 @@
                 `gate: ${n} lines at free=${free} → door ${fold ? 'offered' : 'hidden'}`);
             assertClampPose(text, fold, free);
         });
+        // A decoupled surface: free threshold and folded depth are different numbers (parsed blocks).
+        [[10, false], [11, true], [40, true]].forEach(([n, fold]) => {
+            host.innerHTML = bubbleHtml('output', linesText(n), null, 10, 3);
+            gateBubbles(host);
+            const text = host.querySelector('.wl-bubble-text');
+            const door = host.querySelector('.wl-expand-btn');
+            console.assert(text.classList.contains('truncated') === fold,
+                `gate: ${n} lines at free=10 clamp=3 → ${fold ? 'folded' : 'free'}`);
+            console.assert(door && door.hidden === !fold,
+                `gate: ${n} lines at free=10 clamp=3 → door ${fold ? 'offered' : 'hidden'}`);
+            assertClampPose(text, fold, 3);
+        });
         host.remove();
-        console.log('OK: line gate (≤10 free · ≥11 folds at 3 · a claimed free-lines folds at its own depth)');
+        console.log('OK: line gate (≤10 free · ≥11 folds at 3 · a claimed free-lines folds at its own depth · free=10/clamp=3 decouples)');
     }
 
     // Computed clamp styles are engine-dependent in jsdom — skip, don't fake (same convention as graph.js's fadeDisplay probe).
@@ -635,8 +690,13 @@
     const SELECTION_WASH_COLOR = 'rgba(52, 199, 89, 0.28)';
     const SELECTION_PROBE_TEXT = 'ink';
     const SELECTION_PSEUDO = '::selection';
+    const DUPLICATE_PREFIX_ROW_ID = 'rdup';
+    const DUPLICATE_PREFIX_LINES = 30;
+    const DUPLICATE_PREFIX_SUMMARY_TAIL = 'SUMMARY-TAIL';
+    const DUPLICATE_PREFIX_TEXT_TAIL = 'TEXT-TAIL';
+    const DUPLICATE_PREFIX_SCROLL_PX = 40;
     const READING_PROBES = Object.freeze([
-        assertReadingHolds, assertReadingAnchorsTopmost, assertEditedDrops, assertSplicedDrops, assertReadingFocus
+        assertReadingHolds, assertReadingAnchorsTopmost, assertEditedDrops, assertSplicedDrops, assertReadingFocus, assertDuplicatePrefixAnchor
     ]);
 
     /** @param {ParentNode} root @param {string} sel @returns {HTMLElement} */
@@ -801,6 +861,43 @@
         const active = document.activeElement;
         console.assert(active !== door && Boolean(active?.classList.contains(EXPAND_BTN_CLASS)),
             'reading: focus returns to the same seat in the same bubble — the same injury, another sense');
+    }
+
+    // A parsed text block re-states the summary's opening verbatim, so the
+    // summary bubble and the text bubble share their first 200 chars while
+    // differing after it. The anchor must stay on the text block — never
+    // fall back to the earlier summary bubble on repaint.
+    /** @param {Element} host */
+    function assertDuplicatePrefixAnchor(host) {
+        const el = probeEl(host, READING_THREAD_SEL);
+        const html = duplicatePrefixRow();
+        el.innerHTML = html;
+        gateBubbles(el);
+        const textBubble = probeEl(el, '.wl-bubble.text .wl-bubble-text');
+        const text = textBubble.firstChild;
+        if (!(text instanceof Text)) throw new Error('duplicate-prefix: text block carries no text node');
+        const start = text.data.indexOf(DUPLICATE_PREFIX_TEXT_TAIL);
+        console.assert(start > 200, 'duplicate-prefix: the distinguishing tail sits past the 200-char prefix');
+        const range = document.createRange();
+        range.setStart(text, start);
+        range.setEnd(text, start + DUPLICATE_PREFIX_TEXT_TAIL.length);
+        applySelection(range);
+        probeEl(host, SCROLL_BODY_SEL).scrollTop = DUPLICATE_PREFIX_SCROLL_PX;
+        const snap = snapshotReading(el);
+        const was = anchorDelta(snap, el);
+        repaint(el, html, snap);
+        console.assert(requireSelection().toString() === DUPLICATE_PREFIX_TEXT_TAIL,
+            'reading: a duplicate-prefix selection stays in the text block, never the summary twin');
+        assertAnchorHeld(snap, el, was, 'a duplicate-prefix anchor keeps its bubble across a repaint');
+    }
+
+    /** @returns {string} */
+    function duplicatePrefixRow() {
+        const shared = linesText(DUPLICATE_PREFIX_LINES);
+        return `<div class="run-log" data-run-id="${DUPLICATE_PREFIX_ROW_ID}">` +
+            bubbleHtml('summary', `${shared}\n${DUPLICATE_PREFIX_SUMMARY_TAIL}`) +
+            bubbleHtml('text', `${shared}\n${DUPLICATE_PREFIX_TEXT_TAIL}`) +
+            `</div>`;
     }
 
     /** @param {Element} host @returns {HTMLElement} */
