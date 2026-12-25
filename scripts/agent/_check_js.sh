@@ -14,7 +14,7 @@
 # 13. one home for the timer skin: runtimer.css carries the strip's whole-selector .rt base skin and the rail-scoped narrow rung (.hdr-right .rt — one @media (max-width: 360px), after the base block, visually hidden, never display:none, never a parked whole-selector rung), and no page face or other sheet writes a whole-selector .rt rule — styles.css keeps exactly one bare token-only .rt rule (the carve-out) and its scoped .rt rules stay legal as geometry only (never a token); every whole-selector .rt rule in the sheet sits under a known scope (the bare base or the reduced-motion stamp). The sheet also carries exactly ONE fixed-width rail seat — the same .hdr-right .rt selector, unscoped, between the base and the rung, flooring in ch, anchored flex-end, refusing to shrink, and carrying nothing else (no width, no overflow, no padding/border/background/display, no --rt-* token: the seat is invisible geometry, so the right cluster never shifts on a pose change); the rung resets that floor (min-width: 0), and no other sheet or page <style> scopes .rt to the rail (a `.hdr… .rt` selector), so the seat is one rule in one sheet.
 # 14. one home for the wheel rule: field.css carries the only rule that ties a typing surface's overflow to :not(:focus) — no second sheet and no page <style> twin (an unfocused field is not a scroll container; a focused one claims the wheel); index.html links field.css before styles.css (equal specificity, so source order decides whether the light room's --field-* re-ink or the kit's dark defaults win); and app.js's SANITY_CHECKS names checkIdeaWheelRule, because a dropped check leaves the door green while proving nothing. Behaviour (computed overflow, a real page scroll) is the door's job, never this pin's.
 # 15. one home for the saved face: field.css alone declares the saved state of a typing surface (.field.saved / .field-capsule.saved — the LAST rung of the state ladder, after :hover / :focus-within, and never over a focus ring), derives border, wash and the label from the ONE --field-saved-ink token in that sheet's :root, and carries the 1.2s reduced-motion colour fade itself (a colour fade is not motion). No other sheet and no page <style> paints a .saved typing surface — an ALLOW-LIST, not a pattern: a ban keyed on .field|textarea|input never matches a seat-class prefix like ".idea-capture.saved .idea-text", so the leftover would survive its own ban. The light rooms re-ink the token page-side; the mixes never change per room. app.js's SANITY_CHECKS names checkIdeaSavedFace, because a dropped check leaves the door green while proving nothing. Behaviour (the computed face, in both rooms) is the door's job, never this pin's.
-# 16. one home for the reader's stillness: both thread pages (graph.js, workflow-log.js) wear bubble.js's snapshotReading/restoreReading at their thread repaint and NOWHERE else — exactly one call each, because a second copy of that engine is the drift this kit has already paid for once. No other Public script carries the engine's own names (the row anchor, the endpoint address, the hit-test probe: elementFromPoint), the export surface is one frozen object spelled against one PUBLIC_BUBBLE name list, bubbleHtml's text element stays ONE childless text node (a character offset is only meaningful while it does — an inline chip inside it shifts every anchor), and each door names what proves it: graph.js's SANITY_CHECKS names checkThreadReadingStill and its list calls bubble.js's suite, workflow-log.js's names checkBubbleSuite. Behaviour (a real Range and a real scroll anchor surviving a repaint) is the doors' job, never this pin's.
+# 16. one home for the reader's stillness: chat-panel.js wears bubble.js's snapshotReading/restoreReading at the ONE shared thread repaint — exactly one call each there and ZERO in either thread page (graph.js, workflow-log.js), because a second copy of that engine is the drift this kit has already paid for once. No other Public script carries the engine's own names (the row anchor, the endpoint address, the hit-test probe: elementFromPoint), the export surface is one frozen object spelled against one PUBLIC_BUBBLE name list, bubbleHtml's text element stays ONE childless text node (a character offset is only meaningful while it does — an inline chip inside it shifts every anchor), and each door names what proves it: graph.js's SANITY_CHECKS names checkThreadReadingStill and its list calls bubble.js's suite, workflow-log.js's names checkBubbleSuite. Behaviour (a real Range and a real scroll anchor surviving a repaint) is the doors' job, never this pin's.
 # 17. retired back-link guard: .ideas-back-link stays gone from every Sources/api/Public/*.{html,css,js} file, ideas.html, notifications.html and index.html's <header> carry no "Instances" or left arrow and their .hdr-left holds no <a> and wears the .lang-switcher (scoped strictly to those three pages' <header> blocks so body placeholders and <title> tags stay untouched), and each page's door names the checks that prove it — ideas.js names checkRailSeats, checkInRowPredicate and checkReaderAnchor, notifications.js names checkLeftSlot, app.js names checkLeftSlot.
 # 18. one home for the ideas-engine lever: every .idea-lever carries an id, rests hidden, opens .hdr-right alone, is worn on index.html and ideas.html, and is named in both doors (uses _node_tools/rail-seats.js).
 # 19. one home for the composer's line count: app.js's SANITY_CHECKS names checkIdeaFiveLineComposer, because a dropped check leaves the door green while proving nothing. Behaviour (the open composer at five lines from rows under height:auto, a hand drag beating that default across a rebuild and Escape clearing it, the closed strip at one line — at every width, in both rooms) is the door's job, never this pin's; the row count itself is app.js's IDEA_COMPOSER_ROWS, pinned nowhere.
@@ -24,7 +24,10 @@
 # 23. notifications type bar: notifications.js calls bindTypeBar() exactly once above the `if (sanityDoorOpen)` split, keeps its re-bind guard, names all 10 type-filter checks in SANITY_CHECKS, and notifications.css carries zero .ntf-type-btn / .ntf-types button skin rules and zero data-unread glyph rules — button.css owns the glyph's unread rule, notifications.css owns the unread count's rule (one face per home).
 # 24. one blocks kit, two pages: blocks.js + blocks.css are the one home for the script-block grammar (render, pre-flight, run door, sanity suite); both HTML pages include them, neither page defines a twin, no .script-block CSS stays page-private, and both sanity doors run OpenLoopBlocks.runBlocksSanityChecks(). Pages keep only the post/refresh adapters passed to OpenLoopBlocks.init().
 # 25. one prompt kit, two pages: prompt.js + prompt.css are the one decision popup; both wearers include them, and both sanity doors name their blocked check (checkBlockedPaint / checkBlockedRow).
-# 26. Slop Sans, chat threads only: graph.html and workflow-log.html link slopsans.css (relative), the sheet declares the hash-pinned woff2 @font-face + the .slop-prose calt grammar (ss01–ss03 off, weight 400, no line-height, no mono reassert — shell blocks stay mono), both pages mark only the thread summary and analysis and opt blocks in, blocks.js gates text-block contents only (never shell or execution output), the squeeze pose stays Inter, slop-legend.js owns the one dismissible first-encounter note, and api.swift answers /SlopSans.woff2 font/woff2 before FileMiddleware.
+# 26. Slop Sans, chat threads only: graph.html and workflow-log.html link slopsans.css (relative), the sheet declares the hash-pinned woff2 @font-face + the .slop-prose calt grammar (ss01–ss03 off, weight 400, no line-height, no mono reassert — shell blocks stay mono), both pages mark only the thread summary and analysis and opt blocks in, blocks.js gates text-block contents only (never shell or execution output), the squeeze pose stays Inter, no explanatory legend / banner rides above the chat (the font works silently), and api.swift answers /SlopSans.woff2 font/woff2 before FileMiddleware.
+# 27. one home for attention order: notifications.js sorts exactly once, in sortNotificationsByAttention, called exactly once from load() — never in render, visibleItems, listHtml, rowHtml, markRead or markAllRead (a second sort re-sorts on every optimistic mark), and SANITY_CHECKS names the five attention-order checks.
+# 28. one jump-rail kit, two thread pages, once each: jump-rail.js + jump-rail.css are the one home for the question jump rail; exactly graph.html and workflow-log.html mount it — one jump-rail.css link (before the page <style>) and one jump-rail.js script (after squeeze.js / panel.js / bubble.js and before chat-panel.js and the page JS) each, and no other Public page or script mentions the rail (the exactly-two negative scan: chat-panel.js and jump-rail.js alone may name it besides the two wearers) — neither page defines a rail twin, graph calls jumpRailKit.build exactly once inside enterThread (its first paint) and never from refreshThreadMessages, workflow-log calls it zero times, each page wires exactly once — repaints and rebuildJumpRail go through chat-panel.js (see §29) — and both doors name their jump-rail checks (including checkJumpRailAfterUnfold, checkJumpRailVisibility, which proves the opaque computed faces at every width, and checkJumpRailGeometry, which proves painted dot/track rects share one centre and the track ends on the first/last dot centres) and run the kit's pure suite, with every jump-rail.js function at most 10 lines, with each page passing rebuildJumpRail to bindExpand exactly once so the rail rebuilds on unfold. Pages hold the typed local jumpRailKit (seats pattern) with fail-loud guards at load; jump-rail.js itself stays out of typed=. The rail face is pinned opaque: no backdrop-filter / transparent dot fill, 3px track, 12px dots, 40px desktop / 44px phone hit areas (phone floor stays 40px — the 48px-hit fallback), and jump-rail.js ISOLATED_RUN stays false.
+# 29. one chat-panel kit, two thread pages: chat-panel.js is the one home for the shared thread repaint (snapshot, paint, chrome, settle, rail after gate, bind); both HTML pages load it after jump-rail.js and before their page JS, neither page defines settleThreadRows or a snapshotReading/restoreReading twin (see §16), each page calls chatPanel.repaint exactly once and chatPanel.buildRail exactly once (its rebuildJumpRail), with fail-loud chat-panel guards at load, and both doors run chatPanel.runSanityChecks(). The export surface is one frozen object spelled against one PUBLIC_CHAT_PANEL list, with no dead exports and every function at most 10 lines; chat-panel.js is in typed= (tsc --strict --checkJs).
 # Legacy bodies stay guarded at runtime (instanceof fail-loud), not typed - do not bulk-migrate here.
 set -o errexit
 set -o nounset
@@ -56,7 +59,7 @@ for js in "$public"/*.js; do
 done
 node --check "$here/_node_tools/rail-seats.js" || fail=1
 
-typed=(countdown.js esc.js beacon.js runningbadge.js idealever.js agetime.js placeholder.js runtimer.js sanity.js header.js viewswitch.js prompt.js slop-legend.js)
+typed=(countdown.js esc.js beacon.js runningbadge.js idealever.js agetime.js placeholder.js runtimer.js sanity.js header.js viewswitch.js prompt.js chat-panel.js)
 for js in "${typed[@]}"; do
     tsc --allowJs --checkJs --noEmit --strict --target es2022 --lib es2022,dom "$public/$js" || fail=1
 done
@@ -1027,6 +1030,7 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - one home for the reader's 
     const GRAPH_PAGE = 'graph.js';
     const LOG_PAGE = 'workflow-log.js';
     const PAGES = [GRAPH_PAGE, LOG_PAGE];
+    const CHAT_PANEL = 'chat-panel.js';
     const JS_EXT = '.js';
     const EXPECTED_WEAR_COUNT = 1;
     const WEAR_CALLS = ['snapshotReading(', 'restoreReading('];
@@ -1035,7 +1039,7 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - one home for the reader's 
     const IDENT_PATTERN = /[A-Za-z_][A-Za-z0-9_]*/g;
     const PUBLIC_LIST_PATTERN = /PUBLIC_BUBBLE = Object\.freeze\((\[[^\]]*\])/;
     const EXPORT_LITERAL_PATTERN = /window\.OpenLoopBubble = Object\.freeze\(\{([\s\S]*?)\}\);/;
-    const CHILDLESS_TEXT_PATTERN = /<div class="\$\{textCls\}"\$\{free\}>\$\{esc\(text\)\}<\/div>/;
+    const CHILDLESS_TEXT_PATTERN = /<div class="\$\{textCls\}"\$\{free\}\$\{clamp\}>\$\{esc\(text\)\}<\/div>/;
     const SANITY_LIST_PATTERN = /const SANITY_CHECKS = \[([\s\S]*?)\];/;
     const SUITE_CALL_PATTERN = /OpenLoopBubble\.runBubbleSanityChecks\(\)/;
     const GRAPH_CHECK = 'checkThreadReadingStill';
@@ -1073,11 +1077,12 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - one home for the reader's 
     /** @returns {string[]} */
     function wearSiteWounds() {
         assert(PAGES.length > 0 && WEAR_CALLS.length > 0, 'PAGES and WEAR_CALLS must be non-empty');
-        return PAGES.flatMap(page => {
+        const expected = [[CHAT_PANEL, EXPECTED_WEAR_COUNT], ...PAGES.map(page => [page, 0])];
+        return expected.flatMap(([page, want]) => {
             const text = read(page);
             return WEAR_CALLS.flatMap(call => {
                 const count = text.split(call).length - 1;
-                return count === EXPECTED_WEAR_COUNT ? [] : [`${page}: wears ${call} ${count} times — one thread repaint, one snapshot and one restore, never a twin`];
+                return count === want ? [] : [`${page}: wears ${call} ${count} times — expected ${want}: the shared repaint in ${CHAT_PANEL} only, never a page twin`];
             });
         });
     }
@@ -1090,7 +1095,7 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - one home for the reader's 
         if (listed.length !== exported.length || listed.some((name, i) => name !== exported[i])) {
             out.push(`${HOME}: PUBLIC_BUBBLE and the frozen export object name different sets — a new name is spelled in both, a dead one goes private`);
         }
-        const dead = listed.filter(name => !new RegExp(`\\b${EXPORT_GLOBAL}\\.${name}\\b`).test(callers));
+        const dead = listed.filter(name => !new RegExp(`\\b(?:${EXPORT_GLOBAL}|bubble)\\.${name}\\b`).test(callers));
         return dead.length ? [...out, `${HOME}: dead export(s) in PUBLIC_BUBBLE (${dead.join(', ')}) — private by default; remove unused names from the export surface`] : out;
     }
 
@@ -1715,7 +1720,7 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - blocks kit pin: blocks.js/
         if (!html.includes('<script src="blocks.js"></script>')) wounds.push(page.html + ': does not include blocks.js');
         if (!html.includes('<link rel="stylesheet" href="blocks.css">')) wounds.push(page.html + ': does not include blocks.css');
         if (!js.includes('OpenLoopBlocks.runBlocksSanityChecks()')) wounds.push(page.js + ': door does not run the blocks suite');
-        for (const name of KIT_FUNCS) if (js.includes('function ' + name)) wounds.push(page.js + ': twin definition of ' + name);
+        for (const name of KIT_FUNCS) if (js.includes('function ' + name + '(')) wounds.push(page.js + ': twin definition of ' + name);
         if (html.includes('.script-block')) wounds.push(page.html + ': page-private .script-block CSS');
     }
     if (wounds.length > 0) { console.error(wounds.join('\n')); process.exit(1); }
@@ -1769,7 +1774,7 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - Slop Sans, chat threads on
     if (!sheet.includes('--slop-sans-font-sha256: "' + FONT_SHA256 + '"') || !sheet.includes('--slop-sans-upstream-commit: "5773ac559bea48bc2d12abc88c2ef1474c092f9d"')) wounds.push('slopsans.css: :root does not pin the font sha256 and upstream commit');
     if (prose && /line-height/.test(prose[1])) wounds.push('slopsans.css: .slop-prose sets no line-height — seats own leading');
     if (sheet.includes('.wl-bubble.mono .wl-bubble-text.slop-prose')) wounds.push('slopsans.css: the mono reassert is back — shell blocks must stay mono');
-    if (!sheet.includes('.slop-legend')) wounds.push('slopsans.css: the first-encounter legend has no skin');
+    if (fs.existsSync(path.join(dir, 'slop-legend.js'))) wounds.push('slop-legend.js: the explanatory banner is back — the font works silently, no legend above the chat');
     const graph = read('graph.js');
     if (!graph.includes("bubbleHtml('summary', l.summary, 'slop-prose', summaryLines)")) wounds.push('graph.js: the thread summary does not wear slop-prose');
     if (!graph.includes("bubbleHtml(band === 'bad' ? 'output error' : 'output', l.audit, 'slop-prose')")) wounds.push('graph.js: the analysis bubble does not wear slop-prose');
@@ -1778,8 +1783,7 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - Slop Sans, chat threads on
     if (!list || !/\bcheckThreadSlopProse\b/.test(list[1])) wounds.push('graph.js: SANITY_CHECKS does not name checkThreadSlopProse');
     if (between(graph, 'function summarySection(n)', 'function editSummaryButton').includes('slop-prose')) wounds.push('graph.js: the node-view summary is out of scope — chat threads only');
     if (between(graph, 'function runResultSection(l)', '// — delete actions —').includes('slop-prose')) wounds.push('graph.js: the raw result is out of scope — summaries, analysis, text blocks only');
-    if (!graph.includes('slopLegend.html(slopLegend.hasProse(rows))') || !graph.includes('slopLegend.bind(el)')) wounds.push('graph.js: the thread does not gate on the slop-prose class token or bind the Slop Sans legend');
-    if (!graph.includes('the bare word in prompt text is not a class')) wounds.push('graph.js: the legend door does not pin a bare slop-prose word in prompt text');
+    if (graph.includes('slop-legend') || graph.includes('OpenLoopSlopLegend')) wounds.push('graph.js: the explanatory Slop Sans banner is back — threads render rows only');
     const log = read('workflow-log.js');
     if (!log.includes("bubbleHtml('summary', l.summary, 'slop-prose', summaryLines)")) wounds.push('workflow-log.js: the follow-up summary does not wear slop-prose');
     if (!log.includes("bubbleHtml(band === 'bad' ? 'output error' : 'output', l.audit, 'slop-prose')")) wounds.push('workflow-log.js: the analysis bubble does not wear slop-prose');
@@ -1787,8 +1791,7 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - Slop Sans, chat threads on
     const logList = log.match(/const SANITY_CHECKS = \[([\s\S]*?)\];/);
     if (!logList || !/\bcheckThreadSlopProse\b/.test(logList[1])) wounds.push('workflow-log.js: SANITY_CHECKS does not name checkThreadSlopProse');
     if (between(log, 'function renderDetailBubbles', '// ── Edge drawing').includes('slop-prose')) wounds.push('workflow-log.js: the raw-log detail view is out of scope — chat threads only');
-    if (!log.includes('slopLegend.html(slopLegend.hasProse(body))') || !log.includes('slopLegend.bind(el)')) wounds.push('workflow-log.js: the thread does not gate on the slop-prose class token or bind the Slop Sans legend');
-    if (!log.includes('the bare word in prompt text is not a class')) wounds.push('workflow-log.js: the legend door does not pin a bare slop-prose word in prompt text');
+    if (log.includes('slop-legend') || log.includes('OpenLoopSlopLegend')) wounds.push('workflow-log.js: the explanatory Slop Sans banner is back — threads render rows only');
     const squeeze = read('squeeze.js');
     if (between(squeeze, 'function lineHtml', 'function dotHtml').includes('slop-prose')) wounds.push('squeeze.js: the one-liner must stay Inter on both branches');
     if (!squeeze.includes('pose: the squeeze one-liner stays Inter')) wounds.push('squeeze.js: the Inter pin is not asserted in checkPoseMarkup');
@@ -1798,13 +1801,10 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - Slop Sans, chat threads on
     if (between(blocks, 'function blockCardHtml', 'function waitingSeconds').includes('proseExtra')) wounds.push('blocks.js: shell contents must stay mono — never through proseExtra');
     if (between(blocks, 'function blockOutputHtml', 'function blockTruncatedHtml').includes('proseExtra')) wounds.push('blocks.js: execution output must never wear slop-prose');
     if (!blocks.includes('checkSlopProse()') || !blocks.includes('shell contents stay mono') || !blocks.includes('text contents wear slop-prose')) wounds.push('blocks.js: the sanity suite does not pin text-only Slop Sans');
-    const legend = read('slop-legend.js');
-    if (!legend.includes('Squiggles mark stock phrases in agent answers — a cue, not a verdict.') || !legend.includes('Chrome on Mac only; elsewhere the text stays clean.')) wounds.push('slop-legend.js: the final legend copy is missing');
-    if (!legend.includes('let dismissed = false') || !legend.includes('function bind(scope)')) wounds.push('slop-legend.js: dismissal is module state, bound once per render');
-    if (!legend.includes('const SLOP_PROSE_CLASS_TOKEN = \' slop-prose"\'' ) || !legend.includes('function hasProse(markup)') || !legend.includes('hasProse, bind')) wounds.push('slop-legend.js: the class-token detection is not the one hasProse owner');
     for (const page of ['graph.html', 'workflow-log.html']) {
-        if (!read(page).includes('<script src="slop-legend.js"></script>')) wounds.push(page + ': does not load slop-legend.js');
+        if (read(page).includes('slop-legend') || read(page).includes('OpenLoopSlopLegend')) wounds.push(page + ': the explanatory Slop Sans banner is back — threads render rows only');
     }
+    if (sheet.includes('slop-legend')) wounds.push('slopsans.css: the explanatory legend skin is back — no banner above the chat');
     const swift = fs.readFileSync(path.join(dir, '..', 'api.swift'), 'utf8');
     if (swift.indexOf('app.middleware.use(FontAssetMiddleware(publicPath: publicPath))') < 0
         || swift.indexOf('app.middleware.use(FontAssetMiddleware(publicPath: publicPath))') > swift.indexOf('app.middleware.use(assetMiddleware(for: publicPath))'))
@@ -1812,6 +1812,232 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - Slop Sans, chat threads on
     if (!swift.includes('private let slopSansPath = "/\\(slopSansFileName)"') || !swift.includes('private let slopSansContentType = HTTPMediaType(type: "font", subType: "woff2")') || !swift.includes('request.url.path == slopSansPath') || !swift.includes('response.headers.contentType = slopSansContentType'))
         wounds.push('api.swift: the font middleware must answer only the font path with font/woff2');
     if (!swift.includes('assertSlopSansResponse')) wounds.push('api.swift: the ISOLATED_RUN_HOME door does not prove the font Content-Type');
+    if (wounds.length) { console.error(wounds.join('\n')); process.exit(1); }
+})();
+JS
+node - "$public" <<'JS' || { echo "check-js: FAILED - one home for attention order: sortNotificationsByAttention is the only .sort(, defined once and called once from load(), and the door names the five attention checks (drift above)" >&2; fail=1; }
+(() => {
+    const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+    const dir = process.argv[2];
+    assert(typeof dir === 'string' && fs.existsSync(path.join(dir, 'notifications.js')), 'pin reads notifications.js from Sources/api/Public');
+    const src = fs.readFileSync(path.join(dir, 'notifications.js'), 'utf8');
+    const EXPECTED_PRODUCTION_SORT_CALLS = 1;
+    const EXPECTED_HELPER_DEFINITIONS = 1;
+    const EXPECTED_HELPER_CALLS = 1;
+    const NO_SORT_HOMES = ['function render()', 'function visibleItems(', 'function listHtml(', 'function rowHtml(', 'function markRead(', 'async function markAllRead()'];
+    const EXPECTED_ATTENTION_CHECKS = ['checkAttentionOrderOnLoad', 'checkMarkReadKeepsOrder', 'checkMarkAllReadKeepsOrder', 'checkMarkReadFailedRestoresInPlace', 'checkFilterPreservesAttentionOrder'];
+    function bodyOf(marker) {
+        assert(typeof marker === 'string' && marker.length > 0, 'bodyOf: expects a non-empty marker');
+        const at = src.indexOf(marker);
+        assert(at >= 0, `notifications.js carries no ${marker} — the pin lost its anchor`);
+        const open = src.indexOf('{', at);
+        assert(open >= 0, `notifications.js carries no body after ${marker} — the pin lost its anchor`);
+        let depth = 0;
+        for (let i = open; i < src.length; i += 1) {
+            if (src[i] === '{') depth += 1;
+            if (src[i] === '}') { depth -= 1; if (depth === 0) return src.slice(open, i + 1); }
+        }
+        return assert.fail(`unclosed body after ${marker}`);
+    }
+    function woundsFor(name, body) {
+        assert(typeof name === 'string' && name.length > 0 && typeof body === 'string', 'woundsFor: expects a non-empty name and a body string');
+        return /\.sort\s*\(/.test(body) ? [`notifications.js: ${name} carries a .sort( — attention order has one home, sortNotificationsByAttention in load()`] : [];
+    }
+    const wounds = [];
+    const sanityAt = src.indexOf('function checkCountdownChip');
+    assert(sanityAt >= 0, 'notifications.js: the sanity suite anchor is gone — the pin cannot tell production from door');
+    const productionSource = src.slice(0, sanityAt);
+    const helper = bodyOf('function sortNotificationsByAttention(');
+    if (!/\.sort\s*\(/.test(helper)) wounds.push('notifications.js: sortNotificationsByAttention carries no .sort( — the seam lost its sort');
+    const allSorts = [...productionSource.matchAll(/\.sort\s*\(/g)];
+    if (allSorts.length !== EXPECTED_PRODUCTION_SORT_CALLS) wounds.push(`notifications.js: ${allSorts.length} production .sort( calls — exactly one, inside sortNotificationsByAttention`);
+    if ([...productionSource.matchAll(/function sortNotificationsByAttention\s*\(/g)].length !== EXPECTED_HELPER_DEFINITIONS) wounds.push('notifications.js: sortNotificationsByAttention is not defined exactly once');
+    const mentions = [...productionSource.matchAll(/sortNotificationsByAttention\s*\(/g)].length;
+    const calls = mentions - EXPECTED_HELPER_DEFINITIONS;
+    if (calls !== EXPECTED_HELPER_CALLS || !bodyOf('async function load()').includes('sortNotificationsByAttention(')) wounds.push('notifications.js: sortNotificationsByAttention must be called exactly once, from load()');
+    for (const name of NO_SORT_HOMES) {
+        wounds.push(...woundsFor(name, bodyOf(name)));
+    }
+    const list = src.match(/const SANITY_CHECKS = \[([\s\S]*?)\];/);
+    assert(list !== null, 'notifications.js declares no SANITY_CHECKS list');
+    for (const check of EXPECTED_ATTENTION_CHECKS) {
+        if (!new RegExp(`\\b${check}\\b`).test(list[1])) wounds.push(`notifications.js: SANITY_CHECKS does not name ${check} — a dropped check leaves the door green while proving nothing`);
+    }
+    if (wounds.length) { console.error(wounds.join('\n')); process.exit(1); }
+})();
+JS
+# 28. one jump-rail kit, two thread pages — see the header.
+node - "$public" <<'JS' || { echo "check-js: FAILED - jump-rail kit pin: exactly graph.html and workflow-log.html mount the rail once each, in order, with no third wearer, no twin, graph calls build once inside enterThread only, rebuilds go through chat-panel, and both doors name their checks and run the kit suite (drift above)" >&2; fail=1; }
+(() => {
+    const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+    const PAGES = Object.freeze([
+        Object.freeze({ js: 'graph.js', html: 'graph.html', builds: 1, checks: ['checkJumpRailSuite', 'checkJumpRailBuild', 'checkJumpRailSingle', 'checkJumpRailAfterGate', 'checkJumpRailGeometry', 'checkJumpRailTap', 'checkJumpRailActive', 'checkJumpRailVisibility', 'checkJumpRailRebuild', 'checkJumpRailAbsent', 'checkJumpRailSqueeze', 'checkJumpRailAfterUnfold'] }),
+        Object.freeze({ js: 'workflow-log.js', html: 'workflow-log.html', builds: 0, checks: ['checkJumpRailSuite', 'checkJumpRailBuild', 'checkJumpRailSingle', 'checkJumpRailAfterGate', 'checkJumpRailGeometry', 'checkJumpRailTap', 'checkJumpRailActive', 'checkJumpRailVisibility', 'checkJumpRailRebuild', 'checkJumpRailAbsent', 'checkJumpRailSqueeze', 'checkJumpRailAfterUnfold'] }),
+    ]);
+    const KIT_FUNCS = Object.freeze(['wire', 'segmentLengths', 'distributeSegments', 'assertSegmentInputs', 'assertSegmentResult', 'minSegment', 'host', 'railRows', 'railReplyHeights', 'inputBubble', 'railReplyHeight', 'railDotOffsets', 'railHeight', 'geometry', 'promptLine', 'railLabel', 'paintOrRemove', 'build', 'removeOldRail', 'dropOldRail', 'mountRail', 'paintRail', 'assertRailCount', 'railElement', 'styleRail', 'placeRail', 'railToLeave', 'removeRail', 'trackSpan', 'paintTrack', 'railTrack', 'railRunId', 'seatRailDot', 'railDot', 'assertRailTip', 'railTip', 'railTipOf', 'bindRailDotTip', 'bindRailDot', 'showRailTip', 'hideRailTip', 'hideRailTips', 'bindRailScroll', 'scrollRail', 'railScroll', 'bindRailResize', 'onPanelResized', 'scheduleRailResize', 'markActive', 'bottomPinned', 'railActiveIndex', 'markRailDots', 'railRowFor', 'jumpTo', 'scrollBodyTo', 'checkRailMinSegment', 'runSanityChecks']);
+    const DOOR_RUNNER_FUNC = 'runSanityChecks';
+    const RUNNING_STATUSES_LINE = "const RUNNING_STATUSES = ['progress', 'summarizing'];";
+    const EXPECTED_WEARER_COUNT = 2;
+    const MAX_KIT_FUNCTION_LINES = 10;
+    const EXPECTED_ONCE = 1;
+    const EXPECTED_NEVER = 0;
+    const GRAPH_JS = 'graph.js';
+    const SQUEEZE_JS = 'squeeze.js';
+    const CHAT_PANEL_JS = 'chat-panel.js';
+    const JUMP_RAIL_JS = 'jump-rail.js';
+    const JUMP_RAIL_CSS = 'jump-rail.css';
+    const JUMP_RAIL_CSS_LINK = '<link rel="stylesheet" href="jump-rail.css">';
+    const JUMP_RAIL_SCRIPT_TAG = '<script src="jump-rail.js"></script>';
+    const NEXT_FUNCTION_MARKER = '\n    function ';
+    const RAIL_LOAD_AFTER = Object.freeze(['panel.js', 'bubble.js']);
+    const FIRST_PAINT_FUNCTION = 'enterThread';
+    const REFRESH_FUNCTION = 'refreshThreadMessages';
+    const JUMP_RAIL_GUARD = 'jump-rail.js failed to load';
+    const CHAT_PANEL_GUARD = 'chat-panel.js failed to load';
+    const JUMP_RAIL_CLASS = '.jump-rail';
+    const DETAIL_PANEL_CSS = '#detail-panel-inner { position: relative; }';
+    const JUMP_RAIL_EXPORT = '.OpenLoopJumpRail = Object.freeze({';
+    const BUILD_CALL = 'jumpRailKit.build(';
+    const WIRE_CALL = 'jumpRailKit.wire(';
+    const DOCUMENT_ROOT_BIND_EXPAND_CALL = 'OpenLoopBubble.bindExpand(null, rebuildJumpRail)';
+    const BARE_BIND_EXPAND_CALL = 'OpenLoopBubble.bindExpand()';
+    const KIT_SANITY_CALL = 'jumpRailKit.runSanityChecks()';
+    const CHAT_PANEL_SANITY_CALL = 'chatPanel.runSanityChecks()';
+    const RAIL_KIT_NAMES = Object.freeze(['jumpRailKit', 'OpenLoopJumpRail']);
+    const RAIL_HTML_NAMES = Object.freeze([JUMP_RAIL_JS, JUMP_RAIL_CSS, ...RAIL_KIT_NAMES, JUMP_RAIL_CLASS]);
+    const [, , dir] = process.argv;
+    assert(typeof dir === 'string' && dir.length > 0, 'the pin reads a directory - pass Sources/api/Public');
+    assert(PAGES.length === EXPECTED_WEARER_COUNT, 'the pin covers exactly the two thread pages, graph.js and workflow-log.js');
+    const read = file => {
+        assert(typeof file === 'string' && file.length > 0, 'read: expects a non-empty file name');
+        const t = fs.readFileSync(path.join(dir, file), 'utf8');
+        assert(t.length > 0, file + ' is empty');
+        return t;
+    };
+    const count = (text, needle) => {
+        assert(typeof text === 'string' && typeof needle === 'string' && needle.length > 0, 'count: expects a text and a non-empty needle');
+        return text.split(needle).length - 1;
+    };
+    const scriptTag = file => `<script src="${file}"></script>`;
+    const functionDecl = name => 'function ' + name + '(';
+    const functionSpan = (text, name) => {
+        assert(typeof text === 'string' && typeof name === 'string' && name.length > 0, 'functionSpan: expects a text and a non-empty function name');
+        const start = text.indexOf(functionDecl(name));
+        if (start < 0) return null;
+        const end = text.indexOf(NEXT_FUNCTION_MARKER, start);
+        return end < 0 ? text.slice(start) : text.slice(start, end);
+    };
+    const firstPaintCounts = ([enter, refresh]) => {
+        assert(typeof enter === 'string' && typeof refresh === 'string', 'firstPaintCounts: expects both function spans, null is a wound upstream');
+        const want = [[FIRST_PAINT_FUNCTION, enter, EXPECTED_ONCE], [REFRESH_FUNCTION, refresh, EXPECTED_NEVER]];
+        return want.flatMap(([name, span, expected]) => {
+            const found = count(span, BUILD_CALL);
+            return found === expected ? [] : [GRAPH_JS + ': jumpRailKit.build called ' + found + ' times in ' + name + ', expected ' + expected];
+        });
+    };
+    const firstPaintWounds = () => {
+        const spans = [FIRST_PAINT_FUNCTION, REFRESH_FUNCTION].map(name => functionSpan(read(GRAPH_JS), name));
+        if (spans.some(span => span === null)) return [GRAPH_JS + ': enterThread / refreshThreadMessages span missing — cannot pin first-paint build location'];
+        return firstPaintCounts(spans);
+    };
+    const otherHtmlFiles = () => fs.readdirSync(dir).filter(name => name.endsWith('.html') && !PAGES.some(page => page.html === name));
+    const htmlWearerWounds = () => otherHtmlFiles().flatMap(name => RAIL_HTML_NAMES.flatMap(needle => {
+        const found = count(read(name), needle);
+        return found === EXPECTED_NEVER ? [] : [name + ': non-wearer mentions ' + needle + ' ' + found + ' times — exactly graph.html and workflow-log.html mount the jump rail'];
+    }));
+    const otherJsFiles = () => {
+        const exempt = new Set([...PAGES.map(page => page.js), CHAT_PANEL_JS, JUMP_RAIL_JS]);
+        return fs.readdirSync(dir).filter(name => name.endsWith('.js') && !exempt.has(name));
+    };
+    const jsWearerWounds = () => otherJsFiles().flatMap(name => RAIL_KIT_NAMES.flatMap(needle => {
+        const found = count(read(name), needle);
+        return found === EXPECTED_NEVER ? [] : [name + ': non-wearer mentions ' + needle + ' ' + found + ' times — only graph.js, workflow-log.js, chat-panel.js and jump-rail.js may name the rail kit'];
+    }));
+    const wounds = [];
+    const kit = read(JUMP_RAIL_JS), kitCss = read(JUMP_RAIL_CSS);
+    if (!kit.includes(RUNNING_STATUSES_LINE)) wounds.push(JUMP_RAIL_JS + ': RUNNING_STATUSES drifted from ' + GRAPH_JS);
+    if (!read(GRAPH_JS).includes(RUNNING_STATUSES_LINE)) wounds.push(GRAPH_JS + ': RUNNING_STATUSES drifted from ' + JUMP_RAIL_JS);
+    if (!kit.includes(JUMP_RAIL_EXPORT)) wounds.push(JUMP_RAIL_JS + ': does not export window.OpenLoopJumpRail');
+    for (const name of KIT_FUNCS) if (!kit.includes(functionDecl(name))) wounds.push(JUMP_RAIL_JS + ': ' + name + ' missing');
+    if (!kitCss.includes(JUMP_RAIL_CLASS)) wounds.push(JUMP_RAIL_CSS + ': no ' + JUMP_RAIL_CLASS + ' rules');
+    if (!kitCss.includes(DETAIL_PANEL_CSS)) wounds.push(JUMP_RAIL_CSS + ': no #detail-panel-inner relative rule');
+    if (!kit.includes('const ISOLATED_RUN = false;')) wounds.push(JUMP_RAIL_JS + ': ISOLATED_RUN must stay false in the landed tree');
+    const RAIL_FACE_PINS = Object.freeze(['--jump-rail-accent: #0a84ff', '--jump-rail-track: #4a6b94', '--jump-rail-well: #1d3f66', '--jump-rail-ring: #e6e8ee', '--jump-rail-hover: #2b6fc2', '--jump-rail-seat: #1b1e27', '--jump-rail-tip-border: #767d90', 'width: 3px', '--jump-rail-dot-size: 12px', '--jump-rail-hit-size: 40px', '--jump-rail-hit-size: 44px', 'inset: calc((var(--jump-rail-hit-size) - var(--jump-rail-dot-size)) / -2);', 'position: absolute; left: 50%; box-sizing: border-box;']);
+    for (const pin of RAIL_FACE_PINS) if (!kitCss.includes(pin)) wounds.push(JUMP_RAIL_CSS + ': face pin missing: ' + pin);
+    if (kitCss.includes('backdrop-filter') || kitCss.includes('background: transparent')) wounds.push(JUMP_RAIL_CSS + ': rail face must stay opaque — no backdrop-filter, no transparent dot fill');
+    const kitBlocks = kit.split(/^    function /m).slice(1);
+    for (const block of kitBlocks) {
+        const lines = block.replace(/\n$/, '').split('\n');
+        if (lines.length > MAX_KIT_FUNCTION_LINES) wounds.push(JUMP_RAIL_JS + ': function ' + lines[0].split('(')[0] + ' is ' + lines.length + ' lines, over the ' + MAX_KIT_FUNCTION_LINES + '-line cap');
+    }
+    for (const page of PAGES) {
+        const js = read(page.js), html = read(page.html);
+        const order = [SQUEEZE_JS, JUMP_RAIL_JS, page.js].map(f => html.indexOf(scriptTag(f)));
+        if (order.some(i => i < 0) || !(order[0] < order[1] && order[1] < order[2])) wounds.push(page.html + ': ' + JUMP_RAIL_JS + ' must load after ' + SQUEEZE_JS + ' and before ' + page.js);
+        for (const dep of RAIL_LOAD_AFTER) {
+            const at = html.indexOf(scriptTag(dep));
+            if (at < 0 || at > order[1]) wounds.push(page.html + ': ' + JUMP_RAIL_JS + ' must load after ' + dep);
+        }
+        const cssCount = count(html, JUMP_RAIL_CSS_LINK);
+        if (cssCount !== EXPECTED_ONCE) wounds.push(page.html + ': ' + JUMP_RAIL_CSS + ' link appears ' + cssCount + ' times, expected ' + EXPECTED_ONCE);
+        const railScriptCount = count(html, JUMP_RAIL_SCRIPT_TAG);
+        if (railScriptCount !== EXPECTED_ONCE) wounds.push(page.html + ': ' + JUMP_RAIL_JS + ' script appears ' + railScriptCount + ' times, expected ' + EXPECTED_ONCE);
+        if (html.indexOf(JUMP_RAIL_CSS_LINK) > html.indexOf('<style>')) wounds.push(page.html + ': ' + JUMP_RAIL_CSS + ' must link before the page <style>');
+        if (html.includes(JUMP_RAIL_CLASS) || html.includes(DETAIL_PANEL_CSS)) wounds.push(page.html + ': page-private jump-rail CSS — jump-rail.css is the one home');
+        for (const name of KIT_FUNCS.filter(n => n !== DOOR_RUNNER_FUNC)) if (js.includes(functionDecl(name))) wounds.push(page.js + ': twin definition of ' + name);
+        const buildCount = count(js, BUILD_CALL);
+        if (buildCount !== page.builds) wounds.push(page.js + ': jumpRailKit.build called ' + buildCount + ' times, expected ' + page.builds + ' (graph: enterThread first paint only; workflow-log: 0 — repaints go through chatPanel.repaint)');
+        const wireCount = count(js, WIRE_CALL);
+        if (wireCount !== EXPECTED_ONCE) wounds.push(page.js + ': jumpRailKit.wire called ' + wireCount + ' times, expected ' + EXPECTED_ONCE);
+        if (!js.includes(JUMP_RAIL_GUARD)) wounds.push(page.js + ': no fail-loud jump-rail guard at load');
+        if (!js.includes(KIT_SANITY_CALL)) wounds.push(page.js + ': door does not run the jump-rail kit suite');
+        const chatOrder = [JUMP_RAIL_JS, CHAT_PANEL_JS, page.js].map(f => html.indexOf(scriptTag(f)));
+        if (chatOrder.some(i => i < 0) || !(chatOrder[0] < chatOrder[1] && chatOrder[1] < chatOrder[2])) wounds.push(page.html + ': ' + CHAT_PANEL_JS + ' must load after ' + JUMP_RAIL_JS + ' and before ' + page.js);
+        if (!js.includes(CHAT_PANEL_GUARD)) wounds.push(page.js + ': no fail-loud chat-panel guard at load');
+        if (js.includes(functionDecl('settleThreadRows'))) wounds.push(page.js + ': settleThreadRows twin — the shared repaint lives in ' + CHAT_PANEL_JS);
+        const repaintCount = count(js, 'chatPanel.repaint(');
+        if (repaintCount !== EXPECTED_ONCE) wounds.push(page.js + ': chatPanel.repaint called ' + repaintCount + ' times, expected ' + EXPECTED_ONCE);
+        const buildRailCount = count(js, 'chatPanel.buildRail(');
+        if (buildRailCount !== EXPECTED_ONCE) wounds.push(page.js + ': chatPanel.buildRail called ' + buildRailCount + ' times, expected ' + EXPECTED_ONCE + ' (rebuildJumpRail)');
+        const bindExpandCount = count(js, DOCUMENT_ROOT_BIND_EXPAND_CALL);
+        if (bindExpandCount !== EXPECTED_ONCE) wounds.push(page.js + ': ' + DOCUMENT_ROOT_BIND_EXPAND_CALL + ' appears ' + bindExpandCount + ' times, expected ' + EXPECTED_ONCE + ' (unfold rebuilds the rail)');
+        const bareBindExpandCount = count(js, BARE_BIND_EXPAND_CALL);
+        if (bareBindExpandCount !== EXPECTED_NEVER) wounds.push(page.js + ': bare ' + BARE_BIND_EXPAND_CALL + ' appears ' + bareBindExpandCount + ' times, expected ' + EXPECTED_NEVER);
+        if (!js.includes(CHAT_PANEL_SANITY_CALL)) wounds.push(page.js + ': door does not run the chat-panel kit suite');
+        const list = js.match(/const SANITY_CHECKS = \[([\s\S]*?)\];/);
+        if (!list) { wounds.push(page.js + ': no SANITY_CHECKS list'); continue; }
+        for (const check of page.checks) if (!new RegExp('\\b' + check + '\\b').test(list[1])) wounds.push(page.js + ': SANITY_CHECKS does not name ' + check);
+    }
+    wounds.push(...htmlWearerWounds(), ...jsWearerWounds(), ...firstPaintWounds());
+    if (wounds.length) { console.error(wounds.join('\n')); process.exit(1); }
+})();
+JS
+# 29. one chat-panel kit, two thread pages — see the header.
+node - "$public" <<'JS' || { echo "check-js: FAILED - chat-panel kit pin: chat-panel.js is the one shared repaint home, its frozen export is spelled against PUBLIC_CHAT_PANEL with no dead exports, ISOLATED_RUN stays false, and every function is at most 10 lines (drift above)" >&2; fail=1; }
+(() => {
+    const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+    const [, , dir] = process.argv;
+    assert(typeof dir === 'string' && dir.length > 0, 'the pin reads a directory - pass Sources/api/Public');
+    const read = file => { const t = fs.readFileSync(path.join(dir, file), 'utf8'); assert(t.length > 0, file + ' is empty'); return t; };
+    const wounds = [];
+    const kit = read('chat-panel.js');
+    const list = kit.match(/PUBLIC_CHAT_PANEL = Object\.freeze\((\[[^\]]*\])\)/);
+    const literal = kit.match(/\.OpenLoopChatPanel = Object\.freeze\(\{([\s\S]*?)\}\);/);
+    if (!list || !literal) wounds.push('chat-panel.js: the export surface is one frozen object spelled against one PUBLIC_CHAT_PANEL list');
+    else {
+        const namesOf = text => (text.match(/[A-Za-z_][A-Za-z0-9_]*/g) || []).sort();
+        const listed = namesOf(list[1]), exported = namesOf(literal[1]);
+        if (listed.length !== exported.length || listed.some((name, i) => name !== exported[i])) wounds.push('chat-panel.js: PUBLIC_CHAT_PANEL and the frozen export object name different sets');
+        const callers = ['graph.js', 'workflow-log.js'].map(read).join('\n');
+        for (const name of listed) if (!new RegExp(`\\bchatPanel\\.${name}\\b`).test(callers)) wounds.push('chat-panel.js: dead export ' + name + ' — no page calls chatPanel.' + name);
+        for (const name of listed) if (!kit.includes('function ' + name + '(')) wounds.push('chat-panel.js: ' + name + ' missing');
+    }
+    if (!kit.includes('const ISOLATED_RUN = false;')) wounds.push('chat-panel.js: ISOLATED_RUN must stay false in the landed tree');
+    const blocks = kit.split(/^    function /m).slice(1);
+    for (const block of blocks) {
+        const lines = block.replace(/\n$/, '').split('\n');
+        if (lines.length > 10) wounds.push('chat-panel.js: function ' + lines[0].split('(')[0] + ' is ' + lines.length + ' lines, over the 10-line cap');
+    }
     if (wounds.length) { console.error(wounds.join('\n')); process.exit(1); }
 })();
 JS

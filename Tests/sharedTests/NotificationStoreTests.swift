@@ -69,11 +69,30 @@ final class NotificationStoreTests: XCTestCase {
         XCTAssertEqual(items.first?.prompt, nil)
     }
 
-    private func seedMessage(session: String, input: String, startedAt: Double) throws {
+    // Resumed run: the workflow-level row is written at resume time, after the
+    // original attempt's persona rows — the notification must still show the
+    // user's ask, not the first persona's assembled prompt.
+    func testResumedWorkflowItemShowsUserAskNotPersonaPrompt() async throws {
+        try seedMessage(session: "s1", input: "# Task (your scope)\n# Teammates & Teams\n# Instructions",
+                        startedAt: 90, personaId: "p1")
+        try seedMessage(session: "s1", input: "fix the bug", startedAt: 110)
+        try runEnd("s1", endedAt: 120)
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.first?.prompt, "fix the bug")
+    }
+
+    func testWorkflowItemWithOnlyPersonaRowsHasNilPrompt() async throws {
+        try seedMessage(session: "s1", input: "# Task (your scope)", startedAt: 90, personaId: "p1")
+        try runEnd("s1", endedAt: 100)
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.first?.prompt, nil)
+    }
+
+    private func seedMessage(session: String, input: String, startedAt: Double, personaId: String? = nil) throws {
         try LogManager.saveLog(
             RunLog(
                 success: true, took: 1, startedAt: startedAt, endedAt: startedAt + 1,
-                workflowId: "wf", personaId: nil, agent: "a",
+                workflowId: "wf", personaId: personaId, agent: "a",
                 msg: .init(input: input, output: "ok", parents: []),
                 session: session, level: nil
             ),

@@ -614,7 +614,7 @@ enum IdeaExecutor {
     private static func runWorkflow(_ idea: IdeaInfo, _ entry: MiniSubtask) async throws -> String {
         try await AgentBridge.runWorkflowViaRunner(
             instancePath: idea.instanceId, workflowId: idea.workflowId,
-            ask: entry.task, microtaskId: entry.id
+            ask: microtaskRunPrompt(text: idea.text, task: entry.task), microtaskId: entry.id
         )
     }
 

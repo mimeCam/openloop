@@ -181,7 +181,7 @@ public enum Notifications {
     }
 
     private static func ask(forSession session: String, at instancePath: String) -> String? {
-        (try? LogManager.fetchFirstAsk(session: session, at: instancePath)).flatMap { $0 }
+        (try? LogManager.fetchFirstWorkflowAsk(session: session, at: instancePath)).flatMap { $0 }
     }
 
     private static func nodeRunItems(at instancePath: String) throws -> [NotificationItem] {

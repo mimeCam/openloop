@@ -37,8 +37,8 @@
     const PERSONA_SELECTED_CLASS = 'selected';
     /** @type {{ id: string, html: string } | null} */ let panelMemo = null;
     let logsJson = '';
-    let runsCache = [];
-    let focusedRunId = null;
+    /** @type {any[]} */ let runsCache = [];
+    /** @type {string | null} */ let focusedRunId = null;
     let footerKey = null;
     let pendingRowFocus = null;
     let pendingRunFocus = null; // run to open once logs land — a ?run= deep link OR a freshly scheduled run; consumed in loadLogs
@@ -60,6 +60,13 @@
     const PAGE_SEEDS_EMPTY_THREAD = false;
     const seats = /** @type {Window & { OpenLoopSeats: SeatsKit }} */ (/** @type {unknown} */ (window)).OpenLoopSeats;
     if (!seats) throw new Error('graph: seats.js failed to load — the shared seats are required wiring, not an optional skin');
+    /** @typedef {{ build: (thread: any[], body: HTMLElement) => Element | null, wire: (page: { rebuild: () => void }) => void, runSanityChecks: () => void, geometry: (body: HTMLElement) => { top: number, height: number, offsets: number[] }, host: (body: HTMLElement) => HTMLElement | null, TOP_AIR: number }} JumpRailKit */
+    const jumpRailKit = /** @type {Window & { OpenLoopJumpRail: JumpRailKit }} */ (/** @type {unknown} */ (window)).OpenLoopJumpRail;
+    if (!jumpRailKit) throw new Error('graph: jump-rail.js failed to load — the shared jump rail is required wiring, not an optional skin');
+    /** @typedef {{ repaint: (adapter: { el: Element, thread: any[], rowsHtml: (thread: any[]) => string, syncChrome: (thread: any[]) => void, bind: (el: Element) => void }) => void, buildRail: (thread: any[], el: Element) => void, runSanityChecks: () => void }} ChatPanelKit */
+    const chatPanel = /** @type {Window & { OpenLoopChatPanel: ChatPanelKit }} */ (/** @type {unknown} */ (window)).OpenLoopChatPanel;
+    if (!chatPanel) throw new Error('graph: chat-panel.js failed to load — the shared chat panel is required wiring, not an optional skin');
+    jumpRailKit.wire({ rebuild: rebuildJumpRail });
 
     const $ = id => document.getElementById(id);
 
@@ -80,8 +87,6 @@
     /** @typedef {{ resolve: Function, tapAssign: Function, segments: Function, runLadderSanityChecks: Function }} LadderKit */
     const ladder = /** @type {Window & { OpenLoopLadder: LadderKit }} */ (/** @type {unknown} */ (window)).OpenLoopLadder;
     if (!ladder) throw new Error('graph: ladder.js failed to load — the resolver twin is required wiring, not an optional skin');
-    const slopLegend = /** @type {Window & { OpenLoopSlopLegend: { html: (prose: boolean) => string, hasProse: (markup: string) => boolean, bind: (scope: ParentNode) => void, reset: () => void, runSanityChecks: () => void } }} */ (/** @type {unknown} */ (window)).OpenLoopSlopLegend;
-    if (!slopLegend) throw new Error('graph: slop-legend.js failed to load — the Slop Sans note is required wiring, not an optional skin');
     const chipTitle = `Auto-refresh every ${POLL_SECONDS}s`;
     const chipFailTitle = `Couldn't refresh — retrying every ${POLL_SECONDS}s`;
     const CHIP_WARN_AT_SECONDS = 2;
@@ -2041,7 +2046,9 @@
         clearPanelMemo();
         inner.innerHTML = threadViewHtml(root, thread, pose.html);
         OpenLoopBubble.gateBubbles(inner);
-        inner.querySelector('.detail-panel-body').classList.add('run-enter');
+        const body = requireInside(requireEl(PANEL_INNER_ID), PANEL_BODY_SEL);
+        jumpRailKit.build(thread, body);
+        body.classList.add('run-enter');
         bindThreadMessages($('thread-messages')); // rows are interactive from the first paint — copy/edit/delete must not wait for the next poll
         bindRunViewControls();
     }
@@ -2051,25 +2058,13 @@
         const el = $(THREAD_MESSAGES_ID);
         if (!el) return;
         OpenLoopSqueeze.syncOrder(thread); // rows may vanish under the 5s poll — the selection never holds ghosts
-        const snapshots = { expansion: OpenLoopBubble.snapshotExpansion(el), reading: OpenLoopBubble.snapshotReading(el) };
-        el.innerHTML = threadRowsHtml(thread);
-        refreshThreadChrome(thread);
-        settleThreadRows(el, snapshots);
+        chatPanel.repaint({ el, thread, rowsHtml: threadRowsHtml, syncChrome: refreshThreadChrome, bind: bindThreadMessages });
     }
 
     function refreshThreadChrome(thread) {
         console.assert(Array.isArray(thread), 'refreshThreadChrome: thread must be an Array');
         refreshThreadHeaderMeta(thread);
         OpenLoopSqueeze.syncBtn(thread);
-    }
-
-    function settleThreadRows(el, { expansion, reading }) {
-        console.assert(el instanceof Element, 'settleThreadRows: el must be an Element');
-        console.assert(expansion instanceof Map && reading !== null, 'settleThreadRows: snapshots are required');
-        OpenLoopBubble.restoreExpansion(el, expansion);
-        OpenLoopBubble.gateBubbles(el);
-        OpenLoopBubble.restoreReading(el, reading);
-        bindThreadMessages(el);
     }
 
     // Header meta follows the thread, not just the first paint: the count and
@@ -2086,7 +2081,6 @@
 
     function bindThreadMessages(el) {
         if (!el) return;
-        slopLegend.bind(el);
         bindSummaryEdit(el);
         bindRunDelete(el);
         bindRunSplit(el);
@@ -2131,7 +2125,7 @@
     function threadRowsHtml(thread) {
         console.assert(Array.isArray(thread), 'threadRowsHtml: a thread is an array');
         const rows = thread.map(l => threadEntryHtml(l, thread)).join('');
-        return `${slopLegend.html(slopLegend.hasProse(rows))}${rows}${OpenLoopSqueeze.tailHtml(thread)}`;
+        return `${rows}${OpenLoopSqueeze.tailHtml(thread)}`;
     }
 
     // The thread reads as a chat, not a report: no RESULT/SUMMARY headings, the bubbles speak (state labels stay).
@@ -2505,6 +2499,15 @@
         // jsdom may not ship it — scrollTop reaches the same end, instantly.
         if (typeof body.scrollTo === 'function') body.scrollTo({ top: end, behavior: reducedMotion() ? 'auto' : 'smooth' });
         else body.scrollTop = end;
+    }
+
+    function rebuildJumpRail() {
+        console.assert(Array.isArray(runsCache), 'rebuildJumpRail: runsCache must be an Array');
+        console.assert(typeof focusedRunId === 'string' || focusedRunId === null, 'rebuildJumpRail: focusedRunId must be a string or null');
+        if (!focusedRunId) return;
+        const el = $(THREAD_MESSAGES_ID);
+        console.assert(el instanceof Element, 'rebuildJumpRail: thread messages element must be present when a run is focused');
+        if (el instanceof Element) chatPanel.buildRail(threadOf(focusedRunId, runsCache), el);
     }
 
     // The thread's direct answer: no RESULT heading, the bubble is the message (state labels stay); fold depth 2 — a reference copy under the summary.
@@ -3099,6 +3102,9 @@
         checkAuditBand, checkThreadHeaderMeta, checkRootRunOf,
         checkRootRunsActivity, checkActivityOf, checkRootMetaTip, checkSyncUrlHelper,
         checkSyncUrlWiring, checkConsumePendingRunFocus, checkThreadOpensAtTip, checkThreadReadingStill,
+        checkJumpRailSuite, checkJumpRailBuild, checkJumpRailSingle, checkJumpRailAfterGate,
+        checkJumpRailGeometry, checkJumpRailTap, checkJumpRailActive, checkJumpRailVisibility, checkJumpRailRebuild, checkJumpRailAbsent,
+        checkJumpRailSqueeze, checkJumpRailAfterUnfold,
         checkFooterStructure, checkFooterImmovable, checkFooterFadeSuppressed,
         checkComposerCapped, checkCmdEnterDockEscape, checkComposerCmdEnterModes,
         checkScheduleRunFocus, checkFooterAbsentInNodeView, checkNodeTitleEveryCard,
@@ -3122,8 +3128,8 @@
         seats.runSanityChecks();
         OpenLoopPanel.runPanelSanityChecks();
         OpenLoopBubble.runBubbleSanityChecks();
+        chatPanel.runSanityChecks();
         OpenLoopBlocks.runBlocksSanityChecks();
-        slopLegend.runSanityChecks();
         ladder.runLadderSanityChecks(); // the resolver twin under the same gate
     }
 
@@ -3372,19 +3378,7 @@
             'slopProse: the summary and analysis text elements carry the marker');
         console.assert(!summarySection({ id: 'n1', summary: 's', status: 'success' }).includes('slop-prose'),
             'slopProse: the node view summary is out of scope — chat threads only');
-        checkThreadSlopLegend();
         console.log('OK: thread Slop Sans (summary + analysis only)');
-    }
-
-    function checkThreadSlopLegend() {
-        const plain = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, completed_at: 2, prompt: 'p', output: 'o' };
-        console.assert(!threadRowsHtml([plain]).includes('slop-legend'), 'slopLegend: a prose-less thread shows no legend');
-        console.assert(!threadRowsHtml([{ ...plain, prompt: 'slop-prose' }]).includes('slop-legend'),
-            'slopLegend: the bare word in prompt text is not a class — no legend');
-        slopLegend.reset();
-        console.assert(threadRowsHtml([{ ...plain, summary: 's' }]).includes('slop-legend'),
-            'slopLegend: a Slop-bearing thread leads with the legend');
-        slopLegend.reset();
     }
 
     // per-turn delete pins: a quiet kit bin in every row's meta, disabled in flight, copy cross-pinned with workflow-log.js
@@ -3959,6 +3953,459 @@
 
     function scrollBody() {
         return requireInside(requireEl(PANEL_INNER_ID), PANEL_BODY_SEL);
+    }
+
+    const RAIL_TEST_OFFSET_TOLERANCE_PX = 2;
+    const RAIL_TEST_RECT_TOLERANCE_PX = 1;
+    const RAIL_TEST_TALL_REPLY_LINES = 40;
+    const RAIL_TEST_BOUND_VALUE = '1';
+    const RAIL_TEST_ROOT_RUN_ID = 'r1';
+    const RAIL_TEST_SECOND_RUN_ID = 'r2';
+    const RAIL_TEST_THIRD_RUN_ID = 'r3';
+    const RAIL_TEST_FOURTH_RUN_ID = 'r4';
+    const RAIL_TEST_NODE_ID = 'n1';
+    const RAIL_TEST_TAKEN_UNITS = 1;
+    const RAIL_TEST_DOT_COUNT = 3;
+    const RAIL_TEST_FOURTH_DOT_COUNT = 4;
+    const RAIL_TEST_ACTIVE_DOT_INDEX = 0;
+    const RAIL_TEST_REST_DOT_INDEX = 1;
+    const RAIL_TEST_DOT_WIDTH_PX = '12px';
+    const RAIL_TEST_TRACK_WIDTH_PX = '3px';
+    const RAIL_TEST_BORDER_WIDTH_PX = '2px';
+    const RAIL_TEST_PANEL_FLEX = '0 0 360px';
+    const RAIL_TEST_UNFOLD_DOT_COUNT = 3;
+    const RAIL_TEST_TRACK_RGB = 'rgb(74, 107, 148)';
+    const RAIL_TEST_WELL_RGB = 'rgb(29, 63, 102)';
+    const RAIL_TEST_RING_RGB = 'rgb(230, 232, 238)';
+    const RAIL_TEST_ACCENT_RGB = 'rgb(10, 132, 255)';
+    const RAIL_TEST_SEAT_RGB = 'rgb(27, 30, 39)';
+    const RAIL_TEST_TIP_BORDER_RGB = 'rgb(118, 125, 144)';
+    const RAIL_TEST_RAIL_SELECTOR = '.jump-rail';
+    const RAIL_TEST_DOT_SELECTOR = '.jump-rail-dot';
+    const RAIL_TEST_ACTIVE_DOT_SELECTOR = '.jump-rail-dot.is-active';
+    const RAIL_TEST_TRACK_SELECTOR = '.jump-rail-track';
+    const RAIL_TEST_TIP_SELECTOR = '.jump-rail-tip';
+    const RAIL_TEST_RUN_ROW_SELECTOR = '.run-log';
+    const RAIL_TEST_ACTIVE_DOT_CLASS = 'is-active';
+    const RAIL_TEST_PANEL_BODY_CLASS = 'detail-panel-body';
+    const RAIL_TEST_PANEL_RESIZED_EVENT = 'openloop:panel-resized';
+
+    /** @param {HTMLElement} body @returns {HTMLElement} */
+    function requireRail(body) {
+        console.assert(body instanceof Element, 'rail test: body must be an Element');
+        const parent = jumpRailKit.host(body);
+        console.assert(parent !== null, 'rail test: scroll body has no panel host');
+        if (!parent) throw new Error('rail test: scroll body has no panel host');
+        return requireInside(parent, RAIL_TEST_RAIL_SELECTOR);
+    }
+
+    /** @param {HTMLElement} rail @returns {HTMLElement[]} */
+    function railDots(rail) {
+        console.assert(rail instanceof Element, 'railDots: rail must be an Element');
+        if (!(rail instanceof Element)) throw new Error('railDots: rail must be an Element');
+        return /** @type {HTMLElement[]} */ ([...rail.querySelectorAll(RAIL_TEST_DOT_SELECTOR)]);
+    }
+
+    /** @param {string} id @param {string | null} parent @param {string} prompt @param {string} output @param {string} summary @param {number} at @returns {any} */
+    function railRow(id, parent, prompt, output, summary, at) {
+        console.assert(typeof id === 'string' && id.length > 0 && (typeof parent === 'string' || parent === null) && typeof prompt === 'string' && typeof output === 'string' && typeof summary === 'string' && Number.isFinite(at), 'railRow: id, parent, prompt, output, summary and at must match their JSDoc');
+        if (typeof id !== 'string' || !id.length || !(typeof parent === 'string' || parent === null) || typeof prompt !== 'string' || typeof output !== 'string' || typeof summary !== 'string' || !Number.isFinite(at)) throw new Error('railRow: id, parent, prompt, output, summary and at must match their JSDoc');
+        return { id, root_run_id: RAIL_TEST_ROOT_RUN_ID, parent_run_id: parent, status: 'success', took: RAIL_TEST_TAKEN_UNITS, created_at: at, completed_at: at + RAIL_TEST_TAKEN_UNITS, prompt, output, summary };
+    }
+
+    /** @returns {any[]} */
+    function railThread() {
+        return [
+            railRow(RAIL_TEST_ROOT_RUN_ID, null, 'First question', 'one line', 'short summary', 1),
+            railRow(RAIL_TEST_SECOND_RUN_ID, RAIL_TEST_ROOT_RUN_ID, 'Second question\nsecond line', 'reply two', 'medium summary', 2),
+            railRow(RAIL_TEST_THIRD_RUN_ID, RAIL_TEST_SECOND_RUN_ID, 'Third question', 'reply three', 'tail summary', 3),
+        ];
+    }
+
+    /** @param {any[]} thread @returns {HTMLElement} */
+    function enterRailThread(thread) {
+        console.assert(Array.isArray(thread) && thread.length > 0 && thread[0].id === RAIL_TEST_ROOT_RUN_ID, 'enterRailThread: thread must be a non-empty Array rooted at r1');
+        if (!Array.isArray(thread) || !thread.length || thread[0].id !== RAIL_TEST_ROOT_RUN_ID) throw new Error('enterRailThread: thread must be a non-empty Array rooted at r1');
+        runsCache = thread;
+        focusedRunId = RAIL_TEST_ROOT_RUN_ID;
+        selectedId = RAIL_TEST_NODE_ID;
+        enterThread(thread[0]);
+        return requireInside(requireEl(PANEL_INNER_ID), PANEL_BODY_SEL);
+    }
+
+    function checkJumpRailSuite() { jumpRailKit.runSanityChecks(); }
+
+    function checkJumpRailBuild() {
+        const rail = requireRail(enterRailThread(railThread()));
+        console.assert(railDots(rail).length === RAIL_TEST_DOT_COUNT, 'rail build: one dot per question');
+        console.assert(railDots(rail).map(d => d.dataset.runId).join() === [RAIL_TEST_ROOT_RUN_ID, RAIL_TEST_SECOND_RUN_ID, RAIL_TEST_THIRD_RUN_ID].join(), 'rail build: dots follow thread order');
+        console.assert(requireInside(rail, RAIL_TEST_DOT_SELECTOR).getAttribute('aria-label') === 'Question 1 of 3: First question', 'rail build: aria names position + prompt');
+        closePanel();
+        checkJumpRailSingle();
+        console.log('OK: jump rail build');
+    }
+
+    function checkJumpRailSingle() {
+        enterRailThread([railRow(RAIL_TEST_ROOT_RUN_ID, null, 'Only question', 'o', 's', 1)]);
+        console.assert(!document.querySelector(RAIL_TEST_RAIL_SELECTOR), 'rail build: one question has no rail');
+        closePanel();
+    }
+
+    /** @returns {any[]} */
+    function railGateThread() {
+        const tall = Array.from({ length: RAIL_TEST_TALL_REPLY_LINES }, (_, i) => `line ${i + 1}`).join('\n');
+        return [railRow(RAIL_TEST_ROOT_RUN_ID, null, 'Tall question', 'o', tall, 1), railRow(RAIL_TEST_SECOND_RUN_ID, RAIL_TEST_ROOT_RUN_ID, 'Short question', 'o', 's', 2), railRow(RAIL_TEST_THIRD_RUN_ID, RAIL_TEST_SECOND_RUN_ID, 'Tail question', 'o', 's', 3)];
+    }
+
+    /** @param {HTMLElement} rail @param {number[]} expected */
+    function assertRailOffsets(rail, expected) {
+        console.assert(rail instanceof Element && Array.isArray(expected), 'assertRailOffsets: rail must be an Element and expected an Array');
+        const got = railDots(rail).map(d => parseFloat(d.style.top));
+        console.assert(got.length === expected.length, 'rail after gate: dot count matches expected');
+        console.assert(got.every((v, i) => Math.abs(v - expected[i]) <= RAIL_TEST_OFFSET_TOLERANCE_PX), 'rail after gate: dots follow folded reply heights');
+    }
+
+    function checkJumpRailAfterGate() {
+        if (!OpenLoopBubble.layoutWorks()) { console.log('OK: jump rail after gate (skipped — no layout engine)'); return; }
+        const body = enterRailThread(railGateThread());
+        assertRailOffsets(requireRail(body), jumpRailKit.geometry(body).offsets);
+        closePanel();
+        console.log('OK: jump rail measures folded replies');
+    }
+
+    /** @returns {any[]} */
+    function railThreadFour() {
+        return [
+            ...railThread(),
+            railRow(RAIL_TEST_FOURTH_RUN_ID, RAIL_TEST_THIRD_RUN_ID, 'Fourth question', 'reply four', 'fourth summary', 4),
+        ];
+    }
+
+    /** @param {DOMRect} rect @returns {{ x: number, y: number }} */
+    function railCentre(rect) {
+        const finite = [rect.left, rect.top, rect.width, rect.height].every(Number.isFinite);
+        console.assert(finite, 'railCentre: rect must be finite');
+        if (!finite) throw new Error('railCentre: rect must be finite');
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+
+    /** @param {number} got @param {number} want @param {string} what */
+    function assertRailClose(got, want, what) {
+        const close = Number.isFinite(got) && Number.isFinite(want) && Math.abs(got - want) <= RAIL_TEST_RECT_TOLERANCE_PX;
+        console.assert(close, `rail geometry: ${what} within ${RAIL_TEST_RECT_TOLERANCE_PX}px`);
+        if (!close) throw new Error(`rail geometry: ${what}`);
+    }
+
+    /** @param {HTMLElement[]} dots @param {DOMRect} trackRect */
+    function assertRailDotCentres(dots, trackRect) {
+        console.assert(dots.length >= RAIL_TEST_FOURTH_DOT_COUNT, 'rail geometry: centres need at least four dots');
+        if (dots.length < RAIL_TEST_FOURTH_DOT_COUNT) throw new Error('rail geometry: centres need at least four dots');
+        const trackCentre = railCentre(trackRect);
+        dots.forEach(dot => assertRailClose(railCentre(dot.getBoundingClientRect()).x, trackCentre.x, 'dot centre-x == track centre-x'));
+        assertRailClose(railCentre(dots[0].getBoundingClientRect()).y, trackRect.top, 'first dot centre-y == track top');
+        assertRailClose(railCentre(dots[dots.length - 1].getBoundingClientRect()).y, trackRect.bottom, 'last dot centre-y == track bottom');
+    }
+
+    /** @param {HTMLElement} rail @param {number[]} offsets */
+    function assertRailPaintedOffsets(rail, offsets) {
+        console.assert(rail instanceof Element && offsets.length >= RAIL_TEST_FOURTH_DOT_COUNT, 'rail geometry: painted offsets need at least four dots');
+        if (!(rail instanceof Element) || offsets.length < RAIL_TEST_FOURTH_DOT_COUNT) throw new Error('rail geometry: painted offsets need at least four dots');
+        const top = rail.getBoundingClientRect().top;
+        railDots(rail).forEach((dot, i) => assertRailClose(railCentre(dot.getBoundingClientRect()).y, top + offsets[i], `dot ${i} centre-y == rail top + offset`));
+    }
+
+    /** @param {HTMLElement[]} dots @param {number[]} offsets */
+    function assertRailGeometryShape(dots, offsets) {
+        console.assert(dots.length >= RAIL_TEST_FOURTH_DOT_COUNT && offsets.length === dots.length, 'rail geometry: at least four dots, one offset each');
+        if (!(dots.length >= RAIL_TEST_FOURTH_DOT_COUNT && offsets.length === dots.length)) throw new Error('rail geometry: at least four dots, one offset each');
+        console.assert(offsets.every((v, i) => i === 0 || v > offsets[i - 1]), 'rail geometry: offsets strictly increasing');
+        if (!offsets.every((v, i) => i === 0 || v > offsets[i - 1])) throw new Error('rail geometry: offsets strictly increasing');
+    }
+
+    /** @param {HTMLElement} body */
+    function assertRailGeometry(body) {
+        console.assert(body instanceof Element, 'rail geometry: body must be an Element');
+        if (!(body instanceof Element)) throw new Error('rail geometry: body must be an Element');
+        const rail = requireRail(body);
+        const dots = railDots(rail);
+        const offsets = jumpRailKit.geometry(body).offsets;
+        assertRailGeometryShape(dots, offsets);
+        assertRailDotCentres(dots, requireInside(rail, RAIL_TEST_TRACK_SELECTOR).getBoundingClientRect());
+        assertRailPaintedOffsets(rail, offsets);
+    }
+
+    function checkJumpRailGeometry() {
+        if (!OpenLoopBubble.layoutWorks()) { console.log('OK: jump rail geometry (skipped — no layout engine)'); return; }
+        assertRailGeometry(enterRailThread(railThreadFour()));
+        closePanel();
+        console.log('OK: jump rail geometry — track through dot centres');
+    }
+
+    /** @param {HTMLElement} body @param {string} runId @returns {HTMLElement} */
+    function railDotById(body, runId) {
+        console.assert(body instanceof Element && typeof runId === 'string' && runId.length > 0, 'railDotById: body must be an Element and runId a non-empty string');
+        const parent = jumpRailKit.host(body);
+        console.assert(parent !== null, 'rail test: scroll body has no panel host');
+        if (!parent) throw new Error('rail test: scroll body has no panel host');
+        return requireInside(parent, `${RAIL_TEST_DOT_SELECTOR}[data-run-id="${runId}"]`);
+    }
+
+    /** @param {HTMLElement} body @param {{ top: number, behavior: string } | null} seen */
+    function assertRailTapTarget(body, seen) {
+        console.assert(body instanceof Element && seen !== null, 'rail tap: body must be an Element and the dot must scroll it');
+        if (!seen) throw new Error('rail tap: dot scrolls the body');
+        const row = requireInside(body, `${RAIL_TEST_RUN_ROW_SELECTOR}[data-run-id="${RAIL_TEST_SECOND_RUN_ID}"]`);
+        const want = Math.max(0, body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top - jumpRailKit.TOP_AIR);
+        console.assert(Math.abs(seen.top - want) <= RAIL_TEST_OFFSET_TOLERANCE_PX, 'rail tap: question lands at the top air');
+    }
+
+    /** @param {{ top: number, behavior: string } | null} seen */
+    function assertRailTapSeen(seen) {
+        console.assert(seen !== null, 'rail tap: dot scrolls the body');
+        if (!seen) throw new Error('rail tap: dot scrolls the body');
+        console.assert(seen.behavior === (reducedMotion() ? 'auto' : 'smooth'), 'rail tap: motion follows reduced-motion');
+    }
+
+    function checkJumpRailTap() {
+        const body = enterRailThread(railThread());
+        const proto = /** @type {any} */ (Element.prototype), real = proto.scrollTo;
+        /** @type {{ top: number, behavior: string } | null} */ let seen = null;
+        proto.scrollTo = function (/** @type {any} */ opts) { if (this instanceof HTMLElement && this.classList.contains(RAIL_TEST_PANEL_BODY_CLASS)) seen = opts; };
+        try { railDotById(body, RAIL_TEST_SECOND_RUN_ID).click(); } finally { if (real) proto.scrollTo = real; else delete proto.scrollTo; }
+        assertRailTapSeen(seen);
+        if (OpenLoopBubble.layoutWorks()) assertRailTapTarget(body, seen);
+        closePanel();
+        console.log('OK: jump rail tap');
+    }
+
+    /** @param {HTMLElement} body @param {number} top */
+    function railScrollTo(body, top) {
+        console.assert(body instanceof HTMLElement && Number.isFinite(top) && top >= 0, 'railScrollTo: body must be an HTMLElement and top a finite non-negative number');
+        if (!(body instanceof HTMLElement) || !Number.isFinite(top) || top < 0) throw new Error('railScrollTo: body must be an HTMLElement and top a finite non-negative number');
+        body.scrollTop = top;
+        body.dispatchEvent(new Event('scroll'));
+    }
+
+    /** @param {HTMLElement} body @param {string} runId */
+    function assertRailActive(body, runId) {
+        const rail = requireRail(body);
+        const active = requireInside(rail, RAIL_TEST_ACTIVE_DOT_SELECTOR);
+        console.assert(active.dataset.runId === runId, `rail active: ${runId} is marked`);
+        console.assert(railDots(rail).filter(d => d.classList.contains(RAIL_TEST_ACTIVE_DOT_CLASS)).length === 1, 'rail active: exactly one dot marked');
+        console.assert(railDots(rail).filter(d => d.getAttribute('aria-current') === 'true').length === 1, 'rail active: exactly one aria-current');
+        console.assert(active.getAttribute('aria-current') === 'true', 'rail active: aria-current on the marked dot');
+    }
+
+    /** @param {HTMLElement} body @param {string} runId @returns {number} */
+    function railLandingTop(body, runId) {
+        console.assert(body instanceof Element && typeof runId === 'string' && runId.length > 0, 'railLandingTop: body must be an Element and runId a non-empty string');
+        const row = requireInside(body, `${RAIL_TEST_RUN_ROW_SELECTOR}[data-run-id="${runId}"]`);
+        return Math.max(0, Math.ceil(body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top - jumpRailKit.TOP_AIR));
+    }
+
+    /** @param {HTMLElement} body @param {string} runId */
+    function railLandOn(body, runId) {
+        railScrollTo(body, railLandingTop(body, runId));
+        assertRailActive(body, runId);
+    }
+
+    /** @param {HTMLElement} body */
+    function railLandThrough(body) {
+        railLandOn(body, RAIL_TEST_SECOND_RUN_ID);
+        railLandOn(body, RAIL_TEST_THIRD_RUN_ID);
+        railLandOn(body, RAIL_TEST_SECOND_RUN_ID);
+        railLandOn(body, RAIL_TEST_ROOT_RUN_ID);
+    }
+
+    /** @param {HTMLElement} body */
+    function railActiveAfterRepaint(body) {
+        refreshThreadMessages(threadOf(RAIL_TEST_ROOT_RUN_ID, runsCache));
+        railLandOn(body, RAIL_TEST_SECOND_RUN_ID);
+        railLandOn(body, RAIL_TEST_ROOT_RUN_ID);
+    }
+
+    function assertJumpRailActive() {
+        const body = enterRailThread(railThread());
+        body.style.flex = RAIL_TEST_PANEL_FLEX;
+        railLandThrough(body);
+        railScrollTo(body, 0);
+        assertRailActive(body, RAIL_TEST_ROOT_RUN_ID);
+        railScrollTo(body, body.scrollHeight);
+        assertRailActive(body, RAIL_TEST_THIRD_RUN_ID);
+        railActiveAfterRepaint(body);
+    }
+
+    function checkJumpRailActive() {
+        if (!OpenLoopBubble.layoutWorks()) { console.log('OK: jump rail active (skipped — no layout engine)'); return; }
+        withUnslidPanel(() => { assertJumpRailActive(); return 0; });
+        console.log('OK: jump rail active follows scroll');
+    }
+
+    /** @param {Element} el @param {string} want @param {string} what */
+    function assertRailComputed(el, want, what) {
+        console.assert(el instanceof Element && typeof want === 'string' && typeof what === 'string', 'assertRailComputed: el must be an Element and want and what strings');
+        const got = getComputedStyle(el).backgroundColor;
+        console.assert(got === want, `rail visibility: ${what} background is opaque ${want}, got ${got}`);
+    }
+
+    /** @param {Element} el @param {string} want @param {string} what */
+    function assertRailBorder(el, want, what) {
+        console.assert(el instanceof Element && typeof want === 'string' && typeof what === 'string', 'assertRailBorder: el must be an Element and want and what strings');
+        const style = getComputedStyle(el);
+        console.assert(style.borderTopWidth === RAIL_TEST_BORDER_WIDTH_PX && style.borderTopStyle === 'solid', `rail visibility: ${what} border is ${RAIL_TEST_BORDER_WIDTH_PX} solid`);
+        console.assert(style.borderTopColor === want, `rail visibility: ${what} border is ${want}, got ${style.borderTopColor}`);
+    }
+
+    /** @param {HTMLElement} rail */
+    function assertRailDotFaces(rail) {
+        console.assert(rail instanceof Element, 'assertRailDotFaces: rail must be an Element');
+        const dots = railDots(rail);
+        console.assert(dots.length > RAIL_TEST_REST_DOT_INDEX, 'rail visibility: faces need an active and a rest dot');
+        assertRailComputed(dots[RAIL_TEST_ACTIVE_DOT_INDEX], RAIL_TEST_ACCENT_RGB, 'active dot');
+        assertRailBorder(dots[RAIL_TEST_ACTIVE_DOT_INDEX], RAIL_TEST_RING_RGB, 'active dot');
+        assertRailComputed(dots[RAIL_TEST_REST_DOT_INDEX], RAIL_TEST_WELL_RGB, 'rest dot');
+        assertRailBorder(dots[RAIL_TEST_REST_DOT_INDEX], RAIL_TEST_RING_RGB, 'rest dot');
+        console.assert(dots.every(d => getComputedStyle(d).width === RAIL_TEST_DOT_WIDTH_PX), `rail visibility: dots are ${RAIL_TEST_DOT_WIDTH_PX}`);
+    }
+
+    /** @param {HTMLElement} rail */
+    function assertRailChrome(rail) {
+        console.assert(rail instanceof Element && railDots(rail).length > RAIL_TEST_REST_DOT_INDEX, 'assertRailChrome: rail must be an Element with a rest dot');
+        const track = requireInside(rail, RAIL_TEST_TRACK_SELECTOR);
+        assertRailComputed(track, RAIL_TEST_TRACK_RGB, 'track');
+        console.assert(getComputedStyle(track).width === RAIL_TEST_TRACK_WIDTH_PX, `rail visibility: track is ${RAIL_TEST_TRACK_WIDTH_PX}`);
+        const tip = requireInside(railDots(rail)[RAIL_TEST_REST_DOT_INDEX], RAIL_TEST_TIP_SELECTOR);
+        assertRailComputed(tip, RAIL_TEST_SEAT_RGB, 'tip');
+        console.assert(getComputedStyle(tip).borderTopColor === RAIL_TEST_TIP_BORDER_RGB, 'rail visibility: tip border is opaque');
+    }
+
+    function checkJumpRailVisibility() {
+        if (!OpenLoopBubble.layoutWorks()) { console.log('OK: jump rail visibility (skipped — no layout engine)'); return; }
+        const body = enterRailThread(railThread());
+        const rail = requireRail(body);
+        assertRailDotFaces(rail);
+        assertRailChrome(rail);
+        closePanel();
+        console.log('OK: jump rail dots and track are opaque');
+    }
+
+    function checkJumpRailRebuild() {
+        const body = enterRailThread(railThread());
+        const parent = railRebuildParent(body);
+        assertRailRebuiltOnce(parent, body);
+        railRebuildFourthQuestion(body);
+        document.dispatchEvent(new CustomEvent(RAIL_TEST_PANEL_RESIZED_EVENT));
+        console.assert(parent.querySelectorAll(RAIL_TEST_RAIL_SELECTOR).length === 1, 'rail rebuild: panel-resized rebuilds once');
+        closePanel();
+        console.log('OK: jump rail rebuild');
+    }
+
+    /** @param {HTMLElement} body @returns {HTMLElement} */
+    function railRebuildParent(body) {
+        console.assert(body instanceof Element, 'railRebuildParent: body must be an Element');
+        refreshThreadMessages(threadOf(RAIL_TEST_ROOT_RUN_ID, runsCache));
+        const parent = jumpRailKit.host(body);
+        console.assert(parent instanceof HTMLElement, 'rail rebuild: scroll body has no panel host');
+        if (!(parent instanceof HTMLElement)) throw new Error('rail rebuild: scroll body has no panel host');
+        return parent;
+    }
+
+    /** @param {HTMLElement} parent @param {HTMLElement} body */
+    function assertRailRebuiltOnce(parent, body) {
+        console.assert(parent instanceof Element && body instanceof Element, 'assertRailRebuiltOnce: parent and body must be Elements');
+        console.assert(parent.querySelectorAll(RAIL_TEST_RAIL_SELECTOR).length === 1, 'rail rebuild: one rail after repaint');
+        console.assert(body.dataset.jumpRailBound === RAIL_TEST_BOUND_VALUE, 'rail rebuild: one scroll listener per body');
+    }
+
+    /** @param {HTMLElement} body */
+    function railRebuildFourthQuestion(body) {
+        console.assert(body instanceof Element, 'railRebuildFourthQuestion: body must be an Element');
+        runsCache.push(railRow(RAIL_TEST_FOURTH_RUN_ID, RAIL_TEST_THIRD_RUN_ID, 'Fourth question', 'o4', 's4', 4));
+        refreshThreadMessages(threadOf(RAIL_TEST_ROOT_RUN_ID, runsCache));
+        console.assert(railDots(requireRail(body)).length === RAIL_TEST_FOURTH_DOT_COUNT, 'rail rebuild: dot count follows the thread');
+    }
+
+    function checkJumpRailSqueeze() {
+        OpenLoopSqueeze.enter();
+        try {
+            enterRailThread(railThread());
+            refreshThreadMessages(threadOf(RAIL_TEST_ROOT_RUN_ID, runsCache));
+            console.assert(!document.querySelector(RAIL_TEST_RAIL_SELECTOR), 'rail squeeze: squeeze mode paints no rail');
+        } finally { OpenLoopSqueeze.exit(); closePanel(); }
+        console.log('OK: jump rail squeeze');
+    }
+
+    function checkJumpRailAbsent() {
+        requireRail(enterRailThread(railThread()));
+        requireEl(PANEL_INNER_ID).innerHTML = '';
+        closePanel();
+        console.assert(!document.querySelector(RAIL_TEST_RAIL_SELECTOR), 'rail absent: leaving the thread wipes the rail');
+        console.log('OK: jump rail absent outside a thread');
+    }
+
+    /** @param {HTMLElement} body @param {string} firstId @param {string} secondId @returns {number} */
+    function railSegment(body, firstId, secondId) {
+        console.assert(body instanceof HTMLElement && typeof firstId === 'string' && typeof secondId === 'string', 'railSegment: body must be an HTMLElement and ids strings');
+        if (!(body instanceof HTMLElement) || typeof firstId !== 'string' || typeof secondId !== 'string') throw new Error('railSegment: body must be an HTMLElement and ids strings');
+        return parseFloat(railDotById(body, secondId).style.top) - parseFloat(railDotById(body, firstId).style.top);
+    }
+
+    /** @param {HTMLElement} body @returns {number} */
+    function railSegmentBefore(body) {
+        assertRailOffsets(requireRail(body), jumpRailKit.geometry(body).offsets);
+        return railSegment(body, RAIL_TEST_ROOT_RUN_ID, RAIL_TEST_SECOND_RUN_ID);
+    }
+
+    /** @param {HTMLElement} row @returns {HTMLElement} */
+    function firstVisibleDoor(row) {
+        console.assert(row instanceof Element, 'firstVisibleDoor: row must be an Element');
+        if (!(row instanceof Element)) throw new Error('firstVisibleDoor: row must be an Element');
+        const btn = /** @type {HTMLElement[]} */ ([...row.querySelectorAll('.wl-expand-btn')]).find(b => !b.hidden);
+        if (!(btn instanceof HTMLElement)) throw new Error('rail after unfold: no visible expand door in row');
+        return btn;
+    }
+
+    /** @param {Element} row @param {Element} btn @param {Element} text */
+    function assertDoorConsumed(row, btn, text) {
+        console.assert(row instanceof Element && btn instanceof Element && text instanceof Element, 'assertDoorConsumed: row, door and text must be Elements');
+        if (!(row instanceof Element) || !(btn instanceof Element) || !(text instanceof Element)) throw new Error('assertDoorConsumed: row, door and text must be Elements');
+        console.assert(!row.contains(btn), 'rail after unfold: door is consumed');
+        console.assert(text.classList.contains('expanded') && !text.classList.contains('truncated'), 'rail after unfold: text is expanded');
+    }
+
+    /** @param {HTMLElement} body @param {string} runId */
+    function unfoldRailDoor(body, runId) {
+        console.assert(body instanceof HTMLElement && typeof runId === 'string' && runId.length > 0, 'unfoldRailDoor: body must be an HTMLElement and runId a non-empty string');
+        if (!(body instanceof HTMLElement) || typeof runId !== 'string' || !runId.length) throw new Error('unfoldRailDoor: body must be an HTMLElement and runId a non-empty string');
+        OpenLoopBubble.bindExpand(body, rebuildJumpRail);
+        const row = requireInside(body, `${RAIL_TEST_RUN_ROW_SELECTOR}[data-run-id="${runId}"]`);
+        const btn = firstVisibleDoor(row);
+        const text = btn.parentElement?.querySelector('.wl-bubble-text');
+        console.assert(text instanceof Element, 'rail after unfold: no bubble text for door');
+        if (!(text instanceof Element)) throw new Error('rail after unfold: no bubble text for door');
+        btn.click();
+        assertDoorConsumed(row, btn, text);
+    }
+
+    /** @param {HTMLElement} body @param {number} before */
+    function assertUnfoldedRail(body, before) {
+        console.assert(body instanceof HTMLElement && Number.isFinite(before), 'assertUnfoldedRail: body must be an HTMLElement and before a finite number');
+        if (!(body instanceof HTMLElement) || !Number.isFinite(before)) throw new Error('assertUnfoldedRail: body must be an HTMLElement and before a finite number');
+        const rail = requireRail(body);
+        console.assert(document.querySelectorAll(RAIL_TEST_RAIL_SELECTOR).length === 1, 'rail after unfold: exactly one rail');
+        console.assert(railDots(rail).length === RAIL_TEST_UNFOLD_DOT_COUNT, 'rail after unfold: still 3 dots');
+        console.assert(railSegment(body, RAIL_TEST_ROOT_RUN_ID, RAIL_TEST_SECOND_RUN_ID) > before, 'rail after unfold: segment lengthens');
+        assertRailOffsets(rail, jumpRailKit.geometry(body).offsets);
+    }
+
+    function checkJumpRailAfterUnfold() {
+        if (!OpenLoopBubble.layoutWorks()) { console.log('OK: jump rail after unfold (skipped — no layout engine)'); return; }
+        const body = enterRailThread(railGateThread());
+        const before = railSegmentBefore(body);
+        unfoldRailDoor(body, RAIL_TEST_ROOT_RUN_ID);
+        assertUnfoldedRail(body, before);
+        closePanel();
+        console.log('OK: jump rail after unfold — segment follows the unfolded reply');
     }
 
     // scheduleRunFocus names its own ordering invariant: selectNode FIRST
@@ -5705,7 +6152,7 @@
         // One door listener for panel + cells + threads (capture-phase
         // delegation — see bubble.js: a cell's door must open the fold,
         // not the panel).
-        OpenLoopBubble.bindExpand();
+        OpenLoopBubble.bindExpand(null, rebuildJumpRail);
         // One copy listener, same contract: bubble.js renders the copy
         // button, so it owns the tap — including the execCommand fallback
         // for insecure origins and every re-rendered/swapped-in bubble.

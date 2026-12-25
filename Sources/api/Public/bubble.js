@@ -126,8 +126,11 @@
 
     // Once per page, at init — delegated on document in the CAPTURE phase, so a door inside a click-target card is heard BEFORE the card's own bubble-phase listener; stopPropagation keeps the tap a fold-opening, not a fold-and-open-panel.
     // One binding survives every innerHTML rewrite (5s polls, sub-section swaps) with zero listener stacking.
-    function bindExpand(root) {
-        (root || document).addEventListener('click', onDoorTap, true);
+    /** @param {Element | Document | null | undefined} root @param {(() => void) | undefined} [onExpand] */
+    function bindExpand(root, onExpand) {
+        console.assert(root === null || root === undefined || root instanceof Element || root instanceof Document, 'bindExpand: root must be an Element, Document, null or undefined');
+        const host = root ?? document;
+        host.addEventListener('click', e => onDoorTap(/** @type {MouseEvent} */ (e), onExpand), true);
     }
 
     // ── Copy ──────────────────────────────────────────────────────────────────
@@ -176,23 +179,29 @@
         return ok ? Promise.resolve() : Promise.reject(new Error('execCommand copy failed'));
     }
 
-    function onDoorTap(e) {
-        const btn = e.target.closest ? e.target.closest('.wl-expand-btn') : null;
-        if (!btn || btn.hidden) return;
+    /** @param {MouseEvent} e @param {(() => void) | undefined} [onExpand] */
+    function onDoorTap(e, onExpand) {
+        const target = e.target instanceof Element ? e.target : null;
+        const btn = target?.closest(EXPAND_BTN_SEL);
+        if (!(btn instanceof HTMLElement) || btn.hidden) return;
         e.stopPropagation();
-        openDoor(btn);
+        openDoor(btn, onExpand);
     }
 
     // The reveal: the fold dissolves (the mask transition in panel.css) and the door is consumed — there is no "show less", the grammar is one-way.
     // Focus rides into the text when the door held it (keyboard), so it never falls to <body>; a pointer click keeps focus where it was.
-    function openDoor(btn) {
-        const text = btn.parentElement.querySelector('.wl-bubble-text');
-        if (!text) return;
+    /** @param {HTMLElement} btn @param {(() => void) | undefined} [onExpand] */
+    function openDoor(btn, onExpand) {
+        const text = btn.parentElement?.querySelector('.wl-bubble-text');
+        console.assert(text instanceof Element, 'openDoor: expand door has no bubble text');
+        if (!(text instanceof Element)) throw new Error('openDoor: expand door has no bubble text');
         const heldFocus = document.activeElement === btn;
         text.classList.remove('truncated');
         text.classList.add('expanded');
         btn.remove();
         if (heldFocus) focusText(text);
+        console.assert(text.classList.contains('expanded') && !text.classList.contains('truncated') && !btn.isConnected, 'openDoor: DOM must be unfolded and door consumed before onExpand');
+        if (onExpand) onExpand();
     }
 
     function focusText(text) {

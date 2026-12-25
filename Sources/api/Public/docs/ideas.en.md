@@ -14,7 +14,7 @@ You fire and forget. No babysitting, no ticket triage, no "what should I ask for
 2. **It joins the queue.** Every idea on the machine rotates: one at a time, the least-recently-touched first, so nothing starves.
 3. **Each turn is three small agent passes:**
    - **Ask** — the workflow's own agent reads the idea and the last few steps (once there are more, the whole trail waits in a read-only file it may open before deciding), and names the next *micro-task*: one small, self-contained body of implementation work — a real piece of build work that changes the project's code, never a bare run, verification or commit.
-   - **Do** — that micro-task runs as a real workflow run (logs, history, notifications — all the usual).
+   - **Do** — that micro-task runs as a real workflow run (logs, history, notifications — all the usual), with your original idea stated first and the run explicitly scoped to that one micro-task — not the whole idea — so a task phrased without context still carries it into execution.
    - **Minimize** — the run's output is distilled into a short status note: a verdict line and, when the run hands work off, one sentence naming who owns the next piece and why it matters — so the next turn reads a trail instead of a novel.
 4. **Then the done check** — one more pass, one question: *is the idea itself fully implemented, end-to-end, in this project?* The agent answers with a single letter: `Y` or `N`.
    - `N` → the idea stays in the rotation and gets another micro-task next turn.

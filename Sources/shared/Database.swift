@@ -512,6 +512,26 @@ public struct LogManager {
         return rows.compactMap { $0[0] as? String }.first
     }
 
+    /// Notification-only: the user's plain-text ask is the workflow-level row
+    /// (`persona_id IS NULL`), never a per-persona row's assembled prompt.
+    /// A resumed run writes its workflow-level row after the original attempt's
+    /// persona rows, so an unfiltered earliest-`started_at` lookup returns a
+    /// persona prompt instead. Deliberately separate from `fetchFirstAsk`,
+    /// whose other caller keeps its existing behaviour.
+    public static func fetchFirstWorkflowAsk(session: String, at instancePath: String) throws -> String? {
+        let db = try getConnection(try logsDbPath(at: instancePath))
+        let rows = try db.prepare(
+            """
+            SELECT m.input FROM logs l
+            JOIN messages m ON m.id = l.message_id
+            WHERE l.session = ? AND l.persona_id IS NULL
+            ORDER BY l.started_at ASC, l.created_at ASC LIMIT 1;
+            """,
+            session
+        )
+        return rows.compactMap { $0[0] as? String }.first
+    }
+
     public static func markNotificationRead(
         kind: String, refId: String, at instancePath: String
     ) throws {

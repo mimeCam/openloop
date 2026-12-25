@@ -414,7 +414,12 @@ Ideas — the machine-wide round-robin queue + the 24/7 executor (powers /ideas.
   append the reply to the idea file as {id, task} — a fresh UUID, verdict-less
   until its turn ends (the completed run stamps result "ok" on that same
   entry), run the
-  workflow via openloop-runner (the awaited subprocess RETURNING is the
+  workflow via openloop-runner with a prompt that states the user's original
+  idea verbatim first, then says the run is ONE micro-task scoped to that
+  idea — do only that micro-task, not the whole idea (micro-tasks are phrased
+  without the idea's context, so the idea is what makes them inferable; the
+  micro-task itself rides verbatim under its own heading; manual and scheduled
+  runs are untouched) — the awaited subprocess RETURNING is the
   completion signal — no polling; the entry's id rides the run as the
   OPENLOOP_MICROTASK_ID env var — never the prompt — and the runner stamps it
   on the run's logs.db row together with the run's honest success flag, so

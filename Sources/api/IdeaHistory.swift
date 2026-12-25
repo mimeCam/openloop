@@ -188,6 +188,26 @@ func subtaskPrompt(text: String, steps: [Step], trailTotal: Int? = nil) -> Strin
     """
 }
 
+/// The run's prompt: a micro-task alone is phrased without its idea's context, so the run states
+/// the user's original idea verbatim first, then scopes the work to this one micro-task only.
+func microtaskRunPrompt(text: String, task: String) -> String {
+    assert(text.notEmpty, "the run prompt states the idea — an empty idea leaves the micro-task context-free")
+    assert(task.notEmpty, "the run prompt carries the micro-task — an empty one gives the run nothing to do")
+    return """
+    THE IDEA (verbatim, only for context):
+    `
+    \(text)
+    `
+
+    You are working on ONE micro-task scoped to that idea — do only this micro-task, not the whole idea. The idea above is context only: use it to understand what the micro-task means, but do not implement the rest of the idea.
+
+    THE MICRO-TASK (current scope):
+    `
+    \(task)
+    `
+    """
+}
+
 /// Nil leaves the prompt exactly as it was — the clause carries its own closing blank line.
 private func trailClause(_ total: Int?) -> String {
     guard let total else { return "" }

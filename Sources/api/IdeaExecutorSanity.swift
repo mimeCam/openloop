@@ -40,6 +40,7 @@ extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) started.")
         let log = Logger(label: "sanity.ideas")
         try checkPromptBuilder()
+        checkMicrotaskRunPrompt()
         checkDonePrompt()
         checkDonePromptSkipsChores()
         checkMinimizePrompt()
@@ -104,6 +105,27 @@ extension IdeaExecutor {
         print("OK. ISOLATED_RUN_IDEAS (executor) C4: prompt builder.")
     }
 
+    /// The run prompt states the idea first, then scopes the work to the one micro-task — the task
+    /// alone is phrased without its idea's context, so the idea is what makes it inferable.
+    private static func checkMicrotaskRunPrompt() {
+        let p = microtaskRunPrompt(text: "nightly dark-mode", task: "wire the toggle")
+        assert(p.contains("nightly dark-mode") && p.contains("wire the toggle"),
+               "run prompt: the idea and the micro-task both ride verbatim")
+        assert(p.contains("ONE micro-task scoped to that idea") && p.contains("not the whole idea"),
+               "run prompt: the work is scoped to the micro-task, never the whole idea")
+        assert(p.contains("context only") && p.contains("do not implement the rest of the idea"),
+               "run prompt: the idea is context for the micro-task, not a second task")
+        guard let ideaAt = p.range(of: "nightly dark-mode")?.lowerBound,
+              let scopeAt = p.range(of: "ONE micro-task scoped to that idea")?.lowerBound,
+              let taskAt = p.range(of: "wire the toggle")?.lowerBound else {
+            assertionFailure("run prompt: idea, scope and micro-task must all be present")
+            return
+        }
+        assert(ideaAt < scopeAt && scopeAt < taskAt,
+               "run prompt: the idea is stated, then the scoping, then the micro-task")
+        print("OK. ISOLATED_RUN_IDEAS (executor) C66: the run prompt states the idea, then scopes the run to its one micro-task.")
+    }
+
     private static func checkKeepMoving() {
         let young = subtaskPrompt(text: "t", steps: [], trailTotal: keepMovingAt - 1)
         assert(!young.contains("KEEP THE IDEA MOVING"),
@@ -136,7 +158,7 @@ extension IdeaExecutor {
 
     private static func checkDonePrompt() {
         let p = donePrompt(text: "nightly dark-mode", totalSteps: 7,
-                           steps: [Step(text: "did this", outcome: .minimized("done: wired the toggle"))])
+                           steps: [Step(text: "did this", outcome: .minimized("done: wired the toggle"), feedback: nil)])
         assert(p.contains("nightly dark-mode"), "done-check prompt: the idea rides verbatim")
         assert(p.contains("7 total") && p.contains("did this") && p.contains("done: wired the toggle"),
                "done-check prompt: the trail carries its notes and the true step count")
@@ -151,7 +173,7 @@ extension IdeaExecutor {
     /// The done check judges implementation pieces — a chore never keeps an idea open, and all pieces in place is DONE.
     private static func checkDonePromptSkipsChores() {
         let p = donePrompt(text: "nightly dark-mode", totalSteps: 1,
-                           steps: [Step(text: "did this", outcome: .minimized("done: wired the toggle"))])
+                           steps: [Step(text: "did this", outcome: .minimized("done: wired the toggle"), feedback: nil)])
         assert(p.contains("Chores are not implementation pieces"),
                "done-check prompt: a chore is not an implementation piece")
         assert(p.contains("a run, a check, a commit, a push, a report or a plan update"),
@@ -249,7 +271,7 @@ extension IdeaExecutor {
     }
 
     private static func checkPromptNamesTrail() {
-        let steps = (1...miniSubtaskWindow).map { Step(text: "step \($0)", outcome: .minimized("done \($0)")) }
+        let steps = (1...miniSubtaskWindow).map { Step(text: "step \($0)", outcome: .minimized("done \($0)"), feedback: nil) }
         let windowed = subtaskPrompt(text: "t", steps: steps)
         assert(!windowed.contains(stagedTrailFileName) && !windowed.contains(GraphStore.containerCtxDir),
                "no trail staged — the prompt names no file, exactly as before the trail existed")
@@ -327,11 +349,11 @@ extension IdeaExecutor {
         let maxPromptChars = 20_000
         let long = (1...overCapWords).map { "w\($0)" }.joined(separator: " ") + " OWN TAIL"
         let p = subtaskPrompt(text: "t", steps: [
-            Step(text: "did this", outcome: .done("done: wired the toggle")),
-            Step(text: "did that", outcome: .unknown),
-            Step(text: "boom", outcome: .failed("agent exited after 4 h, no changes written")),
-            Step(text: "long one", outcome: .done(long)),
-            Step(text: "mini one", outcome: .minimized("all done — the toggle is wired")),
+            Step(text: "did this", outcome: .done("done: wired the toggle"), feedback: nil),
+            Step(text: "did that", outcome: .unknown, feedback: nil),
+            Step(text: "boom", outcome: .failed("agent exited after 4 h, no changes written"), feedback: nil),
+            Step(text: "long one", outcome: .done(long), feedback: nil),
+            Step(text: "mini one", outcome: .minimized("all done — the toggle is wired"), feedback: nil),
         ])
         checkOutcomeAdjacency(p)
         checkLongOutcomeRendering(p)

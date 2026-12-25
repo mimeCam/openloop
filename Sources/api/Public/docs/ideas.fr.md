@@ -14,7 +14,7 @@ Vous tirez et vous oubliez. Pas de babysitting, pas de triage de tickets, pas de
 2. **Elle rejoint la file.** Chaque idée de la machine tourne : une à la fois, la moins récemment touchée en premier, pour que rien ne meure de faim.
 3. **Chaque tour est trois petites passes d'agent :**
    - **Ask** — l'agent propre du workflow lit l'idée et les dernières étapes (dès qu'il y en a plus, toute la trace attend dans un fichier en lecture seule qu'il peut ouvrir avant de décider), et nomme la prochaine *micro-tâche* : un petit morceau de travail d'implémentation, concret et autonome — une vraie pièce de construction qui modifie le code du projet, jamais un simple essai, une vérification ou un commit.
-   - **Do** — cette micro-tâche s'exécute comme une vraie exécution de workflow (journaux, historique, notifications — tout le nécessaire).
+   - **Do** — cette micro-tâche s'exécute comme une vraie exécution de workflow (journaux, historique, notifications — tout le nécessaire), avec votre idée d'origine énoncée d'abord et l'exécution explicitement limitée à cette seule micro-tâche — pas à toute l'idée — pour qu'une tâche formulée sans contexte le retrouve à l'exécution.
    - **Minimize** — la sortie de l'exécution est distillée en une courte note de statut : un verdict et, quand l'exécution confie du travail à quelqu'un, une phrase nommant qui possède la prochaine pièce et pourquoi elle compte — pour que le tour suivant lise une trace plutôt qu'un roman.
 4. **Puis le done check** — une passe de plus, une seule question : *l'idée elle-même est-elle entièrement implémentée, de bout en bout, dans ce projet ?* L'agent répond par une seule lettre : `Y` ou `N`.
    - `N` → l'idée reste dans la rotation et reçoit une autre micro-tâche au tour suivant.

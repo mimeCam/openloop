@@ -209,10 +209,30 @@
         return text ? JSON.parse(text) : null;
     }
 
+    const ATTENTION_RANK = Object.freeze({ BLOCKED: 0, UNREAD: 1, READ: 2 });
+
+    function attentionRank(n) {
+        console.assert(n !== null && typeof n === 'object' && (n.read === undefined || typeof n.read === 'boolean'), 'attentionRank: expects a row with optional boolean read');
+        const kind = kindKey(n);
+        switch (kind) {
+            case KIND.IDEA_BLOCKED: return ATTENTION_RANK.BLOCKED;
+            case KIND.WORKFLOW: case KIND.SESSION_RUN: case KIND.NODE_RUN: case KIND.IDEA_DONE: return n.read ? ATTENTION_RANK.READ : ATTENTION_RANK.UNREAD;
+        }
+        return unhandledKind(kind);
+    }
+
+    function sortNotificationsByAttention(list) {
+        console.assert(Array.isArray(list) && list.every(n => n !== null && typeof n === 'object' && typeof n.ended_at === 'number' && Number.isFinite(n.ended_at)), 'sortNotificationsByAttention: expects rows with finite numeric ended_at');
+        return [...list].sort((a, b) => {
+            const rankDiff = attentionRank(a) - attentionRank(b);
+            return rankDiff !== 0 ? rankDiff : b.ended_at - a.ended_at;
+        });
+    }
+
     async function load() {
         void refreshRunning();
         try {
-            items = instanceParam ? await loadOne(instanceParam) : await loadAll();
+            items = sortNotificationsByAttention(instanceParam ? await loadOne(instanceParam) : await loadAll());
         } catch (e) {
             showError(messageOf(e));
             countdownChip.fail();
@@ -294,7 +314,7 @@
         const data = await fetchJson('/api/instances');
         console.assert(Array.isArray(data.instances), 'loadAll: .instances is contract-guaranteed (InstanceListResponse)');
         const lists = await Promise.all(data.instances.map(loadInstance));
-        return lists.flat().sort((a, b) => b.ended_at - a.ended_at);
+        return lists.flat();
     }
 
     // ── running-tasks badge — the shared OpenLoopRunningBadge (runningbadge.js); this page's copy is retired ──
@@ -3686,6 +3706,201 @@ Press / to focus · Esc to clear`;
         console.assert(posted === 0 && stillUnread, 'blocked row: open gestures never mark it read');
     }
 
+    function assertOrThrow(condition, message) {
+        console.assert(condition, message);
+        if (!condition) throw new Error(message);
+    }
+
+    const FIXTURE_ID = Object.freeze({
+        READ_NEWEST: 'r-new',
+        UNREAD_OLDEST: 'u-old',
+        READ_MIDDLE: 'r-mid',
+        UNREAD_MIDDLE: 'u-mid',
+        UNREAD_LOW: 'u-low',
+        BLOCKED_OLDEST: 'b-old',
+    });
+    const TIE_ENDED_AT = 10;
+    const ATTENTION_SPECS = [
+        { id: FIXTURE_ID.READ_NEWEST, kind: KIND.NODE_RUN, read: true, ended_at: 500, title: 'read newest' },
+        { id: FIXTURE_ID.UNREAD_OLDEST, kind: KIND.NODE_RUN, read: false, ended_at: 100, title: 'unread oldest' },
+        { id: FIXTURE_ID.READ_MIDDLE, kind: KIND.NODE_RUN, read: true, ended_at: 400, title: 'read middle' },
+        { id: FIXTURE_ID.UNREAD_MIDDLE, kind: KIND.NODE_RUN, read: false, ended_at: 300, title: 'unread middle' },
+        { id: FIXTURE_ID.UNREAD_LOW, kind: KIND.NODE_RUN, read: false, ended_at: 200, title: 'unread low' },
+        { id: FIXTURE_ID.BLOCKED_OLDEST, kind: KIND.IDEA_BLOCKED, read: true, ended_at: 50, title: 'blocked oldest' },
+    ];
+    const EXPECTED_ATTENTION_IDS = [FIXTURE_ID.BLOCKED_OLDEST, FIXTURE_ID.UNREAD_MIDDLE, FIXTURE_ID.UNREAD_LOW, FIXTURE_ID.UNREAD_OLDEST, FIXTURE_ID.READ_NEWEST, FIXTURE_ID.READ_MIDDLE];
+    const EXPECTED_UNREAD_IDS = [FIXTURE_ID.UNREAD_MIDDLE, FIXTURE_ID.UNREAD_LOW, FIXTURE_ID.UNREAD_OLDEST];
+    const EXPECTED_AFTER_MARK_READ_IDS = [FIXTURE_ID.BLOCKED_OLDEST, FIXTURE_ID.UNREAD_LOW, FIXTURE_ID.UNREAD_OLDEST, FIXTURE_ID.READ_NEWEST, FIXTURE_ID.READ_MIDDLE, FIXTURE_ID.UNREAD_MIDDLE];
+    assertOrThrow(ATTENTION_SPECS.every(s => typeof s.id === 'string' && s.id.length > 0 && typeof s.title === 'string' && typeof s.read === 'boolean' && typeof s.ended_at === 'number' && Number.isFinite(s.ended_at) && isKind(s.kind)), 'attention fixture: every spec carries id, title, boolean read, finite ended_at and a closed kind');
+    assertOrThrow(new Set(ATTENTION_SPECS.map(s => s.id)).size === ATTENTION_SPECS.length, 'attention fixture: spec ids are unique');
+    assertOrThrow(new Set(ATTENTION_SPECS.map(s => s.ended_at)).size === ATTENTION_SPECS.length, 'attention fixture: spec ended_at values are distinct, so tier order is decided by ended_at alone');
+    assertOrThrow(EXPECTED_ATTENTION_IDS.length === ATTENTION_SPECS.length && EXPECTED_ATTENTION_IDS.every(id => ATTENTION_SPECS.some(s => s.id === id)), 'attention fixture: expected ids are a permutation of spec ids');
+
+    function orderRow(spec) {
+        assertOrThrow(spec !== null && typeof spec === 'object' && typeof spec.id === 'string' && spec.id.length > 0 && isKind(spec.kind) && typeof spec.read === 'boolean' && typeof spec.ended_at === 'number' && Number.isFinite(spec.ended_at) && typeof spec.title === 'string', 'orderRow: expects a spec with id, closed kind, boolean read, finite ended_at and title');
+        return { id: spec.id, kind: spec.kind, instance_path: TYPE_FIXTURE_INSTANCE, node_id: spec.id, title: spec.title, success: true, ended_at: spec.ended_at, read: spec.read };
+    }
+
+    function wireOrderFixture() { return ATTENTION_SPECS.map(orderRow); }
+
+    function requireFound(value, claim) {
+        assertOrThrow(value !== undefined, `attention order: ${claim}`);
+        return value;
+    }
+
+    function sortedOrderFixture() {
+        return EXPECTED_ATTENTION_IDS.map(id =>
+            orderRow(requireFound(ATTENTION_SPECS.find(s => s.id === id), 'attention fixture: expected id missing from specs')));
+    }
+
+    function rowIds() {
+        const ids = [...listSeat().querySelectorAll(NOTIF_ROW_SELECTOR)].map(el => el.getAttribute('data-id'));
+        assertOrThrow(ids.every(id => id !== null), 'attention order: every rendered row carries data-id');
+        return ids;
+    }
+
+    function assertIds(actual, expected, claim) {
+        assertOrThrow(Array.isArray(actual) && Array.isArray(expected) && typeof claim === 'string' && claim.length > 0, 'assertIds: expects actual and expected id arrays and a non-empty claim');
+        const actualJson = JSON.stringify(actual), expectedJson = JSON.stringify(expected);
+        assertOrThrow(actualJson === expectedJson, `attention order: ${claim} — read ${actualJson}, want ${expectedJson}`);
+    }
+
+    function jsonResponse(payload) { return { ok: true, status: HTTP_OK, text: async () => JSON.stringify(payload) }; }
+
+    function wireFetch(wire) {
+        assertOrThrow(Array.isArray(wire), 'wireFetch: expects a wire row array');
+        return async url => url === '/api/instances'
+            ? jsonResponse({ instances: [{ path: TYPE_FIXTURE_INSTANCE, unreadNotifications: 0, manualActive: 0, state: { activeRunningWorkflows: 0 } }] })
+            : jsonResponse({ items: wire });
+    }
+
+    async function withFetchStub(stub, body) {
+        assertOrThrow(typeof stub === 'function' && typeof body === 'function', 'withFetchStub: expects a fetch stub and a body');
+        const real = window.fetch;
+        window.fetch = stub;
+        try { await body(); } finally { window.fetch = real; }
+    }
+
+    async function withBoundChip(body) {
+        assertOrThrow(typeof body === 'function', 'withBoundChip: expects a body');
+        const saved = countdownChip;
+        countdownChip = bindCountdownChip();
+        try { await body(); } finally { countdownChip = saved; }
+    }
+
+    async function withSavedDeckAsync(body) {
+        assertOrThrow(typeof body === 'function', 'withSavedDeckAsync: expects a body');
+        const saved = { items, query, selectedType, href: location.href };
+        try { return await body(); } finally { restoreSavedDeck(saved); }
+    }
+
+    function assertAttentionHelperPure() {
+        const wire = wireOrderFixture();
+        assertIds(sortNotificationsByAttention(wire).map(n => n.id), EXPECTED_ATTENTION_IDS, 'blocked, unread, read — newest first in each tier');
+        assertIds(wire.map(n => n.id), ATTENTION_SPECS.map(s => s.id), 'helper does not mutate its input');
+        const tied = sortNotificationsByAttention([
+            { id: 'first', kind: KIND.NODE_RUN, read: false, ended_at: TIE_ENDED_AT },
+            { id: 'second', kind: KIND.NODE_RUN, read: false, ended_at: TIE_ENDED_AT }]);
+        assertIds(tied.map(n => n.id), ['first', 'second'], 'helper keeps stable input order on ties');
+    }
+
+    async function assertLoadOrdersAttention() {
+        await withFetchStub(wireFetch(wireOrderFixture()), async () => {
+            assertIds((await loadOne(TYPE_FIXTURE_INSTANCE)).map(n => n.id), ATTENTION_SPECS.map(s => s.id), 'loadOne returns wire order');
+            assertIds((await loadAll()).map(n => n.id), ATTENTION_SPECS.map(s => s.id), 'loadAll returns wire order');
+            await load();
+            assertIds(items.map(n => n.id), EXPECTED_ATTENTION_IDS, 'load() sorts the wire');
+            assertIds(rowIds(), EXPECTED_ATTENTION_IDS, 'DOM after load()');
+        });
+    }
+
+    async function checkAttentionOrderOnLoad() {
+        assertAttentionHelperPure();
+        await withSavedDeckAsync(async () => { await withBoundChip(assertLoadOrdersAttention); });
+        console.log('OK: attention order on load');
+    }
+
+    function flipUnreadInPlace(id) {
+        assertOrThrow(typeof id === 'string' && id.length > 0, 'flipUnreadInPlace: expects a non-empty row id');
+        const n = requireFound(items.find(x => x.id === id && !x.read), `flipUnreadInPlace expects unread ${id}`);
+        n.read = true;
+        render();
+    }
+
+    function assertMarkReadKeepsOrder() {
+        withFixture(sortedOrderFixture());
+        const before = rowIds();
+        flipUnreadInPlace(FIXTURE_ID.UNREAD_MIDDLE);
+        assertIds(rowIds(), before, 'marking read keeps DOM order');
+        assertIds(items.map(n => n.id), before, 'marking read keeps items order');
+        const row = listSeat().querySelector(`.notif[data-id="${FIXTURE_ID.UNREAD_MIDDLE}"]`);
+        assertOrThrow(row !== null && row.classList.contains('unread') === false, 'attention order: marked row loses unread skin in place');
+    }
+
+    async function assertReloadBubblesJustRead() {
+        const wire = wireOrderFixture().map(n => n.id === FIXTURE_ID.UNREAD_MIDDLE ? { ...n, read: true } : n);
+        await withFetchStub(wireFetch(wire), async () => { await load(); });
+        assertIds(rowIds(), EXPECTED_AFTER_MARK_READ_IDS, 'next load bubbles just-read row down by date');
+    }
+
+    async function checkMarkReadKeepsOrder() {
+        await withSavedDeckAsync(async () => {
+            await withBoundChip(async () => { assertMarkReadKeepsOrder(); await assertReloadBubblesJustRead(); });
+        });
+        console.log('OK: mark read keeps order');
+    }
+
+    function readAllFetch() {
+        return async (_url, opts) => opts !== undefined && opts.method === 'POST'
+            ? { ok: true, status: HTTP_OK, text: async () => '' }
+            : jsonResponse({ instances: [] });
+    }
+
+    async function assertMarkAllReadKeepsOrder() {
+        const fixture = sortedOrderFixture();
+        const blocked = requireFound(fixture.find(n => n.kind === KIND.IDEA_BLOCKED), 'fixture carries a blocked row');
+        blocked.read = false;
+        withFixture(fixture);
+        const before = rowIds();
+        await markAllRead();
+        assertIds(rowIds(), before, 'mark-all keeps DOM order');
+        assertOrThrow(fixture.every(n => n.kind === KIND.IDEA_BLOCKED ? n.read === false : n.read === true), 'attention order: mark-all flips non-blocked only');
+    }
+
+    async function checkMarkAllReadKeepsOrder() {
+        await withSavedDeckAsync(async () => { await withFetchStub(readAllFetch(), assertMarkAllReadKeepsOrder); });
+        console.log('OK: mark all read keeps order');
+    }
+
+    function checkMarkReadFailedRestoresInPlace() {
+        withSavedDeck(() => {
+            const fixture = sortedOrderFixture();
+            const target = requireFound(fixture.find(n => n.id === FIXTURE_ID.UNREAD_MIDDLE), 'fixture carries u-mid');
+            target.read = true;
+            withFixture(fixture);
+            const before = rowIds();
+            const realAlert = window.alert;
+            window.alert = () => {};
+            try { markReadFailed(target)(new Error('boom')); } finally { window.alert = realAlert; }
+            assertIds(rowIds(), before, 'failed mark restores in place');
+            assertOrThrow(target.read === false, 'attention order: failed mark reverts read');
+        });
+        console.log('OK: mark read failed restores in place');
+    }
+
+    function checkFilterPreservesAttentionOrder() {
+        withSavedDeck(() => {
+            withFixture(sortedOrderFixture());
+            const nodeIds = EXPECTED_ATTENTION_IDS.filter(id => id !== FIXTURE_ID.BLOCKED_OLDEST);
+            assertIds(visibleItems(items, [], KIND.NODE_RUN).map(n => n.id), nodeIds, 'type filter preserves load order');
+            assertIds(visibleItems(items, ['unread'], ALL_TYPES).map(n => n.id), EXPECTED_UNREAD_IDS, 'query filter preserves load order');
+            selectedType = KIND.NODE_RUN;
+            render();
+            assertIds(rowIds(), nodeIds, 'filtered render preserves load order');
+        });
+        console.log('OK: filter preserves attention order');
+    }
+
     const SANITY_CHECKS = [
         checkCountdownChip, checkDeepLink, checkPromptClamp, checkOpenMarksRead, checkBlockedRow, checkScopedInstances,
         checkBadgeWiring, checkFleetSeatWiring, checkHeroLayout, checkTimeWiring, checkFilterMatch,
@@ -3696,6 +3911,7 @@ Press / to focus · Esc to clear`;
         checkSlashShortcut, checkUrlState, checkCountFeed, checkViewSwitch,
         checkTypePredicates, checkTypeBarContract, checkTypeSelectionFlow, checkTypeZeroMatchActions, checkTypeFilterStatus,
         checkTypeZeroMatchAndAnnounce, checkTypeUrlState, checkTypeBarFaceParity, checkTypeBarUnreadPose, checkTypeBarGeometry,
+        checkAttentionOrderOnLoad, checkMarkReadKeepsOrder, checkMarkAllReadKeepsOrder, checkMarkReadFailedRestoresInPlace, checkFilterPreservesAttentionOrder,
     ];
 
     // MARK: the door
