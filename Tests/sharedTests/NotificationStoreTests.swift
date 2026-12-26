@@ -88,12 +88,105 @@ final class NotificationStoreTests: XCTestCase {
         XCTAssertEqual(items.first?.prompt, nil)
     }
 
-    private func seedMessage(session: String, input: String, startedAt: Double, personaId: String? = nil) throws {
+    // Idea-launched run: the workflow-level row's input is the executor's
+    // synthesized run prompt, not the micro-task. The notification must
+    // show the micro-task's own text, resolved via messages.task_id.
+    func testIdeaWorkflowItemShowsMicrotaskNotRunPrompt() async throws {
+        try seedMessage(session: "s1", input: "# Task (your scope)\n# Teammates & Teams\n# Instructions",
+                        startedAt: 90, personaId: "p1")
+        try seedMessage(session: "s1", input: microtaskRunPromptText(idea: "nightly dark-mode", task: "wire the toggle"),
+                        startedAt: 110, taskId: "step-1")
+        try await seedIdeaWithMicrotask("dark-mode", taskId: "step-1", task: "wire the toggle")
+        try runEnd("s1", endedAt: 120)
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.first?.prompt, "wire the toggle")
+    }
+
+    // Same, with the idea file gone: the micro-task is lifted from the
+    // stored run prompt, never the whole prompt.
+    func testIdeaWorkflowItemWithoutIdeaFileShowsMicrotaskNotRunPrompt() async throws {
+        try seedMessage(session: "s1", input: microtaskRunPromptText(idea: "nightly dark-mode", task: "wire the toggle"),
+                        startedAt: 110, taskId: "step-1")
+        try runEnd("s1", endedAt: 120)
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.first?.prompt, "wire the toggle")
+    }
+
+    // No `task_id` either (interrupted-run relaunch resumes without the
+    // env var): the micro-task is still lifted from the stored run prompt.
+    func testIdeaWorkflowItemWithoutTaskIdShowsMicrotaskNotRunPrompt() async throws {
+        try seedMessage(session: "s1", input: microtaskRunPromptText(idea: "nightly dark-mode", task: "wire the toggle"),
+                        startedAt: 110)
+        try runEnd("s1", endedAt: 120)
+        let items = try await Notifications.list(at: instanceDir)
+        XCTAssertEqual(items.first?.prompt, "wire the toggle")
+    }
+
+    // Follow-up seed (GraphHandler.seedSessionRun) stores originalAsk as
+    // run-0's prompt — the PROMPT cell in workflow-log and the session_run
+    // notification both read that stored row verbatim, so the shared
+    // resolution must match the workflow notification's.
+    func testOriginalAskForResumedRunShowsUserAskNotPersonaPrompt() async throws {
+        try seedMessage(session: "s1", input: "# Task (your scope)\n# Teammates & Teams\n# Instructions",
+                        startedAt: 90, personaId: "p1")
+        try seedMessage(session: "s1", input: "fix the bug", startedAt: 110)
+        let ask = await Notifications.originalAsk(forSession: "s1", at: instanceDir)
+        XCTAssertEqual(ask, "fix the bug")
+    }
+
+    func testOriginalAskForIdeaRunShowsMicrotaskNotRunPrompt() async throws {
+        try seedMessage(session: "s1", input: microtaskRunPromptText(idea: "nightly dark-mode", task: "wire the toggle"),
+                        startedAt: 110, taskId: "step-1")
+        try await seedIdeaWithMicrotask("dark-mode", taskId: "step-1", task: "wire the toggle")
+        let ask = await Notifications.originalAsk(forSession: "s1", at: instanceDir)
+        XCTAssertEqual(ask, "wire the toggle")
+    }
+
+    func testOriginalAskForIdeaRunWithoutIdeaFileExtractsMicrotask() async throws {
+        try seedMessage(session: "s1", input: microtaskRunPromptText(idea: "nightly dark-mode", task: "wire the toggle"),
+                        startedAt: 110, taskId: "step-1")
+        let ask = await Notifications.originalAsk(forSession: "s1", at: instanceDir)
+        XCTAssertEqual(ask, "wire the toggle")
+    }
+
+    func testOriginalAskWithOnlyPersonaRowsIsNil() async throws {
+        try seedMessage(session: "s1", input: "# Task (your scope)", startedAt: 90, personaId: "p1")
+        let ask = await Notifications.originalAsk(forSession: "s1", at: instanceDir)
+        XCTAssertNil(ask)
+    }
+
+    private func microtaskRunPromptText(idea: String, task: String) -> String {
+        // Mirrors IdeaExecutor's microtaskRunPrompt — the stored run input.
+        """
+        THE IDEA (verbatim, only for context):
+        `
+        \(idea)
+        `
+
+        You are working on ONE micro-task scoped to that idea — do only this micro-task, not the whole idea. The idea above is context only: use it to understand what the micro-task means, but do not implement the rest of the idea.
+
+        THE MICRO-TASK (current scope):
+        `
+        \(task)
+        `
+        """
+    }
+
+    private func seedIdeaWithMicrotask(_ id: String, taskId: String, task: String) async throws {
+        let dir = FilePath(instanceDir).appending(".openloop/ideas")
+        try FileManager.default.createDirectory(atPath: dir.string, withIntermediateDirectories: true)
+        try await FileLoader.saveIdea(
+            Idea(text: "nightly dark-mode", workflowId: "wf", createdAt: 1, state: .idle,
+                 miniSubtasks: [MiniSubtask(id: taskId, task: task)]),
+            at: dir.appending("\(id).\(json)"))
+    }
+
+    private func seedMessage(session: String, input: String, startedAt: Double, personaId: String? = nil, taskId: String? = nil) throws {
         try LogManager.saveLog(
             RunLog(
                 success: true, took: 1, startedAt: startedAt, endedAt: startedAt + 1,
                 workflowId: "wf", personaId: personaId, agent: "a",
-                msg: .init(input: input, output: "ok", parents: []),
+                msg: .init(input: input, output: "ok", parents: [], taskId: taskId),
                 session: session, level: nil
             ),
             at: instanceDir

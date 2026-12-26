@@ -1894,7 +1894,7 @@ private extension GraphHandler {
             throw Abort(.conflict, reason: "Already seeded")
         }
         let tipLog = try sessionTip(session, at: instancePath)
-        guard let ask = try LogManager.fetchFirstAsk(session: session, at: instancePath), ask.notEmpty else {
+        guard let ask = await Notifications.originalAsk(forSession: session, at: instancePath), ask.notEmpty else {
             throw Abort(.conflict, reason: "No original ask found for this session")
         }
         guard tipLog.msg.output.notEmpty else {

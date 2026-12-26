@@ -499,25 +499,12 @@ public struct LogManager {
         .sorted { $0.startedAt < $1.startedAt }
     }
 
-    public static func fetchFirstAsk(session: String, at instancePath: String) throws -> String? {
-        let db = try getConnection(try logsDbPath(at: instancePath))
-        let rows = try db.prepare(
-            """
-            SELECT m.input FROM logs l
-            JOIN messages m ON m.id = l.message_id
-            WHERE l.session = ? ORDER BY l.started_at ASC LIMIT 1;
-            """,
-            session
-        )
-        return rows.compactMap { $0[0] as? String }.first
-    }
-
-    /// Notification-only: the user's plain-text ask is the workflow-level row
+    /// Display-ask lookup (workflow notifications + follow-up seed): the
+    /// user's plain-text ask is the workflow-level row
     /// (`persona_id IS NULL`), never a per-persona row's assembled prompt.
     /// A resumed run writes its workflow-level row after the original attempt's
     /// persona rows, so an unfiltered earliest-`started_at` lookup returns a
-    /// persona prompt instead. Deliberately separate from `fetchFirstAsk`,
-    /// whose other caller keeps its existing behaviour.
+    /// persona prompt instead.
     public static func fetchFirstWorkflowAsk(session: String, at instancePath: String) throws -> String? {
         let db = try getConnection(try logsDbPath(at: instancePath))
         let rows = try db.prepare(
@@ -530,6 +517,34 @@ public struct LogManager {
             session
         )
         return rows.compactMap { $0[0] as? String }.first
+    }
+
+    /// Display-ask lookup: the earliest workflow-level row that served a
+    /// micro-task (`messages.task_id` set — idea-launched runs only; manual
+    /// and nested rows carry nil). The row's `input` is the executor's
+    /// synthesized run prompt, not display text, so the caller resolves
+    /// `taskId` to the micro-task's own text instead of showing `input`.
+    /// Prefers a `task_id` row over a nested workflow's `persona_id IS NULL`
+    /// row, which can be written earlier in the same session.
+    public static func fetchFirstWorkflowAskAndTaskId(
+        session: String, at instancePath: String
+    ) throws -> (input: String, taskId: String?)? {
+        let db = try getConnection(try logsDbPath(at: instancePath))
+        let rows = try db.prepare(
+            """
+            SELECT m.input, m.task_id FROM logs l
+            JOIN messages m ON m.id = l.message_id
+            WHERE l.session = ? AND l.persona_id IS NULL AND m.task_id IS NOT NULL
+            ORDER BY l.started_at ASC, l.created_at ASC LIMIT 1;
+            """,
+            session
+        )
+        for row in rows {
+            if let input = row[0] as? String, let taskId = row[1] as? String {
+                return (input, taskId)
+            }
+        }
+        return nil
     }
 
     public static func markNotificationRead(

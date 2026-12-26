@@ -64,7 +64,7 @@ public enum Notifications {
         var items: [NotificationItem] = []
         if hasDb {
             try LogManager.createTables(at: instancePath)
-            items += try rawItems(at: instancePath)
+            items += try await rawItems(at: instancePath)
         }
         items += await ideaItems(at: instancePath)
         let blocked = items.filter { $0.kind == "idea_blocked" }.sorted { $0.endedAt > $1.endedAt }
@@ -110,8 +110,8 @@ public enum Notifications {
         return true
     }
 
-    private static func rawItems(at instancePath: String) throws -> [NotificationItem] {
-        try workflowItems(at: instancePath) + nodeRunItems(at: instancePath)
+    private static func rawItems(at instancePath: String) async throws -> [NotificationItem] {
+        try await workflowItems(at: instancePath) + nodeRunItems(at: instancePath)
     }
 
     /// The ideas' finished shelf, derived from the idea files — the executor's `done` state IS the event.
@@ -170,18 +170,75 @@ public enum Notifications {
         )
     }
 
-    private static func workflowItems(at instancePath: String) throws -> [NotificationItem] {
-        try LogManager.fetchRunEnds(since: 0, at: instancePath).map { end in
+    private static func workflowItems(at instancePath: String) async throws -> [NotificationItem] {
+        let microtasks = await microtaskTexts(at: instancePath)
+        return try LogManager.fetchRunEnds(since: 0, at: instancePath).map { end in
             NotificationItem(
                 kind: "workflow", refId: end.session, workflowId: end.workflowId,
-                nodeId: nil, prompt: ask(forSession: end.session, at: instancePath),
+                nodeId: nil, prompt: ask(forSession: end.session, at: instancePath, microtasks: microtasks),
                 success: end.success, took: end.took, endedAt: end.endedAt, read: false
             )
         }
     }
 
-    private static func ask(forSession session: String, at instancePath: String) -> String? {
-        (try? LogManager.fetchFirstWorkflowAsk(session: session, at: instancePath)).flatMap { $0 }
+    /// Display text for a session's original ask, for callers that store it
+    /// once (follow-up seeding, as run-0's prompt) rather than re-derive it
+    /// on every list. Same resolution as the workflow notification's `ask`:
+    /// the workflow-level row only, micro-task text for idea runs.
+    public static func originalAsk(
+        forSession session: String, at instancePath: String
+    ) async -> String? {
+        ask(forSession: session, at: instancePath, microtasks: await microtaskTexts(at: instancePath))
+    }
+
+    /// Manual runs show the user's own ask; idea-launched runs show the
+    /// micro-task they served. The idea run's stored `input` is the
+    /// executor's synthesized run prompt ("THE IDEA … THE MICRO-TASK …"),
+    /// an execution prompt like a persona's — never display text. Its
+    /// `messages.task_id` pairs it with the micro-task in the idea file;
+    /// if that file is unreadable, the micro-task section is lifted from
+    /// the stored prompt rather than showing the prompt itself.
+    private static func ask(
+        forSession session: String, at instancePath: String, microtasks: [String: String]
+    ) -> String? {
+        if let hit = try? LogManager.fetchFirstWorkflowAskAndTaskId(session: session, at: instancePath),
+           let taskId = hit.taskId {
+            if let task = microtasks[taskId] { return task }
+            return microtaskText(fromRunPrompt: hit.input)
+        }
+        // No `task_id` (manual run, or an interrupted-run relaunch that
+        // resumes without the env var): a stored run prompt still yields
+        // its micro-task, a plain ask is shown as-is.
+        let ask = (try? LogManager.fetchFirstWorkflowAsk(session: session, at: instancePath)).flatMap { $0 }
+        return ask.flatMap { microtaskText(fromRunPrompt: $0) ?? $0 }
+    }
+
+    /// Micro-task id → text, from every readable idea file in the instance.
+    /// Loaded once per `list`, never per workflow item.
+    private static func microtaskTexts(at instancePath: String) async -> [String: String] {
+        let dir = Paths.objectsRoot(forInstance: instancePath).appending("ideas")
+        guard PathIO.isDirectoryExistent(atPath: dir.string),
+              let files = try? PathIO.contentsOfDirectory(atPath: dir.string) else { return [:] }
+        var texts: [String: String] = [:]
+        for file in files where file.hasSuffix(".\(json)") {
+            let idea = await FileLoader.withReadRetry {
+                await FileLoader.loadIdeaIfReadable(dir.appending(file))
+            }
+            guard let idea else { continue }
+            for entry in idea.miniSubtasks { texts[entry.id] = entry.task }
+        }
+        return texts
+    }
+
+    /// Fallback for a run prompt whose idea file is gone/unreadable: the
+    /// micro-task rides between the header and the closing backtick in
+    /// `microtaskRunPrompt` (IdeaHistory). Nil when the shape is absent —
+    /// a wrong prompt is worse than no prompt.
+    private static func microtaskText(fromRunPrompt input: String) -> String? {
+        guard let header = input.range(of: "THE MICRO-TASK (current scope):\n`\n"),
+              let end = input[header.upperBound...].range(of: "\n`") else { return nil }
+        let task = String(input[header.upperBound..<end.lowerBound])
+        return task.notEmpty ? task : nil
     }
 
     private static func nodeRunItems(at instancePath: String) throws -> [NotificationItem] {
