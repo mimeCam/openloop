@@ -139,6 +139,30 @@ fi
 # Determine volume mounts based on mode
 VOLUME_MOUNTS=()
 
+# xtool: auth token + SwiftPM global cache, from the host. The darwin SDK
+# is baked into the image by openloop_xtool_setup (post-install, xtool
+# setup + docker commit) — never mount ~/.swiftpm, which would hide the
+# baked 7G swift-sdks, and never run interactive setup from this
+# non-interactive runner path. The SwiftPM cache is a shared global
+# cache by design: mount the host's standard cache dir as-is. Its host
+# path depends on the host OS (~/.cache/... on Linux,
+# ~/Library/Caches/... on macOS); the container is always Linux, so the
+# container side is always /home/node/.cache/org.swift.swiftpm.
+if [[ "$IMAGE" == *xtool* ]]; then
+    mkdir -p "$HOME/.config/xtool"
+    if [[ "$(uname -s)" == Darwin ]]; then
+        SPM_CACHE_HOST="$HOME/Library/Caches/org.swift.swiftpm"
+    else
+        SPM_CACHE_HOST="$HOME/.cache/org.swift.swiftpm"
+    fi
+    mkdir -p "$SPM_CACHE_HOST"
+    if [ ! -f "$HOME/.config/xtool/data/XTLAuthToken" ]; then
+        echo "ERR. xtool not set up: $HOME/.config/xtool/data/XTLAuthToken missing — run openloop_xtool_setup once on the host." >&2
+        exit 1
+    fi
+    VOLUME_MOUNTS+=(-v "$HOME/.config/xtool:/home/node/.config/xtool" -v "$SPM_CACHE_HOST:/home/node/.cache/org.swift.swiftpm")
+fi
+
 if [ -n "$GRAPH_RUN_DIR" ]; then
     if [ ! -d "$GRAPH_RUN_DIR" ]; then
         echo "ERR. GRAPH_RUN_DIR does not exist: $GRAPH_RUN_DIR" >&2

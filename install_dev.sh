@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Installs openloop by building from source; every step is mirrored into ~/.local/state/openloop/install.log.
-# Args: --with-claude-code, --with-opencode, --with-mistral-vibe, --with-swift, --with-swiftbridge.
+# Args: --with-claude-code, --with-opencode, --with-mistral-vibe, --with-swift, --with-swiftbridge, --with-xtool.
+# Env: (xtool only) the Xcode .xip is a fixed host file, $HOME/.config/xtool/xcode.xip
+# (no version in the name, no env var for it); the App Store Connect .p8 key is
+# likewise a fixed host file, $HOME/.config/xtool/key.p8 (API Key login only).
+# openloop_xtool_setup warns if either is missing.
 # Env: OPENLOOP_SKIP_DOCKER=1 (skip docker image builds), OPENLOOP_SKIP_SYSTEM_CHECK=1 (skip distro check).
 
 set -o errexit
@@ -36,6 +40,10 @@ if [ $# -eq 0 ]; then
     set -- --with-claude-code --with-swift
 fi
 . ./_agent_flags.sh
+if (( WITH_XTOOL )); then
+    WITH_SWIFT=1
+    mkdir -p "$HOME/.config/xtool"
+fi
 if (( WITH_CC + WITH_OC + WITH_MV == 0 )); then
     ifail "args" "FAIL: at least one --with-* agent must be selected for install
 
@@ -46,7 +54,7 @@ Only docker variant flag(s) were given — add one of the agent flags above, e.g
 fi
 
 ilog_detail "Agents for this install: claude-code=$WITH_CC opencode=$WITH_OC mistral-vibe=$WITH_MV"
-ilog_detail "Docker variants for this install: base=1 root=1 swift=$WITH_SWIFT swiftbridge=$WITH_SWIFTBRIDGE"
+ilog_detail "Docker variants for this install: base=1 root=1 swift=$WITH_SWIFT swiftbridge=$WITH_SWIFTBRIDGE xtool=$WITH_XTOOL"
 
 # Run a phase as a timed step (logged to install.log; silent on console unless something fails).
 run_phase() {
@@ -158,7 +166,7 @@ docker_phase() {
         exit "$rc"
     fi
     start_keepalive yolo_devcontainer keepalive-yolo
-    if (( WITH_SWIFT )); then
+    if (( WITH_SWIFT || WITH_XTOOL )); then
         start_keepalive yolo_devcontainer:swift keepalive-yolo-swift
     else
         stop_keepalive keepalive-yolo-swift
@@ -168,6 +176,11 @@ docker_phase() {
         start_keepalive yolo_devcontainer:swiftbridge keepalive-yolo-swiftbridge
     else
         stop_keepalive keepalive-yolo-swiftbridge
+    fi
+    if (( WITH_XTOOL )); then
+        start_keepalive yolo_devcontainer:xtool keepalive-yolo-xtool
+    else
+        stop_keepalive keepalive-yolo-xtool
     fi
 }
 
@@ -188,6 +201,7 @@ run_phase_script "build and install binaries" ./_build_and_install_local.sh
 (( WITH_MV ))          || rm -f "$HOME"/.local/bin/openloop_mv_*
 (( WITH_SWIFT ))       || rm -f "$HOME"/.local/bin/openloop_*_docker-swift "$HOME"/.local/bin/openloop_*_docker-swift-*
 (( WITH_SWIFTBRIDGE )) || rm -f "$HOME"/.local/bin/openloop_*_docker-swiftbridge "$HOME"/.local/bin/openloop_*_docker-swiftbridge-*
+(( WITH_XTOOL ))       || rm -f "$HOME"/.local/bin/openloop_*_docker-xtool "$HOME"/.local/bin/openloop_*_docker-xtool-* "$HOME"/.local/bin/openloop_xtool_setup "$HOME"/.local/bin/ya-xtool "$HOME"/.local/bin/yz-xtool "$HOME"/.local/bin/ywa-xtool "$HOME"/.local/bin/ywz-xtool
 
 if [[ "$OSTYPE" == "linux-gnu"* ]]; then
     # The new binaries are in ~/.local/bin — prove the bounce onto them. No killall, no detached process, no reboot.
@@ -279,6 +293,56 @@ smoke_check_run() {
     report_smoke_check "$secs" "$rc"
 }
 
+# xtool one-time setup is deferred: install builds the image only. Like the
+# cc_docker smoke check above, this is best-effort and never fails the
+# install - it only detects the missing piece and prints the steps.
+xtool_darwin_sdk_present() {
+    command -v docker >/dev/null 2>&1 || return 1
+    docker image inspect yolo_devcontainer:xtool >/dev/null 2>&1 || return 1
+    docker run --rm yolo_devcontainer:xtool bash -c 'swift sdk list | grep -q darwin' >/dev/null 2>&1
+}
+
+xtool_setup_steps() {
+    echo "One-time xtool setup (interactive - Apple login, then xcode.xip / key.p8 paths):"
+    echo "  1. Download Xcode 27.1 from https://developer.apple.com/download/all/?q=Xcode"
+    echo "  2. Place it at exactly $HOME/.config/xtool/xcode.xip - rename it to xcode.xip if needed (all lowercase, no version in the name)."
+    echo "  3. For API Key login only: place your App Store Connect .p8 key at exactly $HOME/.config/xtool/key.p8 - rename it to key.p8 if needed (all lowercase)."
+    echo "  4. Run: openloop_xtool_setup"
+    echo "     Answer /home/node/.config/xtool/xcode.xip at the Path prompt."
+    echo "     Answer /home/node/.config/xtool/key.p8 at the Key path prompt (API Key login only)."
+}
+
+xtool_warn_setup() {
+    ilog_detail "xtool check: $1 - one-time setup needed"
+    echo ""
+    echo "WARN: xtool not set up yet - $1"
+    xtool_setup_steps
+}
+
+report_xtool_setup() {
+    if (( ! WITH_XTOOL )); then
+        ilog_detail "xtool check: skipped (xtool not included in this install)"
+        return 0
+    fi
+    if [[ "${OPENLOOP_SKIP_DOCKER:-0}" == "1" ]]; then
+        ilog_detail "xtool check: skipped (OPENLOOP_SKIP_DOCKER=1 - image not built)"
+        return 0
+    fi
+    if [[ ! -f "$HOME/.config/xtool/xcode.xip" ]]; then
+        xtool_warn_setup "$HOME/.config/xtool/xcode.xip missing"
+        return 0
+    fi
+    if [[ ! -f "$HOME/.config/xtool/data/XTLAuthToken" ]]; then
+        xtool_warn_setup "$HOME/.config/xtool/data/XTLAuthToken missing"
+        return 0
+    fi
+    if ! xtool_darwin_sdk_present; then
+        xtool_warn_setup "darwin SDK not in yolo_devcontainer:xtool"
+        return 0
+    fi
+    ilog_detail "xtool check: ok (XTLAuthToken present, darwin SDK in yolo_devcontainer:xtool)"
+}
+
 if [[ "${OPENLOOP_SKIP_DOCKER:-0}" == "1" ]]; then
     ilog_detail "cc_docker check: skipped (OPENLOOP_SKIP_DOCKER=1)"
 elif (( ! WITH_CC )); then
@@ -291,6 +355,9 @@ elif [ -d "$HOME/.claude" ]; then
 else
     ilog_detail "cc_docker check: skipped (~/.claude not found)"
 fi
+
+report_xtool_setup
+
 #
 # vibe disabled - it does not have a convinient way to specify system_prompt + grant permissions to use all installed mcp tools.
 #

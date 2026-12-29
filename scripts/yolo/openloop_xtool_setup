@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+#
+# openloop_xtool_setup - one-time `xtool setup` for yolo_devcontainer:xtool
+#
+# Run on the host after ./install.sh --with-xtool:
+#   1. Download Xcode 27.1 from https://developer.apple.com/download/all/?q=Xcode
+#   2. Place it at exactly $HOME/.config/xtool/xcode.xip
+#      (rename to xcode.xip if needed - all lowercase, no version in the name)
+#   3. For API Key login only: place your App Store Connect .p8 key at exactly
+#      $HOME/.config/xtool/key.p8 (rename to key.p8 if needed - all lowercase).
+#   4. Run: openloop_xtool_setup
+#      Answer /home/node/.config/xtool/xcode.xip at the Path prompt.
+#      Answer /home/node/.config/xtool/key.p8 at the Key path prompt
+#      (API Key login only).
+#
+# Usage: openloop_xtool_setup
+
+set -o errexit
+set -o nounset
+set -o pipefail
+
+IMAGE="yolo_devcontainer:xtool"
+SETUP_NAME="openloop-xtool-setup"
+XTOOL_DIR="$HOME/.config/xtool"
+XTOOL_TOKEN="$XTOOL_DIR/data/XTLAuthToken"
+# Fixed, version-less location: $HOME/.config/xtool/xcode.xip. It is seen
+# inside the container as /home/node/.config/xtool/xcode.xip via the
+# $XTOOL_DIR mount in run_setup() - no separate mount, no env var.
+XIP_FILE="$XTOOL_DIR/xcode.xip"
+# Fixed, lowercase location: $HOME/.config/xtool/key.p8. It is seen inside
+# the container as /home/node/.config/xtool/key.p8 via the same $XTOOL_DIR
+# mount - no separate mount, no env var. API Key login (choice 0) only.
+KEY_FILE="$XTOOL_DIR/key.p8"
+
+fail() { echo "ERR: $*" >&2; exit 1; }
+
+has_token() { [ -f "$XTOOL_TOKEN" ]; }
+has_darwin_sdk() { docker run --rm "$IMAGE" bash -c 'swift sdk list | grep -q darwin' >/dev/null 2>&1; }
+already_setup() { has_token && has_darwin_sdk; }
+
+check_xip() {
+    [[ -f "$XIP_FILE" ]] && return 0
+    echo "WARN: Xcode .xip not found: $XIP_FILE" >&2
+    echo "Download Xcode 27.1 from https://developer.apple.com/download/all/?q=Xcode" >&2
+    echo "Place it at exactly $XIP_FILE - rename it to xcode.xip if needed (all lowercase, no version in the name)." >&2
+    echo "Then re-run $0." >&2
+    exit 1
+}
+
+# Warn only: the .p8 is needed for API Key login (choice 0) only, not for
+# Password login (choice 1) - blocking here would lock out choice 1. The
+# user can still re-run after placing the key if they pick choice 0.
+check_key() {
+    [[ -f "$KEY_FILE" ]] && return 0
+    echo "WARN: API Key (.p8) not found: $KEY_FILE" >&2
+    echo "Place your App Store Connect .p8 key at exactly $KEY_FILE - rename it to key.p8 if needed (all lowercase)." >&2
+    echo "Only needed for API Key login (choice 0). Answer /home/node/.config/xtool/key.p8 at the Key path prompt." >&2
+}
+
+preflight_xtool() {
+    # Fail before prompting when the image has no runnable xtool/swift
+    # (e.g. a stale image built before the install was re-run). Without
+    # this, the interactive run fails as "xtool: command not found"
+    # (exit 127), which looks like a login / xcode.xip problem.
+    docker run --rm "$IMAGE" bash -c 'command -v xtool >/dev/null 2>&1 && command -v swift >/dev/null 2>&1 && xtool --help >/dev/null 2>&1 && swift --version >/dev/null 2>&1' >/dev/null 2>&1 \
+        || fail "xtool is not runnable in $IMAGE - rebuild with ./install.sh --with-xtool"
+}
+
+run_setup() {
+    local rc=0
+    mkdir -p "$XTOOL_DIR"
+    docker rm -f "$SETUP_NAME" >/dev/null 2>&1 || true
+    trap 'docker rm -f "$SETUP_NAME" >/dev/null 2>&1 || true' EXIT
+    docker run --name "$SETUP_NAME" -it --init \
+        -v "$XTOOL_DIR:/home/node/.config/xtool" \
+        "$IMAGE" \
+        bash -c 'set -o errexit; /usr/local/bin/xtool setup; /usr/local/bin/swift sdk list | grep -q darwin || { echo "FAIL: darwin SDK not listed by swift sdk list" >&2; /usr/local/bin/swift sdk list >&2 || true; exit 1; }' || rc=$?
+    (( rc == 0 )) || fail "interactive xtool setup exited $rc - re-run $0"
+    docker commit "$SETUP_NAME" "$IMAGE" >/dev/null
+    docker rm -f "$SETUP_NAME" >/dev/null 2>&1 || true
+    trap - EXIT
+}
+
+case "${1:-}" in
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+
+command -v docker >/dev/null 2>&1 || fail "docker not found - run ./install.sh --with-xtool first"
+docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "$IMAGE not found - run ./install.sh --with-xtool first"
+
+if already_setup; then
+    echo "xtool already set up: $XTOOL_TOKEN present and darwin SDK is in $IMAGE"
+    exit 0
+fi
+
+mkdir -p "$XTOOL_DIR"
+check_xip
+check_key
+preflight_xtool
+[[ -t 0 ]] || fail "xtool setup needs an interactive terminal (Apple login / 2FA / xcode.xip path) - re-run from a terminal"
+run_setup
+
+if already_setup; then
+    echo "xtool set up: $XTOOL_TOKEN present and darwin SDK is in $IMAGE"
+else
+    fail "setup finished but the $XTOOL_TOKEN / darwin SDK check failed - re-run $0"
+fi

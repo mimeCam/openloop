@@ -1,0 +1,62 @@
+# xtool on top of the swift variant. Installs the xtool binary only.
+#
+# The darwin SDK is NOT installed here and NOT mounted from the host.
+# It is baked into this image after install by scripts/yolo/openloop_xtool_setup
+# (host-run), which runs `xtool setup` interactively (Apple login / 2FA,
+# xcode.xip prompt, and key.p8 prompt for API Key login) in a container
+# from this image and then `docker commit`s the result back to
+# yolo_devcontainer:xtool. Neither a Dockerfile RUN nor the docker build
+# can do that login prompt. The Xcode .xip lives at the fixed host path
+# $HOME/.config/xtool/xcode.xip (no version in the name) and the App
+# Store Connect .p8 key at $HOME/.config/xtool/key.p8 (API Key login
+# only); both reach the container through that same ~/.config/xtool
+# mount, seen inside as /home/node/.config/xtool/xcode.xip and
+# /home/node/.config/xtool/key.p8.
+
+FROM yolo_devcontainer:swift
+
+ARG XTOOL_VERSION=1.26.0
+
+USER root
+# curl is reinstalled here only for the AppImage download below: the parent
+# yolo_devcontainer:swift image already removed curl/wget in its own
+# cleanup step. It is removed again in the final cleanup step below.
+RUN apt-get update && apt-get install -y --no-install-recommends curl zip && rm -rf /var/lib/apt/lists/*
+
+# No FUSE in Docker: extract the AppImage (upstream xtool Dockerfile pattern)
+# and run the extracted tree via its AppRun, instead of mounting the AppImage.
+# /usr/local/bin/xtool is a wrapper calling AppRun by absolute path, not a
+# symlink to it: AppRun must resolve its own directory from $0, and a
+# symlink through /usr/local/bin makes that user-dependent. The tree is
+# made world-readable/executable so the node runtime user can run it.
+RUN mkdir -p /tmp/xtool && \
+    curl -fL "https://github.com/xtool-org/xtool/releases/download/${XTOOL_VERSION}/xtool-$(uname -m).AppImage" -o /tmp/xtool/xtool.AppImage && \
+    chmod +x /tmp/xtool/xtool.AppImage && \
+    (cd /tmp/xtool && ./xtool.AppImage --appimage-extract) && \
+    mv /tmp/xtool/squashfs-root /usr/local/xtool && \
+    rm -rf /tmp/xtool && \
+    chmod -R a+rX /usr/local/xtool && \
+    test -x /usr/local/xtool/AppRun && test -x /usr/local/xtool/usr/bin/xtool && \
+    printf '#!/bin/sh\nexec /usr/local/xtool/AppRun "$@"\n' > /usr/local/bin/xtool && \
+    chmod 755 /usr/local/bin/xtool
+ENV APPIMAGE_EXTRACT_AND_RUN=1
+
+USER node
+RUN mkdir -p /home/node/.config/xtool /home/node/.local/share/swiftpm/swift-sdks
+
+# Swift is inherited from the parent yolo_devcontainer:swift (--with-swift)
+# image and is trusted as-is - no version gate here, so a newer Swift
+# (e.g. 6.5) in the parent does not break this build.
+# Smoke-check as the runtime user (node), not root: the setup script runs
+# xtool as node, so a root-only check can pass while node gets
+# "xtool: command not found".
+RUN xtool --help && /usr/local/bin/xtool --help
+
+#
+# Clean up
+#
+USER root
+# Delete curl so LLM does not try to fetch webpages with it - there is MCP for that (that also converts html into minimazed markdown), or chrome-dev-tools.
+RUN apt remove -y curl wget
+# RUN apt remove -y curl wget # sudo
+USER node

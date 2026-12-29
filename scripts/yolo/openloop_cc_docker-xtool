@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#
+# openloop_cc_docker-xtool — xtool image, provider of your choice.
+# Edit PROVIDER below, or override per-run with:
+#     OPENLOOP_PROVIDER=z openloop_cc_docker-xtool ...
+#
+# Valid providers:
+#   "a"  anthropic subscription/key   (-> openloop_cc_docker-xtool-a)
+#   "z"  z.ai                         (-> openloop_cc_docker-xtool-z)
+#
+# Default: "z".
+#
+# xtool auth (~/.config/xtool) is mounted by openloop_cc_docker-base; the
+# darwin SDK is baked into yolo_devcontainer:xtool by openloop_xtool_setup
+# (post-install, run once on the host).
+
+_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+PROVIDER="${OPENLOOP_PROVIDER:-z}"
+
+exec "$_dir/openloop_cc_docker-xtool-$PROVIDER" "$@"

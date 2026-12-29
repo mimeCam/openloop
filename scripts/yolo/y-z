@@ -27,6 +27,28 @@ Be pragmatic and concise.'
 
 IMAGE="${IMAGE:-yolo_devcontainer}"
 
+# xtool: auth token + SwiftPM global cache. The darwin SDK is baked into
+# the image by openloop_xtool_setup — never mount ~/.swiftpm, which would
+# hide the baked 7G swift-sdks. The SwiftPM cache is a shared global
+# cache by design: mount the host's standard cache dir as-is. Its host
+# path depends on the host OS (~/.cache/... on Linux,
+# ~/Library/Caches/... on macOS); the container is always Linux, so the
+# container side is always /home/node/.cache/org.swift.swiftpm.
+XTOL_MOUNTS=()
+if [[ "$IMAGE" == *xtool* ]]; then
+    mkdir -p "$HOME/.config/xtool"
+    if [[ "$(uname -s)" == Darwin ]]; then
+        SPM_CACHE_HOST="$HOME/Library/Caches/org.swift.swiftpm"
+    else
+        SPM_CACHE_HOST="$HOME/.cache/org.swift.swiftpm"
+    fi
+    mkdir -p "$SPM_CACHE_HOST"
+    if [ ! -f "$HOME/.config/xtool/data/XTLAuthToken" ]; then
+        echo "WARN: xtool auth token missing ($HOME/.config/xtool/data/XTLAuthToken) — run openloop_xtool_setup once on the host." >&2
+    fi
+    XTOL_MOUNTS=(-v "$HOME/.config/xtool:/home/node/.config/xtool" -v "$SPM_CACHE_HOST:/home/node/.cache/org.swift.swiftpm")
+fi
+
 # y-z reads its config (API_KEY, API_ENDPOINT, model overrides) from y-z.env
 # next to this file via load-env-file. NOTE: this file is sourced (by yz,
 # ywz, ...) — inside it BASH_SOURCE[0] is y-z itself, and inside
@@ -77,4 +99,5 @@ docker run --rm -it \
 	-v "$PWD:$PWD" \
 	-w "$PWD" \
 	--name "$CONTAINER_NAME" \
+	"${XTOL_MOUNTS[@]}" \
 	$IMAGE bash -c ". /home/node/.local/bin/env && $CLAUDE_CMD"
