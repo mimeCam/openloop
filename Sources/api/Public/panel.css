@@ -100,15 +100,21 @@ body.panel-resizing #graph-canvas { transition: none; }
 
 .detail-panel-body {
     --fade-air: 32px; /* the tail air — one value, three seats (fade height, its flow slot, the docked body's padding) */
+    --lane-air: 8px; /* the jump rail's lane: one grid unit of dead air between the dots' hit band and any right-pinned seat */
+    --lane-base: 46px; /* the lane's own half of the margin: the dots' hit band outer edge plus the deepest right-extending seat inset */
+    --panel-pad-x: 20px; /* the body's own inset — the lane replaces it, squeeze and the rail-less views keep it */
 
     overflow-y: auto;
     overflow-anchor: none;
-    padding: 20px 20px 0;
+    padding: 20px var(--panel-pad-x) 0;
     display: flex;
     flex-direction: column;
     gap: 20px;
     flex: 1;
 }
+.detail-panel-body.has-rail-lane { padding-right: calc(var(--lane-base) + var(--lane-air)); }
+/* Squeeze is the dense pose and never paints a rail: the lane steps aside in the same repaint that renders its rows. */
+#detail-panel-inner:has(.run-log.squeezed) .detail-panel-body.has-rail-lane { padding-right: var(--panel-pad-x); }
 .detail-panel-body::-webkit-scrollbar { width: 4px; }
 .detail-panel-body::-webkit-scrollbar-track { background: transparent; }
 .detail-panel-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.10); border-radius: 2px; }
@@ -440,13 +446,18 @@ body.panel-resizing #graph-canvas { transition: none; }
        The body's tail air (and its fade) grow with the inset for
        footer-less views; the dock owns its own padding whenever it exists —
        the composer sits above the home indicator. */
-    .detail-panel-body { --fade-air: max(32px, env(safe-area-inset-bottom)); }
+    .detail-panel-body {
+        --fade-air: max(32px, env(safe-area-inset-bottom));
+        --lane-base: 55px; /* the phone rung's base: the 44px hit square's outer edge (26 + 44/2) plus button.css's 7px xs/sm overhang */
+    }
     .detail-panel-footer { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
 
     /* Send circle: button.css's 36px circle + its ::after inset own the 44px floor — the composer's 16px font rule stays in each page's own mobile diet */
 
     /* Per-turn delete: the kit's xs diet owns it now (32px visual, 44px hit
        via its own inset ::after) — no page copy to keep in sync. */
+
+    .detail-panel-body.has-rail-lane { padding-right: calc(var(--lane-base) + var(--lane-air)); }
 
     /* Squeeze pose: thumb-sized dots (44px hit via the inset) — the 32px dot column just widens. */
     .header-btn-label { display: none; } /* space wins — the bare icons keep their square hit areas */

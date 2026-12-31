@@ -60,7 +60,7 @@
     const PAGE_SEEDS_EMPTY_THREAD = false;
     const seats = /** @type {Window & { OpenLoopSeats: SeatsKit }} */ (/** @type {unknown} */ (window)).OpenLoopSeats;
     if (!seats) throw new Error('graph: seats.js failed to load — the shared seats are required wiring, not an optional skin');
-    /** @typedef {{ build: (thread: any[], body: HTMLElement) => Element | null, wire: (page: { rebuild: () => void }) => void, runSanityChecks: () => void, geometry: (body: HTMLElement) => { top: number, height: number, offsets: number[] }, host: (body: HTMLElement) => HTMLElement | null, TOP_AIR: number }} JumpRailKit */
+    /** @typedef {{ build: (thread: any[], body: HTMLElement) => Element | null, wire: (page: { rebuild: () => void }) => void, runSanityChecks: () => void, geometry: (body: HTMLElement) => { top: number, height: number, offsets: number[] }, host: (body: HTMLElement) => HTMLElement | null, TOP_AIR: number, laneBodyClass: () => string, laneClears: (paddingRight: number) => boolean, laneEdge: () => number, laneFloor: () => number, laneHit: () => number }} JumpRailKit */
     const jumpRailKit = /** @type {Window & { OpenLoopJumpRail: JumpRailKit }} */ (/** @type {unknown} */ (window)).OpenLoopJumpRail;
     if (!jumpRailKit) throw new Error('graph: jump-rail.js failed to load — the shared jump rail is required wiring, not an optional skin');
     /** @typedef {{ repaint: (adapter: { el: Element, thread: any[], rowsHtml: (thread: any[]) => string, syncChrome: (thread: any[]) => void, bind: (el: Element) => void }) => void, buildRail: (thread: any[], el: Element) => void, runSanityChecks: () => void }} ChatPanelKit */
@@ -2114,7 +2114,7 @@
         console.assert(typeof footerHtml === 'string', 'threadView: the footer html rides in from the caller\'s pose — one reading of the thread, never a second');
         console.assert(Array.isArray(thread), 'threadView: a thread is an array — the rows render in order');
         return runViewHeader(root, thread) +
-            `<div class="detail-panel-body">${messagesHtml(thread)}</div>` +
+            `<div class="${jumpRailKit.laneBodyClass()}">${messagesHtml(thread)}</div>` +
             seats.dockHtml(footerHtml);
     }
 
@@ -3150,6 +3150,7 @@
         checkJumpRailSuite, checkJumpRailBuild, checkJumpRailSingle, checkJumpRailAfterGate,
         checkJumpRailGeometry, checkJumpRailTap, checkJumpRailActive, checkJumpRailVisibility, checkJumpRailRebuild, checkJumpRailAbsent,
         checkJumpRailSqueeze, checkJumpRailAfterUnfold,
+        checkJumpRailLane, checkJumpRailControls, checkJumpRailBinTap,
         checkFooterStructure, checkFooterImmovable, checkFooterFadeSuppressed,
         checkComposerCapped, checkCmdEnterDockEscape, checkComposerCmdEnterModes,
         checkScheduleRunFocus, checkFooterAbsentInNodeView, checkNodeTitleEveryCard,
@@ -4536,6 +4537,223 @@
         assertUnfoldedRail(body, before);
         closePanel();
         console.log('OK: jump rail after unfold — segment follows the unfolded reply');
+    }
+
+    const RAIL_TEST_LANE_CLASS = 'has-rail-lane';
+    const RAIL_TEST_PLAIN_PAD_PX = 20;
+    const RAIL_TEST_LANE_EXPAND_SELECTOR = '.wl-expand-btn';
+    const RAIL_TEST_LANE_COPY_SELECTOR = '.wl-bubble-copy';
+    const RAIL_TEST_LANE_CONTROLS = ['.run-log-meta .run-split-btn', '.run-log-meta .run-del-btn', '.summary-actions .btn', '.script-block-run'];
+    const RAIL_TEST_FIRST_ROW_BIN_SELECTOR = `.run-log[data-run-id="${RAIL_TEST_ROOT_RUN_ID}"] .run-del-btn`;
+
+    /** @returns {any[]} — three turns, the first tall, one carrying a saved batch so the Run door exists */
+    function railLaneThread() {
+        const tall = Array.from({ length: RAIL_TEST_TALL_REPLY_LINES }, (_, i) => `line ${i + 1}`).join('\n');
+        const block = { type: 'shell-script', id: 'b1', contents: 'echo hi', syntax_ok: true, total_runs: 0, exit0_runs: 0, non_zero_runs: 0 };
+        return [
+            railRow(RAIL_TEST_ROOT_RUN_ID, null, 'Tall question', 'raw reply', tall, 1),
+            railRow(RAIL_TEST_SECOND_RUN_ID, RAIL_TEST_ROOT_RUN_ID, 'Short question', 'reply two', 'medium summary', 2),
+            { ...railRow(RAIL_TEST_THIRD_RUN_ID, RAIL_TEST_SECOND_RUN_ID, 'Block question', 'reply three', 'tail summary', 3), script_blocks: [block] },
+        ];
+    }
+
+    /** @param {HTMLElement} body — the suite runs in one task, so every entry animation is mid-flight: cancel them, or the boxes measure a moving thread */
+    function stillLanePose(body) {
+        document.getAnimations().forEach(animation => animation.cancel());
+        body.classList.remove('run-enter', 'run-back');
+    }
+
+    /** @param {HTMLElement} body @returns {number} the body's computed right padding */
+    function lanePadRight(body) {
+        const pad = parseFloat(getComputedStyle(body).paddingRight);
+        console.assert(Number.isFinite(pad) && pad >= 0, 'rail lane: padding-right reads as a non-negative px count');
+        return pad;
+    }
+
+    /** @param {HTMLElement} body */
+    function assertLaneWorn(body) {
+        const pad = lanePadRight(body);
+        console.assert(body.classList.contains(RAIL_TEST_LANE_CLASS), 'rail lane: the thread body wears the lane class');
+        console.assert(jumpRailKit.laneClears(pad), `rail lane: padding-right ${pad}px clears the dots' band plus the air (${jumpRailKit.laneFloor()}px)`);
+    }
+
+    /** @param {HTMLElement} body @returns {HTMLElement} the panel host — the band hangs off its right edge */
+    function lanePanelHost(body) {
+        const parent = jumpRailKit.host(body);
+        console.assert(parent instanceof HTMLElement, 'rail lane: the scroll body has a panel host');
+        if (!(parent instanceof HTMLElement)) throw new Error('rail lane: the scroll body has a panel host');
+        return parent;
+    }
+
+    /** @param {HTMLElement} body @returns {number} the painted dot hit band's outer edge, in px from the panel's right edge */
+    function paintedLaneEdge(body) {
+        const dot = requireInside(requireRail(body), RAIL_TEST_ACTIVE_DOT_SELECTOR);
+        const hit = parseFloat(getComputedStyle(dot).getPropertyValue('--jump-rail-hit-size'));
+        console.assert(hit === jumpRailKit.laneHit(), `rail lane: the kit's hit token is jump-rail.css's (read ${hit})`);
+        return lanePanelHost(body).getBoundingClientRect().right - railCentre(dot.getBoundingClientRect()).x + hit / 2;
+    }
+
+    /** @param {HTMLElement} body — the tokens the lane's arithmetic mirrors, read back off the painted rail */
+    function assertLaneTokens(body) {
+        console.assert(Math.abs(paintedLaneEdge(body) - jumpRailKit.laneEdge()) <= RAIL_TEST_RECT_TOLERANCE_PX, 'rail lane: the dots\' hit band ends where the kit says it does');
+    }
+
+    /** @param {HTMLElement} seat @returns {number} how far the seat's own ::after hit box reaches past its edge — button.css's phone diet, 0 without one */
+    function laneOverhang(seat) {
+        const inset = parseFloat(getComputedStyle(seat, '::after').top);
+        return Number.isFinite(inset) && inset < 0 ? -inset : 0;
+    }
+
+    /** @param {DOMRect} rect @param {number} grow @returns {{ left: number, right: number, top: number, bottom: number }} */
+    function grownBox(rect, grow) {
+        return { left: rect.left - grow, right: rect.right + grow, top: rect.top - grow, bottom: rect.bottom + grow };
+    }
+
+    /** @param {HTMLElement} body @param {HTMLElement} seat @param {string} what — the seat's hit box is real and ends left of the dots' band */
+    function laneSeatBox(body, seat, what) {
+        const rect = seat.getBoundingClientRect();
+        console.assert(rect.width > 0 && rect.height > 0, `rail lane: ${what} has a real box — a hidden seat proves nothing`);
+        const box = grownBox(rect, laneOverhang(seat));
+        const clears = lanePanelHost(body).getBoundingClientRect().right - box.right;
+        console.assert(clears >= jumpRailKit.laneEdge(), `rail lane: ${what} clears the dots' band by ${clears}px (needs ${jumpRailKit.laneEdge()}px)`);
+    }
+
+    /** @param {{ left: number, right: number, top: number, bottom: number }} a @param {{ left: number, right: number, top: number, bottom: number }} b @returns {boolean} */
+    function boxesOverlap(a, b) {
+        return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    }
+
+    /** @param {HTMLElement} dot @returns {{ left: number, right: number, top: number, bottom: number }} the dot's invisible hit square */
+    function dotHitBox(dot) {
+        const centre = railCentre(dot.getBoundingClientRect()), half = jumpRailKit.laneHit() / 2;
+        return { left: centre.x - half, right: centre.x + half, top: centre.y - half, bottom: centre.y + half };
+    }
+
+    /** @param {HTMLElement} seat @returns {boolean} the copy seat rests display:none — a real focus on its bubble's door shows it (a short bubble has no door, so nothing shows) */
+    function revealCopySeat(seat) {
+        const bubble = seat.parentElement;
+        console.assert(bubble instanceof HTMLElement, 'rail lane: a copy seat sits inside its bubble');
+        if (!(bubble instanceof HTMLElement)) throw new Error('rail lane: a copy seat sits inside its bubble');
+        const door = bubble.querySelector(RAIL_TEST_LANE_EXPAND_SELECTOR);
+        if (!(door instanceof HTMLElement) || door.hidden) return false;
+        door.focus({ preventScroll: true });
+        return true;
+    }
+
+    /** @param {HTMLElement} body @param {string} selector @returns {HTMLElement[]} the selector's seats, proven present in the fixture */
+    function laneSeats(body, selector) {
+        const seats = /** @type {HTMLElement[]} */ ([...body.querySelectorAll(selector)]);
+        console.assert(seats.length > 0, `rail lane: ${selector} renders in the fixture — an empty inventory proves nothing`);
+        return seats;
+    }
+
+    /** @param {HTMLElement} body — every right-edge seat, proven present in the fixture and clear of the dots' band */
+    function assertLaneSeats(body) {
+        RAIL_TEST_LANE_CONTROLS.forEach(selector => laneSeats(body, selector).forEach(seat => laneSeatBox(body, seat, selector)));
+        assertLaneCopySeats(body);
+    }
+
+    /** @param {HTMLElement} body — the copy seats rest display:none: focus-reveal each and prove the same clearance while it shows */
+    function assertLaneCopySeats(body) {
+        let shown = 0;
+        laneSeats(body, RAIL_TEST_LANE_COPY_SELECTOR).forEach(seat => {
+            if (!revealCopySeat(seat) || getComputedStyle(seat).display === 'none') return;
+            shown += 1;
+            laneSeatBox(body, seat, RAIL_TEST_LANE_COPY_SELECTOR);
+        });
+        console.assert(shown > 0, 'rail lane: a copy seat shows under focus — a seat nobody can reach proves nothing');
+    }
+
+    /** @param {HTMLElement} body @returns {{ left: number, right: number, top: number, bottom: number }[]} the painted seats' hit boxes (a hidden seat has none) */
+    function laneSeatBoxes(body) {
+        const seats = /** @type {HTMLElement[]} */ ([...body.querySelectorAll(RAIL_TEST_LANE_CONTROLS.join(','))]);
+        return seats.filter(seat => seat.getBoundingClientRect().width > 0).map(seat => grownBox(seat.getBoundingClientRect(), laneOverhang(seat)));
+    }
+
+    /** @param {HTMLElement} body — the reverse test: no dot's hit square reaches a seat, so no dot's centre falls inside one */
+    function assertLaneDotsClear(body) {
+        const boxes = laneSeatBoxes(body), dots = railDots(requireRail(body)).map(dotHitBox);
+        console.assert(boxes.length > 0 && dots.length > 0, 'rail lane: the seats and the dots are both painted');
+        boxes.forEach(box => console.assert(!dots.some(dot => boxesOverlap(dot, box)), 'rail lane: no dot\'s hit square reaches a seat'));
+    }
+
+    function assertLaneWithoutRail() {
+        enterRailThread([railRow(RAIL_TEST_ROOT_RUN_ID, null, 'Only question', 'o', 's', 1)]);
+        console.assert(!document.querySelector(RAIL_TEST_RAIL_SELECTOR), 'rail lane: one question still paints no rail');
+        assertLaneWorn(requireInside(requireEl(PANEL_INNER_ID), PANEL_BODY_SEL));
+    }
+
+    /** @param {HTMLElement} body — the pose flip: the shell keeps its class and the sheet drops the lane in the same repaint that renders the squeezed rows */
+    function assertLaneDroppedInSqueeze(body) {
+        OpenLoopSqueeze.enter();
+        try {
+            console.assert(body.classList.contains(RAIL_TEST_LANE_CLASS), 'rail lane: squeeze keeps the shell class — the sheet owns the collapse');
+            console.assert(lanePadRight(body) === RAIL_TEST_PLAIN_PAD_PX, 'rail lane: squeeze gives the dense pose its width back');
+        } finally { OpenLoopSqueeze.exit(); }
+        assertLaneWorn(body);
+    }
+
+    function assertNoLaneInNodeView() {
+        const inner = requireEl(PANEL_INNER_ID);
+        inner.innerHTML = panelHtml(seedPanelNode());
+        const body = requireInside(inner, PANEL_BODY_SEL);
+        console.assert(!body.classList.contains(RAIL_TEST_LANE_CLASS), 'rail lane: the node view wears no lane — it never paints a rail');
+        console.assert(lanePadRight(body) === RAIL_TEST_PLAIN_PAD_PX, 'rail lane: the node view keeps the plain body padding');
+    }
+
+    function assertJumpRailLane() {
+        const body = enterRailThread(railLaneThread());
+        stillLanePose(body);
+        assertLaneWorn(body);
+        assertLaneTokens(body);
+        assertLaneDroppedInSqueeze(body);
+        assertLaneWithoutRail();
+        assertNoLaneInNodeView();
+        closePanel();
+    }
+
+    function checkJumpRailLane() {
+        if (!OpenLoopBubble.layoutWorks()) { console.log('OK: jump rail lane (skipped — no layout engine)'); return; }
+        assertJumpRailLane();
+        console.log('OK: jump rail lane — the thread body clears the dots');
+    }
+
+    function assertJumpRailControls() {
+        const body = enterRailThread(railLaneThread());
+        stillLanePose(body);
+        assertLaneSeats(body);
+        assertLaneDotsClear(body);
+        closePanel();
+    }
+
+    function checkJumpRailControls() {
+        if (!OpenLoopBubble.layoutWorks()) { console.log('OK: jump rail controls (skipped — no layout engine)'); return; }
+        assertJumpRailControls();
+        console.log('OK: jump rail controls — every right-edge seat clears the dots');
+    }
+
+    /** @param {HTMLElement} bin — one click: the destructive gesture arms, it never jumps; then blur so the next check starts clean */
+    function assertBinArms(bin) {
+        bin.click();
+        console.assert(bin.classList.contains('armed') && bin.getAttribute('aria-label') === seats.COPY.turnDel.armed, 'rail bin tap: the tap arms the two-step confirm');
+        bin.focus({ preventScroll: true });
+        bin.blur();
+        console.assert(!bin.classList.contains('armed') && bin.getAttribute('aria-label') === seats.COPY.turnDel.rest, 'rail bin tap: blur disarms — the next check starts clean');
+    }
+
+    function assertBinTapsOnce() {
+        const body = enterRailThread(railLaneThread());
+        stillLanePose(body);
+        const bin = requireInside(body, RAIL_TEST_FIRST_ROW_BIN_SELECTOR);
+        laneSeatBox(body, bin, 'the first row\'s bin');
+        assertBinArms(bin);
+        closePanel();
+    }
+
+    function checkJumpRailBinTap() {
+        if (!OpenLoopBubble.layoutWorks()) { console.log('OK: jump rail bin tap (skipped — no layout engine)'); return; }
+        assertBinTapsOnce();
+        console.log('OK: jump rail bin tap — the bin arms and the thread does not jump');
     }
 
     // scheduleRunFocus names its own ordering invariant: selectNode FIRST
