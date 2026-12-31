@@ -28,6 +28,7 @@
 # 27. one home for attention order: notifications.js sorts exactly once, in sortNotificationsByAttention, called exactly once from load() — never in render, visibleItems, listHtml, rowHtml, markRead or markAllRead (a second sort re-sorts on every optimistic mark), and SANITY_CHECKS names the five attention-order checks.
 # 28. one jump-rail kit, two thread pages, once each: jump-rail.js + jump-rail.css are the one home for the question jump rail; exactly graph.html and workflow-log.html mount it — one jump-rail.css link (before the page <style>) and one jump-rail.js script (after squeeze.js / panel.js / bubble.js and before chat-panel.js and the page JS) each, and no other Public page or script mentions the rail (the exactly-two negative scan: chat-panel.js and jump-rail.js alone may name it besides the two wearers) — neither page defines a rail twin, graph calls jumpRailKit.build exactly once inside enterThread (its first paint) and never from refreshThreadMessages, workflow-log calls it zero times, each page wires exactly once — repaints and rebuildJumpRail go through chat-panel.js (see §29) — and both doors name their jump-rail checks (including checkJumpRailAfterUnfold, checkJumpRailVisibility, which proves the opaque computed faces at every width, and checkJumpRailGeometry, which proves painted dot/track rects share one centre and the track ends on the first/last dot centres) and run the kit's pure suite, with every jump-rail.js function at most 10 lines, with each page passing rebuildJumpRail to bindExpand exactly once so the rail rebuilds on unfold. Pages hold the typed local jumpRailKit (seats pattern) with fail-loud guards at load; jump-rail.js itself stays out of typed=. The rail face is pinned opaque: no backdrop-filter / transparent dot fill, 3px track, 12px dots, 40px desktop / 44px phone hit areas (phone floor stays 40px — the 48px-hit fallback), and jump-rail.js ISOLATED_RUN stays false.
 # 29. one chat-panel kit, two thread pages: chat-panel.js is the one home for the shared thread repaint (snapshot, paint, chrome, settle, rail after gate, bind); both HTML pages load it after jump-rail.js and before their page JS, neither page defines settleThreadRows or a snapshotReading/restoreReading twin (see §16), each page calls chatPanel.repaint exactly once and chatPanel.buildRail exactly once (its rebuildJumpRail), with fail-loud chat-panel guards at load, and both doors run chatPanel.runSanityChecks(). The export surface is one frozen object spelled against one PUBLIC_CHAT_PANEL list, with no dead exports and every function at most 10 lines; chat-panel.js is in typed= (tsc --strict --checkJs).
+# 30. one blocks-only pose, two thread pages: EVERY settled success turn that holds a saved batch shows its blocks alone, whatever its audit says — the predicate reads script_blocks, status and the open set, never auditBand (an audit finding is advice about the answer behind the door, not a reason to unfold it) — graph.js and workflow-log.js carry character-identical twins of that pose grammar (isBlocksOnlyReply, hasRevealedSections, replyDoorHtml, revealReply, scrollToRevealedRow), its three drafts fold away at render time behind a one-way .reply-door reading "Expand" that sits between the prompt and the blocks, both pages bind the door in their thread bind, name checkBlocksOnlyRowPose in SANITY_CHECKS, call blocksSection(l, !isBlocksOnlyReply(l)) so the BLOCKS heading rides the full pose alone (no heading while the door is there; it returns with the drafts on Expand), and seat the door page-side centred over the blocks it opens (.run-log > .reply-door { align-self: center }) with no verdict chip; blocks.js is the ONE home for the block fold depths (BLOCK_DEPTHS 20/5 — the same pair in the blocks-only pose and the full pose, so no second pair and no fold-depth flag exist); neither page names a blocks_check wire key — the pose reads script_blocks alone; panel.css's door skin covers .reply-door beside .wl-expand-btn (a sibling class — bubble.js's delegated tap consumes any .wl-expand-btn it hears).
 # Legacy bodies stay guarded at runtime (instanceof fail-loud), not typed - do not bulk-migrate here.
 set -o errexit
 set -o nounset
@@ -59,7 +60,7 @@ for js in "$public"/*.js; do
 done
 node --check "$here/_node_tools/rail-seats.js" || fail=1
 
-typed=(countdown.js esc.js beacon.js runningbadge.js idealever.js agetime.js placeholder.js runtimer.js sanity.js header.js viewswitch.js prompt.js chat-panel.js)
+typed=(countdown.js esc.js beacon.js runningbadge.js idealever.js agetime.js placeholder.js runtimer.js sanity.js header.js filter.js viewswitch.js prompt.js chat-panel.js)
 for js in "${typed[@]}"; do
     tsc --allowJs --checkJs --noEmit --strict --target es2022 --lib es2022,dom "$public/$js" || fail=1
 done
@@ -2038,6 +2039,64 @@ node - "$public" <<'JS' || { echo "check-js: FAILED - chat-panel kit pin: chat-p
         const lines = block.replace(/\n$/, '').split('\n');
         if (lines.length > 10) wounds.push('chat-panel.js: function ' + lines[0].split('(')[0] + ' is ' + lines.length + ' lines, over the 10-line cap');
     }
+    if (wounds.length) { console.error(wounds.join('\n')); process.exit(1); }
+})();
+JS
+# 30. one blocks-only pose, two thread pages — see the header.
+node - "$public" <<'JS' || { echo "check-js: FAILED - blocks-only pose pin: the two thread pages carry identical pose twins (EVERY settled turn with blocks shows them alone behind a one-way Expand door, whatever its audit says — the predicate never reads auditBand), bind the door, name checkBlocksOnlyRowPose, hand blocksSection the pose so the BLOCKS heading rides the full pose alone, seat the door page-side centred with no verdict chip, blocks.js owns the block fold depths (20/5, one pair for every pose), and panel.css's door skin covers .reply-door (drift above)" >&2; fail=1; }
+(() => {
+    'use strict';
+    const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+    const PAGES = Object.freeze(['graph.js', 'workflow-log.js']), SHEETS = Object.freeze(['graph.html', 'workflow-log.html']);
+    const TWINS = Object.freeze(['isBlocksOnlyReply', 'hasRevealedSections', 'replyDoorHtml', 'revealReply', 'scrollToRevealedRow']);
+    const [, , dir] = process.argv;
+    assert(typeof dir === 'string' && dir.length > 0, 'the pin reads a directory - pass Sources/api/Public');
+    const read = file => { const t = fs.readFileSync(path.join(dir, file), 'utf8'); assert(t.length > 0, file + ' is empty'); return t; };
+    // a top-level (4-space indented) function declaration through its closing brace
+    const body = (text, name) => {
+        const start = text.indexOf(`\n    function ${name}(`);
+        if (start < 0) return null;
+        const end = text.indexOf('\n    }\n', start);
+        return end > start ? text.slice(start, end + '\n    }'.length) : null;
+    };
+    const wounds = [];
+    const kit = read('blocks.js');
+    for (const literal of ['const BLOCK_FREE_LINES = 20;', 'const BLOCK_CLAMP_LINES = 5;']) {
+        if (!kit.includes(literal)) wounds.push('blocks.js: the block fold depths live in the named constants, one home — missing ' + literal);
+    }
+    if (kit.includes('BLOCK_DEPTHS_BLOCKS_ONLY')) wounds.push('blocks.js: one block pair for every pose — no blocks-only depths constant, no pose flag');
+    const pages = PAGES.map(read);
+    pages.forEach((js, i) => {
+        // the pose reads script_blocks alone — no verdict wire key may ride it back in
+        if (/\bblocks_check(?:_reply)?\b/.test(js)) wounds.push(PAGES[i] + ': names a blocks_check wire key — the blocks-only pose reads script_blocks alone');
+        if (!js.includes('bindReplyDoors(el);')) wounds.push(PAGES[i] + ': the thread bind does not bind the reply doors');
+        const list = js.match(/const SANITY_CHECKS = \[([\s\S]*?)\];/);
+        if (!list || !/\bcheckBlocksOnlyRowPose\b/.test(list[1])) wounds.push(PAGES[i] + ': SANITY_CHECKS does not name checkBlocksOnlyRowPose');
+        const open = body(js, 'openReply');
+        if (!open || !/openedReplies\.add\(runId\);/.test(open) || !/revealReply\(runId\);/.test(open)) wounds.push(PAGES[i] + ': openReply must remember the open, repaint, then reveal');
+        if (!js.includes('OpenLoopBlocks.blocksSection(l, !isBlocksOnlyReply(l))')) wounds.push(PAGES[i] + ': the blocks section takes the run log and the pose — the BLOCKS heading rides the full pose alone, the fold pair is the block\u2019s');
+        if (/blocksSection\(l\)/.test(js)) wounds.push(PAGES[i] + ': a bare blocksSection(l) — without the pose the heading cannot tell a folded turn from an expanded one');
+    });
+    for (const name of TWINS) {
+        const [a, b] = pages.map(js => body(js, name));
+        if (!a || !b) wounds.push('blocks-only pose: ' + name + ' missing on a page');
+        else if (a !== b) wounds.push('blocks-only pose: ' + name + ' drifted between the twins');
+    }
+    // the fold is unconditional for a settled turn with a batch — an audit guard here is what once folded nothing
+    pages.forEach((js, i) => {
+        const predicate = body(js, 'isBlocksOnlyReply');
+        if (predicate && /audit/i.test(predicate)) wounds.push(PAGES[i] + ': isBlocksOnlyReply reads the audit — every settled turn with blocks folds, whatever the audit says');
+    });
+    const doorMarkup = '<button class="reply-door" type="button" data-run-id="${esc(l.id)}" aria-expanded="false">Expand</button>';
+    pages.forEach((js, i) => { if (!js.includes(doorMarkup)) wounds.push(PAGES[i] + ': the door markup drifted from the pinned one-way grammar'); });
+    SHEETS.forEach(sheet => {
+        const css = read(sheet);
+        if (!css.includes('.run-log > .reply-door { align-self: center; }')) wounds.push(sheet + ': missing .run-log > .reply-door { align-self: center; } — the door centres over the blocks it opens');
+        if (css.includes('.run-log > .reply-door { align-self: flex-start; }')) wounds.push(sheet + ': the Expand door is left-aligned again — it centres over the blocks');
+        if (css.includes('.detail-section-label.check')) wounds.push(sheet + ': a verdict chip skin is back — no check verdict exists; the pose is blocks alone + the door');
+    });
+    const panel = read('panel.css');
+    if (!/^\.wl-expand-btn,\n\.reply-door \{/m.test(panel) || !/^\.wl-expand-btn:hover,\n\.reply-door:hover \{/m.test(panel)) wounds.push('panel.css: the house door skin must cover .reply-door beside .wl-expand-btn');
     if (wounds.length) { console.error(wounds.join('\n')); process.exit(1); }
 })();
 JS

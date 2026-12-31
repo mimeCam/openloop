@@ -1,0 +1,198 @@
+:root {
+    --filter-accent: var(--accent-primary, #7c5cff);
+    --filter-column-max: none;
+    --filter-bar-pad-y: 12px;
+    --filter-bar-pad-x: 0px; /* the docked row already insets by header.css's --page-pad */
+    --filter-input-height: 36px;
+    --filter-input-pad-right: 30px;
+    --filter-input-pad-left: 32px;
+    --filter-input-size: 13px;
+    --filter-glyph-left: 9px;
+    --filter-kbd-right: 8px;
+    --filter-kbd-border: var(--border-light, rgba(0, 0, 0, 0.06));
+    --filter-muted-ink: var(--text-muted, #6e6e8a);
+    --filter-primary-ink: var(--text-primary, #1a1a2e);
+    --filter-x-right: 6px;
+    --filter-x-size: 20px;
+    --filter-x-font: 13px;
+    --filter-hl-wash: rgba(124, 92, 255, 0.2); /* = styles.css mark */
+    --filter-hl-text: #1a1a2e; /* = styles.css --text-primary — the hit keeps its own ink */
+    --filter-status-bottom: 10px;
+    --filter-status-size: 11px;
+}
+.room-dark {
+    --filter-accent: var(--accent-blue, #0a84ff);
+    --filter-kbd-border: rgba(255, 255, 255, 0.08); /* = .ntf-room --border-card */
+    --filter-muted-ink: #8e8ea0; /* = .ntf-room --text-muted */
+    --filter-primary-ink: #f0f0f5; /* = .ntf-room --text-primary */
+    --filter-hl-wash: rgba(255, 178, 36, 0.18);
+    --filter-hl-text: #ffd60a;
+}
+
+/* MARK: the deck — the row's content */
+.filter-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: var(--filter-column-max);
+    margin: 0 auto;
+    padding: var(--filter-bar-pad-y) var(--filter-bar-pad-x);
+}
+.filter-wrap { position: relative; display: flex; align-items: center; }
+.filter-input {
+    --field-accent: var(--filter-accent);
+    flex: 1 1 auto;
+    width: 100%;
+    height: var(--filter-input-height);
+    padding: 0 var(--filter-input-pad-right) 0 var(--filter-input-pad-left);
+}
+/* desktop voice — the phone wears field.css's 16px/44px diet (a class-level 13px would otherwise out-rank the kit's rung by order) */
+@media (min-width: 769px) {
+    .filter-input { font-size: var(--filter-input-size); }
+}
+/* WebKit paints its own ✕ on type=search — .filter-x already owns the job */
+.filter-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.filter-glyph { position: absolute; left: var(--filter-glyph-left); color: var(--filter-muted-ink); pointer-events: none; }
+.filter-kbd {
+    position: absolute;
+    right: var(--filter-kbd-right);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: var(--filter-muted-ink);
+    border: 1px solid var(--filter-kbd-border);
+    border-radius: 6px;
+    padding: 1px 5px;
+    pointer-events: none;
+}
+.filter-wrap.armed .filter-kbd { display: none; }
+@media (hover: none) { .filter-kbd { display: none; } }
+.filter-x {
+    position: absolute;
+    right: var(--filter-x-right);
+    width: var(--filter-x-size);
+    height: var(--filter-x-size);
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: var(--filter-muted-ink);
+    font-size: var(--filter-x-font);
+    line-height: var(--filter-x-size);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.1s ease, visibility 0.1s;
+}
+.filter-x:hover { color: var(--filter-primary-ink); }
+.filter-x:focus-visible { outline: 2px solid var(--filter-accent); outline-offset: 2px; border-radius: 6px; }
+/* the reveal comes last — the lower-specificity :hover / :focus-visible states precede it (no-descending-specificity) */
+.filter-wrap.armed .filter-x { opacity: 1; visibility: visible; }
+
+/* MARK: the status line and the hit mark */
+.filter-status {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: var(--filter-status-size);
+    color: var(--filter-muted-ink);
+    text-align: left;
+    margin: 0 0 var(--filter-status-bottom);
+    padding: 0 2px;
+}
+.filter-status .filter-clear {
+    border: none;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    font: inherit;
+    color: var(--filter-muted-ink);
+}
+.filter-status .filter-clear:hover { color: var(--filter-primary-ink); text-decoration: underline; }
+.filter-status .filter-clear:focus-visible { outline: 2px solid var(--filter-accent); outline-offset: 2px; border-radius: 6px; }
+
+/* MARK: the place strip — the same status line in its ARRIVED pose: the lineage, then the way back */
+.filter-status.is-arrived {
+    position: sticky;
+    top: calc(var(--hdr-h) + var(--landing-deck-h, 0px));
+    z-index: 8; /* under the deck's own rung (header.css --hdr-ext-z: 9), over the tree */
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    min-height: 24px;
+    padding: 4px 2px;
+    background: var(--hdr-surface, var(--bg-primary, #f8fafc));
+}
+.filter-chain { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.filter-chain-link { color: var(--filter-muted-ink); white-space: nowrap; }
+.filter-chain-sep { color: var(--filter-muted-ink); opacity: 0.6; }
+/* the current name never truncates and never yields — the ancestors yield first (the graph page's .crumb rule) */
+.filter-chain-here {
+    color: var(--arrival-text, #166534);
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.filter-status .filter-back {
+    margin-left: auto;
+    border: none;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    font: inherit;
+    color: var(--filter-muted-ink);
+    white-space: nowrap;
+}
+.filter-status .filter-back:hover { color: var(--filter-primary-ink); text-decoration: underline; }
+.filter-status .filter-back:focus-visible { outline: 2px solid var(--filter-accent); outline-offset: 2px; border-radius: 6px; }
+mark.hl {
+    background: var(--filter-hl-wash);
+    color: var(--filter-hl-text);
+    border-radius: 3px;
+    padding: 0 2px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* MARK: phone — the row is the kit's summoned sheet (header.css), so the deck insets itself and grows its targets (panel.css's contract) */
+@media (max-width: 768px) {
+    .filter-bar { --filter-bar-pad-x: 16px; }
+    /* 16px + the 44px floor are field.css's diet — the pockets re-inset for the bigger chrome */
+    .filter-input {
+        --filter-input-height: 44px;
+        --filter-input-pad-right: 40px;
+        --filter-input-pad-left: 38px;
+    }
+    .filter-glyph { --filter-glyph-left: 12px; }
+    .filter-kbd { display: none; }
+    .filter-x {
+        --filter-x-right: 0px;
+        --filter-x-size: 44px;
+        --filter-x-font: 15px;
+    }
+    .filter-status .filter-clear {
+        --filter-clear-hit-min: 44px;
+        --filter-clear-pad-x: 6px;
+        display: inline-flex;
+        align-items: center;
+        min-height: var(--filter-clear-hit-min);
+        padding: 0 var(--filter-clear-pad-x);
+    }
+
+    /* the way back — the same 44px hit floor, at the thumb edge */
+    .filter-status .filter-back {
+        display: inline-flex;
+        align-items: center;
+        min-height: var(--filter-clear-hit-min, 44px);
+        padding: 0 var(--filter-clear-pad-x, 6px);
+        margin-left: auto;
+    }
+}

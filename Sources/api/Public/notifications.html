@@ -4,13 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>openloop — notifications</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="fonts.css">
     <link rel="stylesheet" href="countdown.css">
     <link rel="stylesheet" href="runningbadge.css">
     <link rel="stylesheet" href="runtimer.css">
     <link rel="stylesheet" href="field.css">
+    <!-- filter.css AFTER field.css (the search input wears .field; the deck's pockets win by order) and before the view's face -->
+    <link rel="stylesheet" href="filter.css">
     <link rel="stylesheet" href="placeholder.css">
     <link rel="stylesheet" href="button.css">
     <link rel="stylesheet" href="header.css">
@@ -102,7 +102,7 @@
                     </svg>
                     <input
                         id="filter-input"
-                        class="field"
+                        class="field filter-input"
                         type="search"
                         placeholder="Filter by workflow, path or ask…"
                         aria-label="Filter notifications"
@@ -159,6 +159,8 @@
     <script src="viewswitch.js"></script>
     <script src="panel.js"></script>
     <script src="sanity.js"></script>
+    <!-- the filter deck — after header.js (the row's pose) and panel.js (the width mode), before the page -->
+    <script src="filter.js"></script>
     <script src="lang.js"></script>
     <script src="prompt.js"></script>
     <script src="notifications.js"></script>

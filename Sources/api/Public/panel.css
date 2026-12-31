@@ -94,7 +94,7 @@ body.panel-resizing #graph-canvas { transition: none; }
     color: var(--text-primary);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.detail-panel-meta { font-family: "SF Mono", ui-monospace, monospace; font-size: 11px; color: var(--text-muted); }
+.detail-panel-meta { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 11px; color: var(--text-muted); }
 /* ── the panel's kit seats: close ×2 (button.css's round·26 xs + sm), send (accent circle·36). A seat class carries GEOMETRY, never a face. ── */
 .detail-panel-close { flex-shrink: 0; }
 
@@ -363,14 +363,18 @@ body.panel-resizing #graph-canvas { transition: none; }
 .wl-bubble-text[data-free-lines="5"].truncated { -webkit-line-clamp: 5; }
 .wl-bubble-text[data-free-lines="1"].truncated { -webkit-line-clamp: 1; } /* squeeze pose: one line per turn */
 /* Explicit folded depth (data-clamp-lines) wins over the free-lines-implied depth above —
-   for surfaces whose free threshold and folded depth differ (parsed blocks: free to 10, folded to 3). */
+   for surfaces whose free threshold and folded depth differ (parsed blocks: free to 20,
+   folded to 5, in every pose — the pair lives in blocks.js). */
 .wl-bubble-text[data-clamp-lines="3"].truncated { -webkit-line-clamp: 3; }
+.wl-bubble-text[data-clamp-lines="5"].truncated { -webkit-line-clamp: 5; }
 .wl-bubble-text.expanded {
     -webkit-line-clamp: unset;
     -webkit-mask-image: none;
     mask-image: none;
 }
-.wl-expand-btn {
+/* .reply-door is the thread row's "Expand" (a blocks-only turn's drafts wait behind it) — a sibling class, never .wl-expand-btn: bubble.js's delegated tap consumes any .wl-expand-btn it hears. */
+.wl-expand-btn,
+.reply-door {
     display: inline-block;
     font-size: 11px;
     color: var(--text-muted);
@@ -381,14 +385,16 @@ body.panel-resizing #graph-canvas { transition: none; }
     padding: 0;
     font-family: inherit;
 }
-.wl-expand-btn:hover {
+.wl-expand-btn:hover,
+.reply-door:hover {
     color: var(--text-primary);
     text-decoration: underline;
 }
 /* The door ships hidden in free markup (bubble.js) — author display rules
    must never beat that: the hidden door is NOT a fold. */
 .wl-expand-btn[hidden] { display: none !important; }
-.wl-expand-btn:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
+.wl-expand-btn:focus-visible,
+.reply-door:focus-visible { outline: 2px solid var(--accent-green); outline-offset: 2px; }
 .wl-bubble-copy {
     position: absolute; top: 8px; right: 8px;
     display: none;
@@ -424,7 +430,8 @@ body.panel-resizing #graph-canvas { transition: none; }
     /* Touch is the primary input: copy button always visible (hover
        never fires on touch), show-more gets a fat tap area */
     .wl-bubble-copy { display: flex; width: 32px; height: 32px; }
-    .wl-expand-btn {
+    .wl-expand-btn,
+    .reply-door {
         display: inline-flex; align-items: center;
         min-height: 44px; padding: 12px 0;
     }
@@ -487,7 +494,7 @@ body.panel-resizing #graph-canvas { transition: none; }
 .suggest-item.off { opacity: 0.55; } /* an inactive node: referenceable, but visibly dormant */
 .sug-path {
     flex: 1; min-width: 0;   /* shares the row with the weight meta, which never wraps */
-    font-family: "SF Mono", ui-monospace, monospace;
+    font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 11px;
     color: var(--text-muted, #8e8ea0);
     word-break: break-all;
@@ -495,7 +502,7 @@ body.panel-resizing #graph-canvas { transition: none; }
 .sug-path.md { color: var(--text-primary, #f0f0f5); } /* md tier wins the ranking; it wins the ink too */
 /* the file's weight: line count when known, size when the count was capped; ≥1000 lines (HEAVY_LINES) wears amber */
 .sug-lines {
-    font-family: "SF Mono", ui-monospace, monospace;
+    font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 10px;
     color: var(--text-muted, #8e8ea0);
     flex-shrink: 0;
@@ -515,7 +522,7 @@ body.panel-resizing #graph-canvas { transition: none; }
 }
 /* how many MCP endpoints ride this node's chain (its own + ancestors') — amber, the mcp domain's color */
 .sug-mcp {
-    font-family: "SF Mono", ui-monospace, monospace;
+    font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 10px;
     color: var(--accent-amber, #f59e0b);
     background: rgba(245,158,11,0.10);

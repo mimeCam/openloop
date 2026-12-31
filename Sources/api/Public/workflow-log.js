@@ -762,6 +762,7 @@
         el.querySelector(SQUEEZE_TAIL_SEL)?.addEventListener('click', toggleSqueezeMode);
         bindThreadSummaryEdit(el);
         bindThreadDelete(el);
+        bindReplyDoors(el);
         OpenLoopBlocks.bind(el);
     }
 
@@ -791,6 +792,7 @@
     // The thread reads as a chat, not a report: no RESULT/SUMMARY headings, the bubbles speak (state labels stay).
     // The summary is the main answer (5 free lines), the raw result a 2-line reference — depths ride bubble.js's data-free-lines.
     // When parsed blocks carry the answer, the summary drops to 1 line (expandable, still editable): blocks lead, the summary is backup.
+    // A turn with blocks shows them alone — free to 20, folded to 5 (blocks.js's BLOCK_DEPTHS, the same pair in every pose); its three drafts wait behind the centered Expand door, at 2 and 5 once shown, and the BLOCKS heading returns with them.
     const THREAD_RESULT_LINES = 2;
     const THREAD_SUMMARY_LINES = 5;
     const THREAD_SUMMARY_WITH_BLOCKS_LINES = 1;
@@ -804,11 +806,15 @@
             `<div class="detail-section prompt-section"><div class="detail-section-label prompt">PROMPT</div>` +
             OpenLoopBubble.bubbleHtml('input', l.prompt) +
             `</div>` +
-            threadResultSection(l) +
-            threadSummarySection(l, thread) +
-            auditSection(l) +
-            OpenLoopBlocks.blocksSection(l) +
+            replyDoorHtml(l) +
+            replySectionsHtml(l, thread) +
+            OpenLoopBlocks.blocksSection(l, !isBlocksOnlyReply(l)) +
             `</div>`;
+    }
+
+    // A blocks-only turn folds its three drafts away at render time — the data stays on the wire, the pose is a predicate.
+    function replySectionsHtml(l, thread) {
+        return isBlocksOnlyReply(l) ? '' : threadResultSection(l) + threadSummarySection(l, thread) + auditSection(l);
     }
 
     function threadRunMeta(l) {
@@ -908,6 +914,45 @@
         const band = auditBand(l);
         if (band !== 'warn' && band !== 'bad') return '';
         return `<div class="audit-section"><div class="detail-section-label audit ${band}">ANALYSIS</div>${OpenLoopBubble.bubbleHtml(band === 'bad' ? 'output error' : 'output', l.audit, 'slop-prose')}</div>`;
+    }
+
+    // ── The blocks-only turn: one turn, one answer ──
+    const openedReplies = new Set();
+
+    // Blocks alone are the answer for EVERY settled turn that holds a saved batch — the audit is advice about the answer behind the door, never a reason to unfold it; only an opened row goes back to the full pose.
+    function isBlocksOnlyReply(l) {
+        return hasScriptBlocks(l) && l.status === 'success' && !openedReplies.has(l.id);
+    }
+    function hasRevealedSections(l) {
+        return Boolean(l.output || l.summary);
+    }
+    function replyDoorHtml(l) {
+        if (!isBlocksOnlyReply(l) || !hasRevealedSections(l)) return '';
+        console.assert(typeof l.id === 'string' && l.id.length > 0, 'replyDoorHtml: the door keys its row by the run id');
+        return `<button class="reply-door" type="button" data-run-id="${esc(l.id)}" aria-expanded="false">Expand</button>`;
+    }
+    function bindReplyDoors(scope) {
+        scope.querySelectorAll('.reply-door').forEach(btn => btn.addEventListener('click', () => openReply(btn.dataset.runId)));
+    }
+    // One-way, like the house fold door: the open state is page memory (a Set), so the 5s poll never re-folds an opened row.
+    function openReply(runId) {
+        openedReplies.add(runId);
+        rerenderThread();
+        revealReply(runId);
+    }
+    function revealReply(runId) {
+        const row = document.querySelector(`#thread-messages .run-log[data-run-id="${CSS.escape(runId)}"]`);
+        const first = row?.querySelector('.wl-bubble.output .wl-bubble-text, .wl-bubble.summary .wl-bubble-text');
+        if (!(first instanceof HTMLElement)) return;
+        first.tabIndex = -1;
+        first.focus({ preventScroll: true });
+        scrollToRevealedRow(row);
+    }
+    function scrollToRevealedRow(row) {
+        const body = row.closest('.detail-panel-body');
+        if (!body) return;
+        const top = body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top;
+        body.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     }
 
     // Mirrors graph.js's runSummaryEditHtml — same 7-line canvas, same
@@ -1304,7 +1349,7 @@
         checkThreadTip, checkThreadFooterStates, checkThreadAutoSeed,
         checkThreadEditFields, checkThreadDelete, checkKitSeatMarkup,
         checkKitSeatFaces, checkNoPageFaces, checkKitFloor, checkPageDiet, checkPageChrome,
-        checkMinimapCollapse, checkSqueezeRenderSupport, checkSqueezeStarter, checkAuditBand,
+        checkMinimapCollapse, checkSqueezeRenderSupport, checkSqueezeStarter, checkAuditBand, checkBlocksOnlyRowPose,
         checkThreadFoldDepths, checkThreadSlopProse, checkDeepLinkBeacon, checkDockStructure, checkSuggestWiring,
         checkJumpRailSuite, checkJumpRailBuild, checkJumpRailSingle, checkJumpRailAfterGate,
         checkJumpRailGeometry, checkJumpRailTap, checkJumpRailActive, checkJumpRailVisibility, checkJumpRailRebuild, checkJumpRailSqueeze,
@@ -2648,7 +2693,85 @@
         console.log('OK: audit band grammar');
     }
 
-    // The thread's fold hierarchy, pinned on both pages — result 2, summary 5 (or 1 with blocks), no RESULT/SUMMARY headings.
+    function blocksReplyFixture(over) {
+        return { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'raw reply', summary: 'the summary', audit: 'All clear', script_blocks: [{ type: 'text', contents: 'x' }], ...over };
+    }
+
+    function checkBlocksOnlyRowPose() {
+        const blocksOnly = threadEntryHtml(blocksReplyFixture({}), []);
+        console.assert(!blocksOnly.includes('run-summary-section') && !blocksOnly.includes('audit-section') && !blocksOnly.includes('wl-bubble summary') && !blocksOnly.includes('wl-bubble output'),
+            'blocksOnlyRow: a turn with blocks folds its raw reply, summary and analysis away');
+        console.assert(blocksOnly.includes('<button class="reply-door" type="button" data-run-id="r1" aria-expanded="false">Expand</button>'), 'blocksOnlyRow: the door is the one-way grammar');
+        console.assert(blocksOnly.indexOf('wl-bubble input') < blocksOnly.indexOf('reply-door') && blocksOnly.indexOf('reply-door') < blocksOnly.indexOf('blocks-section'),
+            'blocksOnlyRow: prompt, then the door, then the blocks — the door sits where the drafts will appear');
+        console.assert(!blocksOnly.includes('>BLOCKS<'), 'blocksOnlyRow: no heading over the blocks — the door is the only thing between the prompt and them');
+        console.assert(!blocksOnly.includes('detail-section-label check'), 'blocksOnlyRow: the meta line carries no verdict chip — nothing checked this row');
+        console.assert(blocksOnly.includes('data-free-lines="20"') && blocksOnly.includes('data-clamp-lines="5"') && !blocksOnly.includes('data-free-lines="10"'),
+            'blocksOnlyRow: the blocks are the whole answer — free to 20 painted lines, folded to 5, never the ordinary 10');
+        checkBlocksOnlyStaysFull();
+        console.assert(!threadEntryHtml(blocksReplyFixture({ output: null, summary: null }), []).includes('reply-door'), 'blocksOnlyRow: nothing to reveal → no door onto an empty room');
+        console.assert(!threadEntryHtml(blocksReplyFixture({ output: null, summary: null }), []).includes('>BLOCKS<'),
+            'blocksOnlyRow: no door, no heading — the blocks-only pose never names the section');
+        const squeezed = OpenLoopSqueeze.entryHtml(blocksReplyFixture({}), [blocksReplyFixture({})]);
+        console.assert(!squeezed.includes('reply-door'), 'blocksOnlyRow: squeeze mode shows no door');
+        withWlRail([blocksReplyFixture({ id: RAIL_TEST_ROOT_RUN_ID, root_run_id: RAIL_TEST_ROOT_RUN_ID })], checkBlocksOnlyRowOpen);
+        console.log('OK: blocks-only row pose (blocks alone + Expand, whatever the audit says · no blocks / a failed or running row stay full · the door opens once)');
+    }
+
+    function checkBlocksOnlyStaysFull() {
+        const full = [{ script_blocks: [] }, { script_blocks: undefined }, { script_blocks: null }, { script_blocks: 'not a list' }];
+        for (const over of full) {
+            const html = threadEntryHtml(blocksReplyFixture(over), []);
+            console.assert(html.includes('run-summary-section') && html.includes('wl-bubble output') && !html.includes('reply-door'),
+                `blocksOnlyRow: ${JSON.stringify(over)} keeps the full pose — no door`);
+            console.assert(!html.includes('data-free-lines="10"'), `blocksOnlyRow: ${JSON.stringify(over)} — no cell of a full-pose row folds at the drafts\u2019 ordinary 10`);
+        }
+        console.assert(threadEntryHtml(blocksReplyFixture({ status: 'failed' }), []).includes('data-free-lines="20"'),
+            'blocksOnlyRow: a full-pose row still reads its blocks at 20/5 — the pair belongs to the block, not to the pose');
+        for (const status of ['failed', 'progress']) {
+            const html = threadEntryHtml(blocksReplyFixture({ status }), []);
+            console.assert(html.includes('wl-bubble output') && !html.includes('reply-door'), `blocksOnlyRow: a ${status} row never folds — no door`);
+        }
+        console.assert(threadEntryHtml(blocksReplyFixture({ status: 'failed' }), []).includes('>ERROR<'), 'blocksOnlyRow: a failed row keeps its ERROR label');
+        console.assert(threadEntryHtml(blocksReplyFixture({ status: 'failed' }), []).includes('>BLOCKS<'),
+            'blocksOnlyRow: a full-pose row names its section — BLOCKS rides above the blocks');
+        checkBlocksOnlyIgnoresAudit();
+    }
+    // The predicate never reads the audit: every settled turn with a batch folds, whatever the audit says.
+    function checkBlocksOnlyIgnoresAudit() {
+        for (const over of [{ audit: 'All clear' }, { audit: 'x'.repeat(150) }, { audit: 'x'.repeat(201) }, { audit: null, audit_status: 'analyzing' }, { audit: null }]) {
+            console.assert(isBlocksOnlyReply(blocksReplyFixture(over)), `isBlocksOnlyReply: ${JSON.stringify(over)} — a settled turn with a batch folds`);
+        }
+        console.assert(!isBlocksOnlyReply(blocksReplyFixture({ status: 'failed' })) && !isBlocksOnlyReply(blocksReplyFixture({ status: 'progress' })) && !isBlocksOnlyReply(blocksReplyFixture({ script_blocks: [] })),
+            'isBlocksOnlyReply: no answer to fold — a failed or running row, or a row without blocks, stays full');
+        const finding = threadEntryHtml(blocksReplyFixture({ audit: 'x'.repeat(150) }), []);
+        console.assert(finding.includes('reply-door') && !finding.includes('audit-section') && !finding.includes('ANALYSIS: ISSUE FOUND'),
+            'blocksOnlyRow: an audit finding folds with the rest — the audit is advice about the answer, never a reason to unfold it');
+        openedReplies.add('r1');
+        console.assert(threadEntryHtml(blocksReplyFixture({ audit: 'x'.repeat(150) }), []).includes('ANALYSIS: ISSUE FOUND'),
+            'blocksOnlyRow: the analysis cell rides behind the door and shows on Expand');
+        openedReplies.delete('r1');
+    }
+
+    /** @param {HTMLElement} body */
+    function checkBlocksOnlyRowOpen(body) {
+        body.querySelector('.reply-door').click();
+        const open = body.querySelector('.run-log').innerHTML;
+        console.assert(openedReplies.has(RAIL_TEST_ROOT_RUN_ID) && open.includes('wl-bubble output') && open.includes('wl-bubble summary') && !open.includes('reply-door'),
+            'blocksOnlyRow: opening restores the drafts, consumes the door and lives in page memory');
+        console.assert(open.indexOf('wl-bubble input') < open.indexOf('wl-bubble output') && open.indexOf('wl-bubble output') < open.indexOf('run-summary-section') && open.indexOf('run-summary-section') < open.indexOf('blocks-section'),
+            'blocksOnlyRow: the open pose is the full pose — raw reply → summary → analysis, between the prompt and the blocks');
+        console.assert(open.includes('>BLOCKS<') && open.indexOf('run-summary-section') < open.indexOf('>BLOCKS<') && open.indexOf('>BLOCKS<') < open.indexOf('wl-bubble text'),
+            'blocksOnlyRow: the expanded pose names the section — BLOCKS rides above the blocks, under the drafts');
+        console.assert(open.includes('data-free-lines="20"') && open.includes('data-clamp-lines="5"') && !open.includes('data-free-lines="10"'),
+            'blocksOnlyRow: the open pose is the full pose — its blocks stay at 20/5, the one block pair');
+        console.assert(document.activeElement === body.querySelector('.wl-bubble.output .wl-bubble-text'), 'blocksOnlyRow: focus rides into the first revealed bubble, never to <body>');
+        renderThreadMessages();
+        console.assert(body.querySelector('.run-log').innerHTML.includes('wl-bubble summary') && !body.querySelector('.reply-door'), 'blocksOnlyRow: an opened row survives a repaint — the door never relocks');
+        openedReplies.delete(RAIL_TEST_ROOT_RUN_ID);
+    }
+
+    // The thread's fold hierarchy, pinned on both pages — result 2, summary 5 (or 1 with blocks, once expanded), no RESULT/SUMMARY headings.
     function checkThreadFoldDepths() {
         const html = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's' }, []);
         console.assert(html.includes('data-free-lines="2"'), 'foldDepths: the raw result folds at two lines');
@@ -2657,10 +2780,15 @@
             'foldDepths: the chat cells carry no answer headings');
         const emptyBlocks = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's', script_blocks: [] }, []);
         console.assert(emptyBlocks.includes('data-free-lines="5"'), 'foldDepths: an empty block list keeps the summary at five lines');
-        const withBlocks = threadEntryHtml({ id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's', script_blocks: [{ type: 'text', contents: 'x' }] }, []);
-        console.assert(withBlocks.includes('data-free-lines="1"') && !withBlocks.includes('data-free-lines="5"'),
-            'foldDepths: parsed blocks minimise the summary to one line');
-        console.assert(withBlocks.includes('summary-edit-btn'), 'foldDepths: blocks minimise the summary, never its Edit');
+        const withBlocks = { id: 'r1', root_run_id: 'r1', status: 'success', took: 1, created_at: 1, prompt: 'p', output: 'o', summary: 's', script_blocks: [{ type: 'text', contents: 'x' }] };
+        const collapsed = threadEntryHtml(withBlocks, []);
+        console.assert(!collapsed.includes('wl-bubble summary') && collapsed.includes('reply-door'), 'foldDepths: a turn with blocks shows them alone — its summary waits behind the door');
+        openedReplies.add('r1');
+        const expanded = threadEntryHtml(withBlocks, []);
+        openedReplies.delete('r1');
+        console.assert(expanded.includes('data-free-lines="1"') && !expanded.includes('data-free-lines="5"'),
+            'foldDepths: once expanded, parsed blocks minimise the summary to one line');
+        console.assert(expanded.includes('summary-edit-btn'), 'foldDepths: blocks minimise the summary, never its Edit');
         console.log('OK: thread fold depths (result 2 · summary 5, or 1 with blocks · no headings)');
     }
 

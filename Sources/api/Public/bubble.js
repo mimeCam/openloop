@@ -4,7 +4,7 @@
 // The rule is visual, not typographic: ≤ FREE_LINES (10) painted lines where the text lives → shown in full, no chrome; more → folds to CLAMP_LINES (3) + one quiet one-way door, "show more".
 // The line count belongs to the surface, not the string — the same text may be free in the wide panel and folded on a 240px card, and both readings are correct.
 // A surface may claim its own threshold: bubbleHtml's freeLines rides as data-free-lines, and the gate + panel.css's matching clamp rule fold past THAT count.
-// The visible depth when folded is separate: bubbleHtml's clampLines rides as data-clamp-lines and overrides the free-lines-implied clamp, for surfaces whose free threshold and folded depth differ (parsed blocks: free to 10, folded to 3).
+// The visible depth when folded is separate: bubbleHtml's clampLines rides as data-clamp-lines and overrides the free-lines-implied clamp, for surfaces whose free threshold and folded depth differ (parsed blocks: free to 20, folded to 5).
 //
 // Render contract (one script turn — no frame of unfolded long text ever paints): build FREE markup with bubbleHtml(), inject it, call gateBubbles() synchronously; the scrollHeight read forces layout BEFORE paint.
 // Both pages' panels are only ever translated off-screen, never display:none — a hidden box measures 0 lines.

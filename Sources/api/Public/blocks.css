@@ -21,7 +21,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    font-family: "SF Mono", ui-monospace, monospace;
+    font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 11px;
     color: var(--text-muted);
 }
@@ -54,7 +54,7 @@
 }
 
 .wl-bubble.mono .wl-bubble-text {
-    font-family: "SF Mono", ui-monospace, monospace;
+    font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 11px;
     line-height: 1.55;
 }
@@ -76,7 +76,7 @@
 .script-block-foot { display: flex; align-items: center; gap: 8px; }
 
 .script-block-runs {
-    font-family: "SF Mono", ui-monospace, monospace;
+    font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 11px;
     color: var(--text-muted);
 }
@@ -104,7 +104,7 @@
 .script-block-no-output { font-size: 11px; color: var(--text-muted); }
 
 .script-block-exit {
-    font-family: "SF Mono", ui-monospace, monospace;
+    font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 11px;
     font-weight: 700;
 }

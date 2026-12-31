@@ -4,18 +4,17 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>OpenLoop Documentation</title>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-        <link
-            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
-            rel="stylesheet"
-        />
+        <link rel="stylesheet" href="fonts.css" />
         <!-- button.css BEFORE styles.css: the light room's --btn-* re-ink must beat the kit's dark defaults -->
         <link rel="stylesheet" href="button.css" />
         <link rel="stylesheet" href="styles.css" />
+        <link rel="stylesheet" href="placeholder.css" />
         <script src="lang.js"></script>
         <script src="esc.js"></script>
-        <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+        <script src="vendor/marked.umd.js"></script>
+        <script src="placeholder.js"></script>
+        <script src="panel.js"></script>
+        <script src="sanity.js"></script>
     </head>
     <body class="docs-page">
         <!-- TODO: run-timer seat — out by design: no epoch-bearing subject here; seat the shared kit if a live machine view ever lands. -->
@@ -45,8 +44,11 @@
                 </div>
             </main>
         </div>
+        <!-- the ?sanity=1 suite's mirror — scripts/agent/_check_live.sh reads it from a --dump-dom -->
+        <pre id="sanity" hidden></pre>
         <script>
             document.addEventListener('DOMContentLoaded', function() {
+                if (typeof marked === 'undefined') throw new Error('docs: vendor/marked.umd.js failed to load — the docs page needs the bundled renderer');
                 const docsNav = document.getElementById('docs-nav');
                 const docsContent = document.getElementById('docs-content');
                 const contentInner = docsContent.querySelector('.docs-content-inner');
@@ -173,7 +175,46 @@
                         loadDoc(currentDoc);
                     }
                 });
-                loadContents();
+
+                const BUNDLED_FACE_PROBES = ['400 16px Inter', '400 16px "JetBrains Mono"'];
+
+                async function checkBundledFaces() {
+                    for (const probe of BUNDLED_FACE_PROBES) await document.fonts.load(probe);
+                    const missing = BUNDLED_FACE_PROBES.filter(probe => !document.fonts.check(probe));
+                    console.assert(missing.length === 0,
+                        `offline: bundled faces must resolve — fonts.css or a woff2 is missing: ${missing.join(', ')}`);
+                }
+
+                function checkBundledMarked() {
+                    const html = String(marked.parse('# h1')).trim();
+                    console.assert(html === '<h1>h1</h1>', `offline: vendor/marked.umd.js must be the real renderer — read ${html}`);
+                }
+
+                /** @returns {typeof fetch} */
+                function hermeticFetch() {
+                    return /** @type {typeof fetch} */ (/** @type {unknown} */ (function () {
+                        return Promise.resolve({ ok: false, status: 404 });
+                    }));
+                }
+
+                function restSanityChrome() {
+                    const loading = docsNav.querySelector('.docs-nav-loading');
+                    if (loading) loading.remove();
+                }
+
+                const sanityKit = window.OpenLoopSanity;
+                if (!sanityKit) throw new Error('docs: sanity.js failed to load — the door is required wiring, not an optional skin');
+                if (new URLSearchParams(window.location.search).has('sanity')) {
+                    console.assert(typeof sanityKit.door === 'function', 'docs: sanity.js carries the door — the page cannot fall back to its own loop');
+                    sanityKit.door({
+                        seat: '#docs-content',
+                        rest: restSanityChrome,
+                        stub: hermeticFetch,
+                        checks: [checkBundledFaces, checkBundledMarked],
+                    });
+                } else {
+                    loadContents();
+                }
             });
         </script>
     </body>

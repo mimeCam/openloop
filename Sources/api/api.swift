@@ -419,14 +419,26 @@ private func identityLogLine(_ buildInfo: BuildInfo.Snapshot) -> Logger.Message 
 
 private let publicDirectoryName = "Public"
 private let homePageFileName = "index.html"
-private let slopSansFileName = "SlopSans.woff2"
-private let slopSansPath = "/\(slopSansFileName)"
-private let slopSansContentType = HTTPMediaType(type: "font", subType: "woff2")
+private let woff2ContentType = HTTPMediaType(type: "font", subType: "woff2")
 private let assetCachePolicy = FileMiddleware.CachePolicy.noCache
 private let noCacheControl = HTTPHeaders.CacheControl(noCache: true)
 
+private enum BundledFont: String, CaseIterable {
+    case slopSans = "SlopSans.woff2"
+    case inter = "InterVariable.woff2"
+    case interItalic = "InterVariable-Italic.woff2"
+    case jetBrainsMono = "JetBrainsMono.woff2"
+
+    fileprivate var path: String { "/" + rawValue }
+
+    fileprivate init?(path: String) {
+        guard path.hasPrefix("/") else { return nil }
+        self.init(rawValue: String(path.dropFirst()))
+    }
+}
+
 private func serveFrontend(on app: Application, from publicPath: FilePath) {
-    assert(PathIO.isFileExistent(atPath: slopSansFile(at: publicPath).string), "the Slop Sans font must be bundled beside the other public assets")
+    assertBundledFontsExist(at: publicPath)
     app.middleware.use(FontAssetMiddleware(publicPath: publicPath))
     app.middleware.use(assetMiddleware(for: publicPath))
     app.get { req async throws in
@@ -441,27 +453,35 @@ private func assetMiddleware(for publicPath: FilePath) -> FileMiddleware {
     FileMiddleware(publicDirectory: publicPath.string, defaultFile: nil, cachePolicy: assetCachePolicy)
 }
 
-private func slopSansFile(at publicPath: FilePath) -> FilePath {
-    let font = publicPath.appending(slopSansFileName)
-    assert(font.string.hasPrefix(publicPath.string), "the Slop Sans font must stay inside the public directory")
-    return font
+private func bundledFontFile(_ font: BundledFont, at publicPath: FilePath) -> FilePath {
+    let file = publicPath.appending(font.rawValue)
+    assert(file.string.hasPrefix(publicPath.string), "a bundled font must stay inside the public directory")
+    return file
 }
 
 private struct FontAssetMiddleware: AsyncMiddleware {
-    let publicPath: FilePath
+    fileprivate let publicPath: FilePath
 
-    func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
-        guard request.url.path == slopSansPath else {
+    fileprivate func respond(to request: Request, chainingTo next: any AsyncResponder) async throws -> Response {
+        guard let font = BundledFont(path: request.url.path) else {
             return try await next.respond(to: request)
         }
-        let font = slopSansFile(at: publicPath)
-        guard PathIO.isFileExistent(atPath: font.string) else {
-            return try await next.respond(to: request)
-        }
-        let response = try await request.fileio.asyncStreamFile(at: font.string)
-        response.headers.contentType = slopSansContentType
+        let file = bundledFontFile(font, at: publicPath)
+        assert(PathIO.isFileExistent(atPath: file.string),
+               "assertBundledFontsExist proved every registered font at boot — a vanished file is a broken install, never a quiet 404")
+        let response = try await request.fileio.asyncStreamFile(at: file.string)
+        response.headers.contentType = woff2ContentType
         response.headers.cacheControl = noCacheControl
         return response
+    }
+}
+
+private func assertBundledFontsExist(at publicPath: FilePath) {
+    for font in BundledFont.allCases {
+        let file = bundledFontFile(font, at: publicPath)
+        guard PathIO.isFileExistent(atPath: file.string) else {
+            fatalError("openloop-api: no bundled font at \(file.string) — re-run ./_build_and_install_local.sh (it copies Sources/api/Public there)")
+        }
     }
 }
 
@@ -500,17 +520,19 @@ private func missingHomeMessage(_ home: String) -> String {
 
 #if ISOLATED_RUN_HOME
 private let revalidationProbeAsset = "/styles.css"
+private let unknownFontProbePath = "/Nope.woff2"
+private let cssContentType = HTTPMediaType(type: "text", subType: "css")
 
 private func testHomePageSanity() async throws {
     print("OK. ISOLATED_RUN_HOME started.")
     let publicPath = publicDirectory()
     assertHomeExists(at: publicPath)
-    assertSlopSansExists(at: publicPath)
+    assertBundledFontsExist(at: publicPath)
     let app = try await Application.make(.testing)
     serveFrontend(on: app, from: publicPath)
     try await assertHomePageResponse(on: app)
     try await assertMiddlewareDoesNotOwnRoot(publicPath: publicPath)
-    try await assertSlopSansResponse(on: app)
+    try await assertBundledFontResponses(on: app)
     try await app.asyncShutdown()
     print("OK. ISOLATED_RUN_HOME completed.")
 }
@@ -533,30 +555,28 @@ private func cacheControlHeader(_ response: Response) -> String {
     String(describing: response.headers.first(name: .cacheControl))
 }
 
-private func assertSlopSansExists(at publicPath: FilePath) {
-    let font = slopSansFile(at: publicPath).string
-    guard PathIO.isFileExistent(atPath: font) else {
-        fatalError("openloop-api: no Slop Sans font at \(font) — re-run ./_build_and_install_local.sh (it copies Sources/api/Public there)")
+private func assertBundledFontResponses(on app: Application) async throws {
+    for font in BundledFont.allCases {
+        let response = try await get(font.path, on: app)
+        assert(response.status == .ok, "GET \(font.path) must answer 200, got \(response.status)")
+        assert(response.body.count > 0, "the \(font.rawValue) body is never empty")
+        assert(response.headers.contentType == woff2ContentType,
+               "\(font.rawValue) must answer \(woff2ContentType), got \(String(describing: response.headers.contentType))")
+        assert(response.headers.cacheControl?.noCache == true, "\(font.rawValue) revalidates like every asset, got \(cacheControlHeader(response))")
+        print("OK. ISOLATED_RUN_HOME font \(font.rawValue) (200 · \(woff2ContentType) · no-cache).")
     }
+    try await assertFontPassThrough(on: app)
+    print("OK. ISOLATED_RUN_HOME checkpoint 3 (every bundled font answers font/woff2, pass-through keeps its own mapping).")
 }
 
-private func assertSlopSansResponse(on app: Application) async throws {
-    let font = try await get(slopSansPath, on: app)
-    assert(font.status == .ok, "GET \(slopSansPath) must answer 200, got \(font.status)")
-    assert(font.body.count > 0, "the font body is never empty")
-    assert(font.headers.contentType == slopSansContentType,
-           "the font must answer font/woff2, got \(String(describing: font.headers.contentType))")
-    assert(font.headers.cacheControl?.noCache == true, "the font revalidates like every asset, got \(cacheControlHeader(font))")
-    try await assertSlopSansPassThrough(on: app)
-    print("OK. ISOLATED_RUN_HOME checkpoint 3 (font answers font/woff2, pass-through keeps its own mapping).")
-}
-
-private func assertSlopSansPassThrough(on app: Application) async throws {
+private func assertFontPassThrough(on app: Application) async throws {
+    assert(BundledFont(path: unknownFontProbePath) == nil,
+           "the pass-through probe must never name a registered font — the door would contradict the registry")
     let css = try await get(revalidationProbeAsset, on: app)
     assert(css.status == .ok, "GET \(revalidationProbeAsset) must answer 200, got \(css.status)")
-    assert(css.headers.contentType == HTTPMediaType(type: "text", subType: "css"),
+    assert(css.headers.contentType == cssContentType,
            "pass-through assets keep FileMiddleware's mapping, got \(String(describing: css.headers.contentType))")
-    let missing = try await get("/Nope.woff2", on: app)
+    let missing = try await get(unknownFontProbePath, on: app)
     assert(missing.status == .notFound, "an unknown .woff2 must fall through to 404, got \(missing.status)")
 }
 

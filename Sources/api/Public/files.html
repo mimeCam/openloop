@@ -4,18 +4,13 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>openloop — knowledge files</title>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-        <link
-            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
-            rel="stylesheet"
-        />
+        <link rel="stylesheet" href="fonts.css" />
         <!-- button.css BEFORE styles.css: the light room's --btn-* re-ink must beat the kit's dark defaults -->
         <link rel="stylesheet" href="button.css" />
         <link rel="stylesheet" href="styles.css" />
         <link rel="stylesheet" href="placeholder.css" />
         <link rel="stylesheet" href="field.css" />
-        <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.6/ace.js"></script>
+        <script src="vendor/ace/ace.js"></script>
         <style>
             /* the light room re-inks field.css's dark defaults (the inverse of placeholder.css) */
             :root {
@@ -246,8 +241,14 @@
                 </div>
             </div>
         </div>
+        <!-- the ?sanity=1 door's pose lands here, outside the editor panel the suite measures -->
+        <div id="sanity-seat"></div>
+        <!-- the ?sanity=1 suite's mirror — scripts/agent/_check_live.sh reads it from a --dump-dom -->
+        <pre id="sanity" hidden></pre>
         <script src="esc.js"></script>
         <script src="placeholder.js"></script>
+        <script src="panel.js"></script>
+        <script src="sanity.js"></script>
         <script src="files.js"></script>
     </body>
 </html>

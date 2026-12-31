@@ -710,6 +710,7 @@ public struct GraphStore {
         try db.transaction { try replaceScriptBlocks(db, runId: runId, blocks: blocks) }
     }
 
+    /// A fresh batch replaces the previous one inside ONE transaction: the delete and the insert land together or not at all.
     private static func replaceScriptBlocks(_ db: Connection, runId: String, blocks: [ScriptBlock]) throws {
         assert(runId.notEmpty, "replace belongs to a run")
         try requireRunExists(db, runId)
@@ -1374,10 +1375,13 @@ public struct GraphStore {
 
     // MARK: - Advisory scope audit (execution state, display-only)
 
+    /// The one spelling of the live-audit marker — written by the arm, swept at boot.
+    public static let auditAnalyzing = "analyzing"
+
     /// Arms the marker before the detached analysis spawns — the only write a restart can find; a previous attempt's verdict dies with it.
     public static func markRunAuditing(id: String, at instancePath: String) throws {
         let db = try connect(at: instancePath)
-        try db.run("UPDATE graph_run_logs SET audit = NULL, audit_status = 'analyzing' WHERE id = ?;", id)
+        try db.run("UPDATE graph_run_logs SET audit = NULL, audit_status = '\(auditAnalyzing)' WHERE id = ?;", id)
     }
 
     /// The terminal audit write: verdict text (nil = failed analysis, renders neutral) and the marker clear in ONE statement; a deleted row matches nothing.
@@ -1390,7 +1394,7 @@ public struct GraphStore {
     public static func sweepStuckRunAudits(at instancePath: String) throws {
         let db = try connect(at: instancePath)
         guard try sqliteMasterHas("graph_run_logs", db) else { return }
-        try db.run("UPDATE graph_run_logs SET audit_status = NULL WHERE audit_status = 'analyzing';")
+        try db.run("UPDATE graph_run_logs SET audit_status = NULL WHERE audit_status = '\(auditAnalyzing)';")
     }
 
     // MARK: - Follow-up squeeze (convo compression)

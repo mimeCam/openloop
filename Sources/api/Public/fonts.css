@@ -1,0 +1,29 @@
+:root {
+    --inter-upstream-commit: "@fontsource-variable/inter@6.0.1";
+    --inter-font-sha256: "547e20084dd8c790810ed9d511253308763e1843eaf701fcb2119e6f317074fc";
+    --inter-italic-font-sha256: "d7a237bb0072e08b6477f04e30d39817a3376f5cfec3d5e669c33906213fbbc2";
+    --jbmono-upstream-commit: "@fontsource-variable/jetbrains-mono@6.0.1";
+    --jbmono-font-sha256: "71994b58182d2fc513ba3b7b540a23e4c9b27f75012c14c330229ee7ad0f228a";
+}
+
+@font-face {
+    font-family: Inter;
+    src: url("./InterVariable.woff2") format("woff2");
+    font-weight: 400 700;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: Inter;
+    src: url("./InterVariable-Italic.woff2") format("woff2");
+    font-style: italic;
+    font-weight: 400 700;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "JetBrains Mono";
+    src: url("./JetBrainsMono.woff2") format("woff2");
+    font-weight: 400 600;
+    font-display: swap;
+}

@@ -4,25 +4,23 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>OpenLoop Instances</title>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-        <link
-            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
-            rel="stylesheet"
-        />
+        <link rel="stylesheet" href="fonts.css" />
         <link rel="stylesheet" href="runningbadge.css" />
         <link rel="stylesheet" href="idealever.css" />
         <link rel="stylesheet" href="placeholder.css" />
         <link rel="stylesheet" href="runtimer.css" />
         <link rel="stylesheet" href="button.css" />
         <link rel="stylesheet" href="cell.css" />
+        <link rel="stylesheet" href="tiles.css" />
         <link rel="stylesheet" href="header.css" />
         <link rel="stylesheet" href="viewswitch.css" />
         <!-- field.css BEFORE styles.css: the light room's --field-* re-ink (styles.css :root) must beat the kit's dark defaults -->
         <link rel="stylesheet" href="field.css" />
+        <!-- filter.css AFTER field.css (the search input wears .field; the deck's pockets win by order) and BEFORE styles.css -->
+        <link rel="stylesheet" href="filter.css" />
         <link rel="stylesheet" href="styles.css" />
         <link rel="stylesheet" href="countdown.css" />
-        <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+        <script src="vendor/marked.umd.js"></script>
     </head>
     <body>
         <header class="hdr">
@@ -88,6 +86,16 @@
                     </svg>
                     <span id="running-count" class="running-count" aria-live="polite">0</span>
                 </span>
+                <!-- the search seat — hidden on the docked pose (header.css), summons #proj-ext on the phone -->
+                <button id="search-toggle" class="btn" type="button" data-size="sm" data-ext-toggle
+                    aria-label="Search projects" aria-expanded="false" aria-controls="proj-ext">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
+                        stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="8" />
+                        <path d="m21 21-4.3-4.3" />
+                    </svg>
+                </button>
                 <!-- the poll clock — it closes the right cluster on every wearer, so the corner reads the same on every page; digits aria-hidden: a per-second value must never sit in a live region -->
                 <button type="button" class="countdown-chip" id="refreshBtn" aria-label="Refresh now" title="Refresh now · auto-refreshes every 30s">
                     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
@@ -101,6 +109,35 @@
             </div>
         </header>
         <div class="container">
+            <!-- the project search — the header kit's extension row (header.css): docked under the rail, summoned by #search-toggle on the phone -->
+            <div class="hdr-ext" id="proj-ext" role="region" aria-label="Search projects">
+                <div class="filter-bar">
+                    <div class="filter-wrap">
+                        <svg class="filter-glyph" viewBox="0 0 24 24" width="14" height="14"
+                            fill="none" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="11" cy="11" r="8" />
+                            <path d="m21 21-4.3-4.3" />
+                        </svg>
+                        <input
+                            id="filter-input"
+                            class="field filter-input"
+                            type="search"
+                            placeholder="Filter by project name or path…"
+                            aria-label="Filter projects"
+                            autocomplete="off"
+                            spellcheck="false"
+                        >
+                        <span class="filter-kbd" aria-hidden="true">/</span>
+                        <button id="filter-x" class="filter-x" type="button" aria-label="Clear filter">✕</button>
+                    </div>
+                </div>
+            </div>
+            <!-- the deck's readings live outside #content — the tree write wipes it every poll -->
+            <div id="filter-status" class="filter-status" hidden></div>
+            <span id="filter-live" class="sr-only" role="status" aria-live="polite"></span>
+            <div id="filter-empty" hidden></div>
+            <nav id="project-tiles" class="tile-rail" aria-label="Jump to a project" hidden></nav>
             <!-- the loading pose mounts here on first fetch (placeholder.js) -->
             <main id="content" class="instances-container"></main>
             <footer class="app-footer">
@@ -152,6 +189,8 @@
         <script src="viewswitch.js"></script>
         <script src="panel.js"></script>
         <script src="sanity.js"></script>
+        <!-- the filter deck — after header.js (the row's pose) and panel.js (the width mode), before the page -->
+        <script src="filter.js"></script>
         <script src="bubble.js"></script>
         <script src="app.js"></script>
     </body>

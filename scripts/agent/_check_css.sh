@@ -56,7 +56,7 @@ cat > "$cfg" <<'JSON'
 }
 JSON
 
-kit=(button.css field.css beacon.css countdown.css placeholder.css idealever.css runningbadge.css runtimer.css panel.css cell.css header.css viewswitch.css ideas.css notifications.css blocks.css prompt.css slopsans.css jump-rail.css)
+kit=(button.css field.css beacon.css countdown.css placeholder.css idealever.css runningbadge.css runtimer.css panel.css cell.css tiles.css filter.css header.css viewswitch.css ideas.css notifications.css blocks.css prompt.css slopsans.css jump-rail.css)
 cd "$tools"
 for css in "${kit[@]}"; do
     ./node_modules/.bin/stylelint --config "$cfg" "$public/$css" || fail=1

@@ -12,6 +12,8 @@
     var placeholder = window.OpenLoopPlaceholder;
     if (!placeholder) throw new Error('files: placeholder.js failed to load — the quiet moments are required wiring, not an optional skin');
 
+    if (typeof ace === 'undefined') throw new Error('files: vendor/ace/ace.js failed to load — the editor needs the bundled build');
+
     var editor = null;
     var currentFile = null;
     var loadedContent = '';
@@ -27,7 +29,7 @@
         editor = ace.edit('ace-editor');
         editor.setTheme('ace/theme/chrome');
         editor.setOption('fontSize', 14);
-        editor.setOption('fontFamily', "'JetBrains Mono', 'SF Mono', Menlo, Monaco, monospace");
+        editor.setOption('fontFamily', "'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Monaco, monospace");
         editor.setOption('showPrintMargin', false);
         editor.setOption('wrap', true);
         editor.setOption('highlightActiveLine', true);
@@ -419,11 +421,68 @@
     });
 
     // ── Sanity: the button-kit seat flip is paint-only — every seat keeps its identity hooks (app.js precedent) ──
-    function runFileSanityChecks() {
-        checkNewFileSeats();
-        checkListDeleteSeats();
-        checkInitActionSeat();
+    const BUNDLED_FACE_PROBES = ['400 16px Inter', '400 16px "JetBrains Mono"'];
+    const ACE_PROBE_HEIGHT = '200px';
+    const ACE_MODE_SETTLE_TIMEOUT_MS = 3000;
+    const SANITY_CHECKS = [checkNewFileSeats, checkListDeleteSeats, checkInitActionSeat, checkBundledFaces, checkBundledAce];
+
+    async function runFileSanityChecks() {
+        for (const check of SANITY_CHECKS) await check();
         console.log('All files sanity checks passed.');
+    }
+
+    async function checkBundledFaces() {
+        for (const probe of BUNDLED_FACE_PROBES) await document.fonts.load(probe);
+        const missing = BUNDLED_FACE_PROBES.filter(probe => !document.fonts.check(probe));
+        console.assert(missing.length === 0,
+            `offline: bundled faces must resolve — fonts.css or a woff2 is missing: ${missing.join(', ')}`);
+        console.log('OK: bundled faces (Inter · JetBrains Mono)');
+    }
+
+    async function checkBundledAce() {
+        const probe = await markdownProbe();
+        assertMarkdownMode(probe);
+        probe.destroy();
+        probe.container.remove();
+        console.log('OK: bundled ace (markdown mode · worker off)');
+    }
+
+    async function markdownProbe() {
+        const host = document.createElement('div');
+        host.style.height = ACE_PROBE_HEIGHT;
+        document.body.appendChild(host);
+        const probe = ace.edit(host);
+        probe.session.setUseWorker(false);
+        await modeSettled(probe);
+        return probe;
+    }
+
+    /** @param {{ session: { on: (e: string, f: () => void) => void, setMode: (m: string) => void } }} probe */
+    function modeSettled(probe) {
+        return new Promise(function (resolve) {
+            probe.session.on('changeMode', resolve);
+            probe.session.setMode('ace/mode/markdown');
+            setTimeout(resolve, ACE_MODE_SETTLE_TIMEOUT_MS);
+        });
+    }
+
+    /** @param {{ session: { getMode: () => { $id: string }, getUseWorker: () => boolean } }} probe */
+    function assertMarkdownMode(probe) {
+        console.assert(probe.session.getMode().$id === 'ace/mode/markdown',
+            `offline: vendor/ace must resolve mode-markdown.js — read ${probe.session.getMode().$id}`);
+        console.assert(probe.session.getUseWorker() === false,
+            'offline: the worker stays off — no worker-*.js is vendored');
+    }
+
+    /** @returns {typeof fetch} */
+    function hermeticFetch() {
+        return /** @type {typeof fetch} */ (/** @type {unknown} */ (function () {
+            return Promise.resolve({ ok: false, status: 404 });
+        }));
+    }
+
+    function restSanityChrome() {
+        document.getElementById('saveBar').classList.remove('visible');
     }
 
     function checkNewFileSeats() {
@@ -463,6 +522,19 @@
 
     const ISOLATED_RUN = false; // flip to true to run sanity checks in DevTools
     if (ISOLATED_RUN) { runFileSanityChecks(); return; }
+
+    const sanityKit = window.OpenLoopSanity;
+    if (!sanityKit) throw new Error('files: sanity.js failed to load — the door is required wiring, not an optional skin');
+    if (new URLSearchParams(window.location.search).has('sanity')) {
+        console.assert(typeof sanityKit.door === 'function', 'files: sanity.js carries the door — the page cannot fall back to its own loop');
+        sanityKit.door({
+            seat: '#sanity-seat',
+            rest: restSanityChrome,
+            stub: hermeticFetch,
+            checks: SANITY_CHECKS,
+        });
+        return;
+    }
 
     initEditor();
     paintEditorEmpty(); // painted once — updateStates() toggles it thereafter

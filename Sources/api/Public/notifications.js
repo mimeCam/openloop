@@ -45,6 +45,11 @@
     if (!headerKit) throw new Error('notifications: header.js failed to load — the extension row is required wiring, not an optional skin');
     console.assert(typeof headerKit.stacked === 'function' && Number.isFinite(headerKit.STACK_BP) && headerKit.STACK_BP > 0,
         'notifications: OpenLoopHeader must expose stacked() and positive STACK_BP');
+    /** @typedef {{ tokens: (q: string) => string[], matches: (hay: string, words: string[]) => boolean, arm: (input: HTMLInputElement) => void, isSettledPose: (pose: { visibility: string, opacity: number }) => boolean, mount: (deck: { input: HTMLInputElement, row: HTMLElement, onQuery: (q: string) => void, parks?: boolean }) => { arm: () => void, focusOpen: () => void, clear: () => void }, runSanityChecks: () => void }} FilterKit */
+    const filterKit = /** @type {Window & { OpenLoopFilter: FilterKit }} */ (/** @type {unknown} */ (window)).OpenLoopFilter;
+    if (!filterKit || typeof filterKit.mount !== 'function' || typeof filterKit.isSettledPose !== 'function') {
+        throw new Error('notifications: filter.js failed to load — the deck\'s wiring is required, not an optional skin');
+    }
     // MARK: esc seam
     /** @typedef {{ esc: (s: unknown) => string, hl: (text: string, tokens: string[]) => string }} EscKit */
     const escKit = /** @type {Window & Partial<EscKit>} */ (/** @type {unknown} */ (window));
@@ -166,7 +171,7 @@
 
     // ── filter helpers ──
     // TODO: filter — scoped mode (?instance=) drops the path chip, so a path-only match shows no highlight
-    const queryTokens = q => q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const queryTokens = filterKit.tokens; // the deck's grammar is the kit's (filter.js) — multi-word AND over lowercased tokens
 
     // an absent or non-string prompt is not a crash — the wire allows it and notifText tolerates it
     /** @param {{ prompt?: unknown }} n @returns {string} */
@@ -1029,10 +1034,9 @@
         }
     }
 
-    // ── filter wiring ──
+    // ── filter wiring ── the deck's own behaviour (tokens · armed · ✕ · Escape · / · the open-side focus · the sheet-close clear) is filter.js's; this page owns the query's effect
     const EXT_ROW = '#ntf-ext';
     const EXT_TOGGLE = '#search-toggle';
-    const EXT_EVENT = 'openloop:hdr-ext';
 
     /** @returns {HTMLElement} */
     function extRow() { return sanityKit.mustFind(document, EXT_ROW, 'extension row'); }
@@ -1040,83 +1044,8 @@
     /** @returns {HTMLElement} */
     function extSeat() { return sanityKit.mustFind(document, EXT_TOGGLE, 'extension toggle'); }
 
-    /** @param {Event} event */
-    function onExtToggle(event) {
-        const open = /** @type {{ open?: unknown }} */ (/** @type {CustomEvent} */ (event).detail)?.open;
-        if (typeof open !== 'boolean') {
-            throw new Error('row: the kit must answer one boolean pose — the extension row contract');
-        }
-        if (open) scheduleOpenSideFocus();
-        else clearQuery();
-    }
-
-    /** @returns {void} */
-    function scheduleOpenSideFocus() {
-        const mode = sanityKit.mode();
-        switch (mode) {
-            case DESKTOP: return filterInput().focus();
-            case PHONE: return deferPhoneOpenFocus(extRow());
-        }
-        return unhandledMode(mode);
-    }
-
-    const VISIBILITY_VISIBLE = 'visible';
-    const SETTLED_OPACITY = 1;
-    const SETTLE_WATCH_MAX_FRAMES = 120;
-
-    /** @param {{ visibility: string, opacity: number }} pose @returns {boolean} */
-    function isSettledPose({ visibility, opacity }) {
-        console.assert(visibility !== null && typeof visibility === 'string' && Number.isFinite(opacity),
-            'isSettledPose: expects { visibility: string, opacity: number }');
-        return visibility === VISIBILITY_VISIBLE && opacity === SETTLED_OPACITY;
-    }
-
-    /** @param {HTMLElement} row @returns {boolean} */
-    function sheetSettled(row) {
-        console.assert(row instanceof HTMLElement, 'sheetSettled: expects an HTMLElement row');
-        const pose = getComputedStyle(row);
-        return isSettledPose({ visibility: pose.visibility, opacity: parseFloat(pose.opacity) });
-    }
-
-    /** @param {HTMLElement} row @param {number} [framesElapsed=0] */
-    function deferPhoneOpenFocus(row, framesElapsed = 0) {
-        console.assert(row instanceof HTMLElement && Number.isInteger(framesElapsed) && framesElapsed >= 0,
-            'deferPhoneOpenFocus: expects an HTMLElement row and a non-negative integer frame count');
-        if (!row.isConnected || !headerKit.isOpen(row)) return;
-        if (!sheetSettled(row)) {
-            if (framesElapsed >= SETTLE_WATCH_MAX_FRAMES) {
-                console.assert(false, `sheet: the sheet never settled within ${SETTLE_WATCH_MAX_FRAMES} frames — the phone handoff must not spin rAF forever`);
-                return;
-            }
-            requestAnimationFrame(() => deferPhoneOpenFocus(row, framesElapsed + 1));
-            return;
-        }
-        requestAnimationFrame(() => focusPhoneInput(row));
-    }
-
-    /** @param {HTMLElement} row */
-    function focusPhoneInput(row) {
-        if (!headerKit.isOpen(row)) return; // closed inside the frame — no focus, no select, no re-assertion
-        const mode = sanityKit.mode();
-        switch (mode) {
-            case DESKTOP: return; // the docked pose kept its immediate sync focus — this callback is the phone's alone
-            case PHONE: return focusGuardedInput();
-        }
-        return unhandledMode(mode);
-    }
-
-    /** @returns {void} */
-    function focusGuardedInput() {
-        const input = filterInput();
-        if (input.disabled) return; // an empty deck disables the field — focusing it would be a silent no-op
-        input.focus();
-        input.select(); // the reader's first keystroke replaces a stale query, not a caret over it
-    }
-
     function openRow() { headerKit.setOpen(extRow(), true); }
     function closeRow() { headerKit.setOpen(extRow(), false); }
-
-    extRow().addEventListener(EXT_EVENT, onExtToggle);
 
     // MARK: type bar
     const LIST_SELECTOR = '#list';
@@ -1335,14 +1264,16 @@
 Multiple words: every word must match somewhere.
 Press / to focus · Esc to clear`;
 
-    function bindFilter() {
+    // the deck's wiring is the kit's — input · ✕ · Escape · / · the row's pose, a closed sheet handing applyQuery ""; mounted ONCE on both paths (the door drives the real listeners)
+    function mountFilterDeck() {
         const input = filterInput();
         input.title = FILTER_TOOLTIP;
-        input.addEventListener('input', () => { applyQuery(input.value); trimFilter(input); });
-        input.addEventListener('keydown', onFilterKey);
-        filterXBtn().addEventListener('click', onFilterXClick);
+        filterKit.mount({ input, row: extRow(), onQuery: applyQuery });
+    }
+
+    // the live page's own wiring — the status line's clear seat and the address bar
+    function bindFilter() {
         sanityKit.mustFind(document, FILTER_STATUS_SELECTOR, FILTER_STATUS_LABEL).addEventListener('click', onStatusClick);
-        document.addEventListener('keydown', onGlobalKey);
         window.addEventListener('popstate', syncFilterFromUrl);
     }
 
@@ -1390,13 +1321,7 @@ Press / to focus · Esc to clear`;
         commitFilterTransition({ wasActive, isActive: isFilterActive(tokens, next), transition: TRANSITION.INSTANT });
     }
 
-    function trimFilter(input) {
-        const wrap = input.closest('.filter-wrap');
-        if (!(wrap instanceof HTMLElement)) {
-            throw new Error('filter: the input is detached from .filter-wrap — the deck owns the wrap');
-        }
-        wrap.classList.toggle('armed', input.value !== '');
-    }
+    const trimFilter = filterKit.arm; // the armed pose is the kit's — ✕ shows, / hint hides
 
     /** @returns {HTMLElement} */
     function filterXBtn() { return sanityKit.mustFind(extRow(), FILTER_X_SELECTOR, FILTER_X_LABEL); }
@@ -1418,25 +1343,6 @@ Press / to focus · Esc to clear`;
             case PHONE: return headerKit.isOpen(extRow());
         }
         return unhandledMode(mode);
-    }
-
-    function onFilterKey(e) {
-        if (e.key !== 'Escape') return;
-        e.preventDefault();
-        if (e.target.value) { e.target.value = ''; applyQuery(''); trimFilter(e.target); }
-        else if (headerKit.isOpen(extRow())) closeRow();
-        else e.target.blur();
-    }
-
-    const clearQuery = () => {
-        resetFilterInput();
-        applyQuery('');
-    };
-
-    function onFilterXClick() {
-        clearQuery();
-        console.assert(query === '', 'onFilterXClick: query must be cleared');
-        filterInput().focus();
     }
 
     /** @param {boolean} hadQuery */
@@ -1463,25 +1369,11 @@ Press / to focus · Esc to clear`;
         focusAfterClear(hadQuery);
     }
 
-    // MARK: filter keyboard shortcut
+    // MARK: filter keyboard shortcut — the / itself is filter.js's; these names stay for the suite's probes
     const FILTER_INPUT_SELECTOR = '#filter-input';
     const FILTER_CHECK = 'filter';
     const KEYDOWN_EVENT = 'keydown';
     const SLASH_KEY = '/';
-    const TYPING_SURFACE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
-
-    /** @param {KeyboardEvent} e @returns {boolean} */
-    function asksForFilter(e) {
-        console.assert(e instanceof KeyboardEvent, 'filter: asksForFilter expects a KeyboardEvent');
-        const hasModifier = e.metaKey || e.ctrlKey || e.altKey;
-        return e.key === SLASH_KEY && !hasModifier && !typingSurfaceHasFocus();
-    }
-
-    /** @returns {boolean} */
-    function typingSurfaceHasFocus() {
-        const active = document.activeElement;
-        return active !== null && TYPING_SURFACE_TAGS.has(active.tagName);
-    }
 
     /** @returns {HTMLInputElement} */
     function filterInput() {
@@ -1489,22 +1381,6 @@ Press / to focus · Esc to clear`;
         if (!(input instanceof HTMLInputElement)) throw new Error(`filter: ${FILTER_INPUT_SELECTOR} is an <input> — the deck summons it`);
         console.assert(input.isConnected, `filter: ${FILTER_INPUT_SELECTOR} must be connected to the document`);
         return input;
-    }
-
-    /** @param {HTMLInputElement} input */
-    function summonFilter(input) {
-        console.assert(input.isConnected && !input.disabled, 'filter: summonFilter expects a connected enabled input');
-        openRow(); // the deferred open-side focus owns focus and select — a sync focus here re-creates the defect
-    }
-
-    /** @param {KeyboardEvent} e */
-    function onGlobalKey(e) {
-        console.assert(e instanceof KeyboardEvent, 'filter: onGlobalKey expects a KeyboardEvent');
-        if (!asksForFilter(e)) return;
-        e.preventDefault();
-        const input = filterInput();
-        if (input.disabled) return;
-        summonFilter(input);
     }
 
     // ── ?q= lifecycle: seed before first load, sync on back/forward ──
@@ -1977,9 +1853,11 @@ Press / to focus · Esc to clear`;
     const BUTTON_SHEET = 'button.css';
     const SWITCH_SHEET = 'viewswitch.css';
     const FIELD_SHEET = 'field.css';
+    const FILTER_SHEET = 'filter.css';
     const PLACEHOLDER_SHEET = 'placeholder.css';
     const RAIL_SCRIPT = 'header.js';
     const SWITCH_SCRIPT = 'viewswitch.js';
+    const FILTER_SCRIPT = 'filter.js';
     const DOCKED_CLAIM = 'docked under the rail, its seat hidden';
     const SUMMONED_CLAIM = 'summoned and closed at rest';
     const SWITCHER_SEAT = '.lang-switcher';
@@ -2171,9 +2049,13 @@ Press / to focus · Esc to clear`;
         { order: 'sheets', first: BUTTON_SHEET, second: PAGE_SHEET, why: "the kit's face loads before the page's ink" },
         { order: 'sheets', first: SWITCH_SHEET, second: PAGE_SHEET, why: "the switch's geometry is the kit's" },
         { order: 'sheets', first: FIELD_SHEET, second: PAGE_SHEET, why: 'the typing surface is the kit\'s — the room re-inks its tokens only' },
+        { order: 'sheets', first: FIELD_SHEET, second: FILTER_SHEET, why: 'the deck\'s pockets outrank the field\'s padding by source order' },
+        { order: 'sheets', first: FILTER_SHEET, second: PAGE_SHEET, why: 'the deck is the kit\'s — this face re-inks its column and inset only' },
         { order: 'sheets', first: PLACEHOLDER_SHEET, second: PAGE_SHEET, why: 'the quiet moments are the kit\'s — the room re-derives their inks' },
         { order: 'scripts', first: RAIL_SCRIPT, second: PAGE_SCRIPT, why: 'the real --hdr-h is published before the page boots' },
         { order: 'scripts', first: SWITCH_SCRIPT, second: PAGE_SCRIPT, why: 'the switch is wired before the page boots' },
+        { order: 'scripts', first: RAIL_SCRIPT, second: FILTER_SCRIPT, why: 'the deck mounts against the row kit\'s pose' },
+        { order: 'scripts', first: FILTER_SCRIPT, second: PAGE_SCRIPT, why: 'the deck is wired before the page mounts it' },
     ];
 
     function checkRailSheetOrder() {
@@ -2595,12 +2477,13 @@ Press / to focus · Esc to clear`;
     }
 
     const PROBE_INPUT_TAG = 'input';
+    const VISIBILITY_VISIBLE = 'visible';
 
-    /** @returns {KeyboardEvent} */
+    /** the real path — the kit's listener sits on document, as a keystroke reaches it @returns {KeyboardEvent} */
     function pressSlash() {
         console.assert(SLASH_KEY.length === 1, 'filter: SLASH_KEY must be a single character');
         const event = new KeyboardEvent(KEYDOWN_EVENT, { key: SLASH_KEY, cancelable: true });
-        onGlobalKey(event);
+        document.dispatchEvent(event);
         return event;
     }
 
@@ -2747,14 +2630,15 @@ Press / to focus · Esc to clear`;
         };
         input.addEventListener('focusin', onFocusIn, { once: true });
         try {
-            headerKit.setOpen(row, true);
+            // the door's clock never advances a css transition, so the open pose is committed with the sheet's transition suspended — the deferral itself (a frame later, never the same frame) is the claim
+            withSheetTransitionSuspended(row, () => headerKit.setOpen(row, true));
             console.assert(document.activeElement !== input,
                 'deck: the deferred open-side focus has not landed the same frame the sheet opens — the claim below would be vacuous');
             const pose = await Promise.race([landed, waitGrace().then(() => null)]);
             if (pose === null) {
                 console.assert(false, 'deck: the deferred open-side focus never landed — the phone handoff must defer focus to the frame after the sheet settles visible');
             } else {
-                console.assert(isSettledPose(pose),
+                console.assert(filterKit.isSettledPose(pose),
                     `deck: the focus landed on a settled sheet — the pose at focus time was visibility=${pose.visibility} opacity=${pose.opacity}`);
             }
             closeThroughRealPath(row, seat);
@@ -3099,7 +2983,7 @@ Press / to focus · Esc to clear`;
     function assertFilterXKeepsType() {
         applyType(KIND.WORKFLOW);
         applyQuery(TYPE_QUERY_DEPLOY);
-        onFilterXClick();
+        filterXBtn().click();
         console.assert(query === '' && selectedType === KIND.WORKFLOW && isSeatPressed(typeBtn(KIND.WORKFLOW)),
             'type flow: #filter-x clears query while preserving selectedType');
     }
@@ -3133,9 +3017,16 @@ Press / to focus · Esc to clear`;
         render();
         console.assert(typeButtons().every(b => b.disabled), 'type flow: empty dataset disables all 5 seats');
         typeBtn(KIND.WORKFLOW).click();
-        console.assert(selectedType === ALL_TYPES && getComputedStyle(typeBtn(ALL_TYPES)).opacity === FULL_OPACITY
-            && getComputedStyle(typeBtn(KIND.IDEA_DONE)).opacity !== FULL_OPACITY, 'type flow: pressed All stays opaque, disabled seats ignore clicks');
+        withSeatMotionOff(typeButtons(), () => console.assert(selectedType === ALL_TYPES && getComputedStyle(typeBtn(ALL_TYPES)).opacity === FULL_OPACITY
+            && getComputedStyle(typeBtn(KIND.IDEA_DONE)).opacity !== FULL_OPACITY, 'type flow: pressed All stays opaque, disabled seats ignore clicks'));
         assertEmptyDatasetEscapeHatch();
+    }
+
+    /** the door's clock never advances a css transition — the dim is read with the seats' 150ms opacity fade suspended, as the sheet probes read theirs @param {HTMLButtonElement[]} seats @param {() => void} probe */
+    function withSeatMotionOff(seats, probe) {
+        const live = seats.map(seat => seat.style.transition);
+        seats.forEach(seat => { seat.style.transition = SHEET_TRANSITION_SUSPENDED; });
+        try { probe(); } finally { seats.forEach((seat, i) => { seat.style.transition = live[i]; }); }
     }
 
     function assertEmptyDatasetEscapeHatch() {
@@ -3152,7 +3043,7 @@ Press / to focus · Esc to clear`;
         applyType(KIND.WORKFLOW);
         syncInputValue(TYPE_QUERY_DEPLOY);
         applyQuery(TYPE_QUERY_DEPLOY);
-        onFilterKey({ key: ESCAPE_KEY, target: input, preventDefault() {} });
+        pressEscapeOn(input);
         console.assert(query === '' && selectedType === KIND.WORKFLOW, 'type flow: Escape clears query only');
         assertEmptyEscapeClosesSheet(input);
     }
@@ -3160,7 +3051,7 @@ Press / to focus · Esc to clear`;
     /** @param {HTMLInputElement} input */
     function assertEmptyEscapeClosesSheet(input) {
         headerKit.setOpen(extRow(), true);
-        onFilterKey({ key: ESCAPE_KEY, target: input, preventDefault() {} });
+        pressEscapeOn(input);
         console.assert(!headerKit.isOpen(extRow()) && selectedType === KIND.WORKFLOW, 'type flow: Escape on empty closes sheet, keeps type');
     }
 
@@ -3901,6 +3792,9 @@ Press / to focus · Esc to clear`;
         console.log('OK: filter preserves attention order');
     }
 
+    // the deck's own pure suite (grammar · armed · mount · pose) — the kit runs it here, the home door runs it too
+    function checkFilterKit() { filterKit.runSanityChecks(); }
+
     const SANITY_CHECKS = [
         checkCountdownChip, checkDeepLink, checkPromptClamp, checkOpenMarksRead, checkBlockedRow, checkScopedInstances,
         checkBadgeWiring, checkFleetSeatWiring, checkHeroLayout, checkTimeWiring, checkFilterMatch,
@@ -3908,7 +3802,7 @@ Press / to focus · Esc to clear`;
         checkRailLadder, checkRailRooms, checkSwitchRooms,
         checkSeatIds, checkRoomScope, checkKitsFollowTheRoom, checkColumnMeasure, checkRailSeatSize,
         checkRightClusterOrder, checkTimerSeatSteady, checkSearchChromeOutsideList, checkSearchToggleState, checkSheetFocusReturn,
-        checkSlashShortcut, checkUrlState, checkCountFeed, checkViewSwitch,
+        checkSlashShortcut, checkFilterKit, checkUrlState, checkCountFeed, checkViewSwitch,
         checkTypePredicates, checkTypeBarContract, checkTypeSelectionFlow, checkTypeZeroMatchActions, checkTypeFilterStatus,
         checkTypeZeroMatchAndAnnounce, checkTypeUrlState, checkTypeBarFaceParity, checkTypeBarUnreadPose, checkTypeBarGeometry,
         checkAttentionOrderOnLoad, checkMarkReadKeepsOrder, checkMarkAllReadKeepsOrder, checkMarkReadFailedRestoresInPlace, checkFilterPreservesAttentionOrder,
@@ -3993,5 +3887,6 @@ Press / to focus · Esc to clear`;
     const currentLang = initLangSwitcher();
     console.assert(typeof currentLang === 'string' && currentLang.length > 0, 'notifications: initLangSwitcher answers the language the page speaks');
 
+    mountFilterDeck(); // once, above the split — the door drives the same listeners the reader does
     if (sanityDoorOpen) sanityKit.door(DOOR_SPEC); else boot();
 })();

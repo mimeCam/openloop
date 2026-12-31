@@ -1,11 +1,18 @@
 document.addEventListener('DOMContentLoaded', function() {
-    const content = document.getElementById('content');
+    const content = /** @type {HTMLElement} */ (document.getElementById('content'));
+    if (!(content instanceof HTMLElement)) throw new Error('app: #content is required wiring, not an optional skin');
     const refreshBtn = document.getElementById('refreshBtn');
+    const tileRail = /** @type {HTMLElement} */ (document.getElementById('project-tiles'));
+    if (!(tileRail instanceof HTMLElement)) throw new Error('app: #project-tiles is required wiring, not an optional skin');
 
     // ── the quiet moments — OpenLoopPlaceholder (placeholder.js) ──
     /** @typedef {{ html: (o: object) => string }} PlaceholderModule */
     const placeholderModule = /** @type {Window & { OpenLoopPlaceholder: PlaceholderModule }} */ (/** @type {unknown} */ (window)).OpenLoopPlaceholder;
     if (!placeholderModule) throw new Error('app: placeholder.js failed to load — the quiet moments are required wiring, not an optional skin');
+    // ── the help panel's renderer — marked (vendor/marked.umd.js) ──
+    /** @typedef {{ parse: (md: string) => string }} MarkedKit */
+    const markedKit = /** @type {Window & { marked: MarkedKit }} */ (/** @type {unknown} */ (window)).marked;
+    if (!markedKit) throw new Error('app: vendor/marked.umd.js failed to load — the help panel needs the bundled renderer');
     // ── the run timer — OpenLoopRunTimer (runtimer.js); agetime.js must load first ──
     /** @typedef {{ html: (o?: { took?: number | null, epochMs?: number | null }) => string, bind: (scope: ParentNode) => number, mount: (el: HTMLElement, opts?: { took?: number | null, epochMs?: number | null }) => HTMLElement, assertSteady: (el: HTMLElement) => unknown[] }} RunTimerKit */
     const runTimerKit = /** @type {Window & { OpenLoopRunTimer: RunTimerKit }} */ (/** @type {unknown} */ (window)).OpenLoopRunTimer;
@@ -21,6 +28,11 @@ document.addEventListener('DOMContentLoaded', function() {
     if (!headerKit) throw new Error('app: header.js failed to load — the rail is required wiring, not an optional skin');
     console.assert(typeof headerKit.stacked === 'function' && Number.isFinite(headerKit.STACK_BP) && headerKit.STACK_BP > 0,
         'app: OpenLoopHeader must expose stacked() and positive STACK_BP');
+    /** @typedef {{ tokens: (q: string) => string[], matches: (hay: string, words: string[]) => boolean, arm: (input: HTMLInputElement) => void, isSettledPose: (pose: { visibility: string, opacity: number }) => boolean, mount: (deck: { input: HTMLInputElement, row: HTMLElement, onQuery: (q: string) => void, parks?: boolean }) => { arm: () => void, focusOpen: () => void, clear: () => void }, runSanityChecks: () => void }} FilterKit */
+    const filterKit = /** @type {Window & { OpenLoopFilter: FilterKit }} */ (/** @type {unknown} */ (window)).OpenLoopFilter;
+    if (!filterKit || typeof filterKit.mount !== 'function' || typeof filterKit.matches !== 'function') {
+        throw new Error('app: filter.js failed to load — the project search deck is required wiring, not an optional skin');
+    }
     const launchHint = 'To launch an instance, run <code>openloop</code> from your project folder in the terminal';
 
     const instancePollSeconds = 30;
@@ -37,6 +49,7 @@ document.addEventListener('DOMContentLoaded', function() {
     let instanceManualWorkflows = {};
     let globalDragState = { active: false, personaId: null, personaName: null };
     let currentHelpDoc = null;
+    /** @type {Record<string, string | null>} */
     let instanceParentMap = {};
     let parentInstanceData = {};
     let globalSharePaths = new Set();
@@ -541,8 +554,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // MARK: the tree's one write
     /** @typedef {{ path: string, start: number, end: number, pickerOpen: boolean }} IdeaSeat */
-    /** @typedef {{ fullPath: string, rootPath: string, expanded?: boolean }} TreeNode */
-    /** @typedef {{ instances: TreeNode[], globalShareMissing: boolean }} InstanceTree */
+    /** @typedef {{ fullPath: string, name: string, rootPath: string, depth: number, expanded?: boolean }} TreeNode */
+    /** @typedef {{ instances: readonly TreeNode[], globalShareMissing: boolean }} InstanceTree */
 
     /** @param {ParentNode} scope @returns {IdeaSeat | null} */
     function captureIdeaSeat(scope) {
@@ -599,7 +612,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Group instances into family wrappers for the carpet background
-    /** @param {TreeNode[]} instances */
+    /** @param {readonly TreeNode[]} instances */
     function familiesHtml(instances) {
         assertContract(Array.isArray(instances), 'familiesHtml: the tree hands a list of instances');
         /** @type {TreeNode[][]} */ const families = [];
@@ -636,7 +649,502 @@ document.addEventListener('DOMContentLoaded', function() {
     /** @param {InstanceTree} tree */
     function renderTree(tree) {
         replaceTree(renderTreeHtml(tree));
+        paintTiles(tree);
         reloadExpanded(tree);
+        applyProjectFilter(); // the poll's tree write re-hides what the query hid
+    }
+
+    // MARK: the project tiles
+    const TILE_CLASS = 'tile';
+    const TILE_SELECTOR = `.${TILE_CLASS}`;
+    const TILE_SHEET = 'tiles.css';
+    const TILE_TARGET_SELECTOR = '.instance-node';
+    const TILE_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+    const TILE_FLEET_FLOOR = 2;
+    const tileMarkupByRail = new WeakMap();
+
+    /** @param {TreeNode} instance @returns {string} */
+    function tileHtml(instance) {
+        assertContract(typeof instance.fullPath === 'string' && instance.fullPath !== '' && typeof instance.name === 'string',
+            'tileHtml: an instance carries its fullPath and its name');
+        assertContract(typeof instance.rootPath === 'string' && instance.rootPath !== '' && Number.isInteger(instance.depth) && instance.depth >= 0,
+            'tileHtml: an instance carries its rootPath and a non-negative integer depth — the tree sets both, a chip never guesses');
+        const hue = getInstanceHue(instance.fullPath, instance.rootPath);
+        assertContract(Number.isFinite(hue), 'tileHtml: the family hue is a finite degree count — --hue is painted, never parsed');
+        return `<button type="button" class="${CELL_CLASS} ${TILE_CLASS}" data-path="${esc(instance.fullPath)}" title="${esc(instance.fullPath)}"
+            style="--hue:${hue};--depth:${instance.depth};background-color:${getInstanceColor(instance.fullPath, instance.rootPath, instance.depth)}"><span class="tile-swatch" aria-hidden="true"></span><span class="tile-label">${esc(instance.name)}</span></button>`;
+    }
+
+    /** @param {InstanceTree} tree @param {HTMLElement} [rail=tileRail] */
+    function paintTiles(tree, rail = tileRail) {
+        assertContract(rail instanceof HTMLElement, 'paintTiles: the rail is #project-tiles or the suite\'s host');
+        assertContract(Array.isArray(tree.instances), 'paintTiles: the tree carries its instance list');
+        const html = tree.instances.map(tileHtml).join('');
+        rail.hidden = tree.instances.length < TILE_FLEET_FLOOR;
+        if (tileMarkupByRail.get(rail) === html) return;
+        rewriteTiles(rail, html);
+    }
+
+    /** @param {HTMLElement} rail @param {string} html */
+    function rewriteTiles(rail, html) {
+        assertContract(rail instanceof HTMLElement, 'rewriteTiles: the rail is an element — the suite may hand its own host');
+        const seat = tileFocusOf(rail);
+        rail.innerHTML = html;
+        tileMarkupByRail.set(rail, html);
+        if (seat !== null) focusTile(rail, seat);
+    }
+
+    /** @param {HTMLElement} rail @returns {string | null} */
+    function tileFocusOf(rail) {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLElement) || !rail.contains(active)) return null;
+        return pathOf(active);
+    }
+
+    /** @param {HTMLElement} seat @returns {string} */
+    function pathOf(seat) {
+        const path = seat.dataset.path;
+        assertContract(typeof path === 'string' && path !== '', 'pathOf: a painted cell or chip carries its data-path — markup drift');
+        return path;
+    }
+
+    /** @param {HTMLElement} rail @param {string} path */
+    function focusTile(rail, path) {
+        const tile = rail.querySelector(`${TILE_SELECTOR}[data-path="${CSS.escape(path)}"]`);
+        if (tile instanceof HTMLElement) tile.focus({ preventScroll: true });
+    }
+
+    /** @param {string} path */
+    function scrollToInstance(path) {
+        paintLandingStack(); // the offset is the sticky stack's real height at this tap — never a constant
+        const node = document.querySelector(`${TILE_TARGET_SELECTOR}[data-path="${CSS.escape(path)}"]`);
+        assertContract(node instanceof HTMLElement, 'scrollToInstance: every chip answers a rendered node — one tree painted both');
+        node.scrollIntoView({ behavior: window.matchMedia(TILE_MOTION_QUERY).matches ? 'auto' : 'smooth', block: 'start' });
+    }
+
+    let tileRailBound = false;
+
+    function bindTileRail() {
+        assertContract(tileRail instanceof HTMLElement, 'bindTileRail: #project-tiles is required wiring, not an optional skin');
+        assertContract(!tileRailBound, 'bindTileRail: the rail takes one listener — a second bind scrolls twice per tap');
+        tileRailBound = true;
+        tileRail.addEventListener('click', event => {
+            const tile = event.target instanceof Element ? event.target.closest(TILE_SELECTOR) : null;
+            if (!(tile instanceof HTMLElement)) return;
+            const path = pathOf(tile);
+            if (search.kind === SEARCH.IDLE) scrollToInstance(path);
+            else landOn(path);
+        });
+    }
+
+    // MARK: the project search — the page owns the effect alone: IDLE → SEARCHING (a query prunes, keeping the hits and their lineage) → ARRIVED (a chip tap parks the query and names the place)
+    const FILTER_ROW = '#proj-ext';
+    const FILTER_TOGGLE = '#search-toggle';
+    const FILTER_INPUT_SELECTOR = '#filter-input';
+    const FILTER_STATUS_SELECTOR = '#filter-status';
+    const FILTER_LIVE_SELECTOR = '#filter-live';
+    const FILTER_EMPTY_SELECTOR = '#filter-empty';
+    const FILTER_SHEET = 'filter.css';
+    const FILTER_FIELD_SHEET = 'field.css';
+    const FILTER_CLEAR_CLASS = 'filter-clear';
+    const FILTER_BACK_CLASS = 'filter-back';
+    const FILTER_LABEL = 'project search';
+    const NAME_LABEL_SELECTOR = '.instance-name';
+    const TILE_LABEL_SELECTOR = '.tile-label';
+    const FAMILY_SELECTOR = '.instance-family';
+    const OFFER_SELECTOR = '.instance-node:not([data-path])';
+    const HEADER_SELECTOR = '.instance-header';
+    const CONTEXT_CLASS = 'is-context';
+    const CONTEXT_TAG_CLASS = 'instance-context-tag';
+    const LANDED_CLASS = 'is-landed';
+    const ARRIVAL_CLASS = 'is-arrived';
+    const FOLDED_CLASS = 'is-folded';
+    const MISSED_CLASS = 'is-missed';
+    const LANDING_CLEARANCE_PX = 12; // = tiles.css --tile-landing-clearance, the pre-measurement fallback
+    const LANDING_OFFSET_VAR = '--landing-offset';
+    const LANDING_DECK_VAR = '--landing-deck-h';
+    const CLEAR_KEY = 'Escape';
+    const TYPING_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+    const PICKER_SELECTOR = '.persona-selector-wrapper, .idea-picker'; // each owns its own Escape
+    /** @type {readonly string[]} */
+    const NO_WORDS = Object.freeze([]);
+    const FILTER_TOOLTIP = 'Filters the projects below by name or path.\nMultiple words: every word must match.\nA tap on a chip takes you to that project and keeps the filter.\nPress / to focus · Esc to clear';
+    const ANNOUNCE_DELAY_MS = 400;
+    const NO_TIMER = 0;
+    const PROJECT_NOUN = 'project';
+    const SEARCH = Object.freeze({ IDLE: 'idle', SEARCHING: 'searching', ARRIVED: 'arrived' });
+    /** @typedef {{ kind: typeof SEARCH.IDLE } | { kind: typeof SEARCH.SEARCHING, query: string } | { kind: typeof SEARCH.ARRIVED, query: string, path: string }} SearchState */
+    /** @typedef {{ arm: () => void, focusOpen: () => void, clear: () => void }} DeckHandle */
+    /** @type {SearchState} */
+    let search = { kind: SEARCH.IDLE };
+    let announceTimer = NO_TIMER;
+    /** @type {DeckHandle | null} */
+    let projectDeck = null;
+
+    /** @param {SearchState} state @returns {string} the words in the box — none in IDLE */
+    function queryOf(state) { return state.kind === SEARCH.IDLE ? '' : state.query; }
+
+    /** an aria flag is present as "true" or absent, never "false" @param {Element} seat @param {string} name @param {boolean} on */
+    function markAria(seat, name, on) {
+        if (on) seat.setAttribute(name, 'true');
+        else seat.removeAttribute(name);
+    }
+
+    /** @returns {HTMLElement} */
+    function filterRow() { return sanityKit.mustFind(document, FILTER_ROW, FILTER_LABEL); }
+
+    /** @returns {HTMLInputElement} */
+    function filterInput() {
+        const input = sanityKit.mustFind(document, FILTER_INPUT_SELECTOR, FILTER_LABEL);
+        if (!(input instanceof HTMLInputElement)) throw new Error(`search: ${FILTER_INPUT_SELECTOR} is an <input> — the deck summons it`);
+        return input;
+    }
+
+    /** @returns {HTMLElement} */
+    function filterStatus() { return sanityKit.mustFind(document, FILTER_STATUS_SELECTOR, 'filter status'); }
+    /** @returns {HTMLElement} */
+    function filterEmpty() { return sanityKit.mustFind(document, FILTER_EMPTY_SELECTOR, 'no-match card seat'); }
+    /** @returns {HTMLElement} */
+    function filterLive() { return sanityKit.mustFind(document, FILTER_LIVE_SELECTOR, 'live announcer'); }
+    /** @returns {HTMLElement} */
+    function headerRail() { return sanityKit.mustFind(document, 'header.hdr', 'the header rail'); }
+
+    /** @param {ParentNode} scope @returns {HTMLElement[]} */
+    function projectNodesIn(scope) {
+        return [...scope.querySelectorAll(`${TILE_TARGET_SELECTOR}[data-path]`)].filter(node => node instanceof HTMLElement);
+    }
+
+    /** @param {HTMLElement} seat @param {string} labelSelector @returns {string} */
+    function projectHay(seat, labelSelector) {
+        const label = seat.querySelector(labelSelector);
+        assertContract(label instanceof HTMLElement, `projectHay: ${labelSelector} is required wiring — a seat with no name cannot be found`);
+        return `${textOf(label)} ${pathOf(seat)}`;
+    }
+
+    /** @param {HTMLElement} node @returns {string} */
+    function textOf(node) {
+        const text = node.textContent;
+        assertContract(typeof text === 'string', 'textOf: an element carries text — null is a document, not markup');
+        return text;
+    }
+
+    /** @param {HTMLElement} seat @param {string} labelSelector @param {string[]} words @returns {boolean} */
+    function projectMatches(seat, labelSelector, words) {
+        return words.length > 0 && filterKit.matches(projectHay(seat, labelSelector), words);
+    }
+
+    /** @param {Element | null} label @param {readonly string[]} words */
+    function paintHits(label, words) {
+        if (!(label instanceof HTMLElement)) return;
+        const text = textOf(label);
+        if (words.length === 0) label.replaceChildren(text);
+        else label.innerHTML = hl(text, words); // escape-first — the query is user-typed and lands in innerHTML
+    }
+
+    /** @param {string} path @returns {string[]} */
+    function rawAncestorsOf(path) {
+        assertContract(typeof path === 'string' && path !== '', 'rawAncestorsOf: a path is a non-empty string — the parent map is keyed by full paths');
+        /** @type {string[]} */ const chain = [];
+        for (let p = instanceParentMap[path]; typeof p === 'string' && p !== '' && !chain.includes(p); p = instanceParentMap[p]) chain.unshift(p);
+        return chain;
+    }
+
+    /** @param {string} path @returns {string[]} */
+    function ancestorsOf(path) { return rawAncestorsOf(path).filter(ancestor => Object.hasOwn(instanceParentMap, ancestor)); }
+
+    /** @param {string} path @returns {string} */
+    function nameOfPath(path) {
+        assertContract(typeof path === 'string' && path !== '', 'nameOfPath: a path is a non-empty string — its last segment is the name');
+        const segments = path.split('/').filter(Boolean);
+        return segments.length === 0 ? path : segments[segments.length - 1];
+    }
+
+    /** @param {HTMLElement[]} nodes @param {string[]} words @returns {Set<string>} */
+    function hitPaths(nodes, words) {
+        return new Set(nodes.filter(node => projectMatches(node, NAME_LABEL_SELECTOR, words)).map(node => pathOf(node)));
+    }
+
+    /** @param {Set<string>} hits @param {ParentNode} scope @returns {{ stage: Set<string>, parents: Set<string> }} */
+    function queryStage(hits, scope) {
+        assertContract(hits instanceof Set, 'queryStage: the plan hands its hits as a set');
+        /** @type {Set<string>} */ const stage = new Set(hits), parents = new Set();
+        hits.forEach(hit => rawAncestorsOf(hit).forEach(ancestor => { stage.add(ancestor); parents.add(ancestor); }));
+        projectPathsIn(scope).forEach(path => { if (rawAncestorsOf(path).some(ancestor => hits.has(ancestor))) stage.add(path); });
+        return { stage, parents };
+    }
+
+    /** @param {ParentNode} scope @returns {string[]} */
+    function projectPathsIn(scope) { return projectNodesIn(scope).map(node => pathOf(node)); }
+
+    /** @param {ParentNode} [scope=content] @param {HTMLElement} [rail=tileRail] */
+    function applyProjectFilter(scope = content, rail = tileRail) {
+        const words = filterKit.tokens(queryOf(search));
+        const nodes = projectNodesIn(scope);
+        dropVanishedLanding(nodes);
+        const plan = queryPlan(nodes, scope, words);
+        nodes.forEach(node => pruneCell(node, plan, words));
+        pruneFamilies(scope, words);
+        pruneChips(rail, words);
+        paintReads(plan.hits.size, nodes.length, words.length > 0);
+    }
+
+    /** @param {HTMLElement[]} nodes @param {ParentNode} scope @param {string[]} words @returns {{ hits: Set<string>, stage: Set<string>, parents: Set<string> }} */
+    function queryPlan(nodes, scope, words) {
+        const hits = hitPaths(nodes, words);
+        const { stage, parents } = queryStage(hits, scope);
+        return { hits, stage, parents };
+    }
+
+    /** @param {HTMLElement[]} nodes */
+    function dropVanishedLanding(nodes) {
+        if (search.kind !== SEARCH.ARRIVED) return;
+        const { path, query } = search;
+        if (nodes.some(node => node.dataset.path === path)) return;
+        search = { kind: SEARCH.SEARCHING, query };
+    }
+
+    /** @param {HTMLElement} node @param {{ hits: Set<string>, stage: Set<string>, parents: Set<string> }} plan @param {string[]} words */
+    function pruneCell(node, plan, words) {
+        const path = pathOf(node);
+        const hit = plan.hits.has(path); // the plan already read the haystack — one pass decides every cell
+        const context = words.length > 0 && !hit && plan.stage.has(path);
+        node.hidden = words.length > 0 && !hit && !context;
+        node.classList.toggle(CONTEXT_CLASS, context);
+        paintCellInk(node, hit ? words : NO_WORDS, context ? relationshipOf(path, plan.parents) : null);
+        paintLanded(node, path);
+    }
+
+    /** @typedef {'parent' | 'child'} Relationship */
+    /** @param {string} path @param {Set<string>} parents @returns {Relationship} */
+    function relationshipOf(path, parents) { return parents.has(path) ? 'parent' : 'child'; }
+    // TODO(ux): siblings are deliberately NOT context — a parent with fifteen children would turn a focused view back into the full list; the way in is a 'sibling' tag grammar.
+
+    /** @param {HTMLElement} node @param {readonly string[]} words @param {Relationship | null} tag */
+    function paintCellInk(node, words, tag) {
+        paintHits(node.querySelector(NAME_LABEL_SELECTOR), words);
+        paintContextTag(node, tag);
+    }
+
+    /** re-applied by every filter pass — the poll's tree write cannot erase the landing @param {HTMLElement} node @param {string} path */
+    function paintLanded(node, path) {
+        const landed = search.kind === SEARCH.ARRIVED && search.path === path;
+        node.classList.toggle(LANDED_CLASS, landed);
+        markAria(node, 'aria-current', landed);
+    }
+
+    /** @param {HTMLElement} node @param {Relationship | null} tag */
+    function paintContextTag(node, tag) {
+        const header = node.querySelector(HEADER_SELECTOR);
+        if (!(header instanceof HTMLElement)) return;
+        const held = header.querySelector(`.${CONTEXT_TAG_CLASS}`);
+        if (tag === null) { if (held instanceof HTMLElement) held.remove(); return; }
+        const seat = held instanceof HTMLElement ? held : contextTagIn(header);
+        seat.textContent = tag;
+    }
+
+    /** @param {HTMLElement} header @returns {HTMLElement} */
+    function contextTagIn(header) {
+        const tag = document.createElement('span');
+        tag.className = CONTEXT_TAG_CLASS;
+        header.append(tag); // last flex item — it takes the hidden action strip's seat
+        return tag;
+    }
+
+    /** @param {ParentNode} scope @param {string[]} words */
+    function pruneFamilies(scope, words) {
+        scope.querySelectorAll(OFFER_SELECTOR).forEach(offer => { if (offer instanceof HTMLElement) offer.hidden = words.length > 0; });
+        scope.querySelectorAll(FAMILY_SELECTOR).forEach(family => {
+            if (!(family instanceof HTMLElement)) return;
+            const children = [...family.children].filter(child => child instanceof HTMLElement);
+            family.hidden = children.length > 0 && children.every(child => child.hidden);
+        });
+    }
+
+    /** @param {HTMLElement} rail @param {string[]} words */
+    function pruneChips(rail, words) {
+        const chips = [...tilesIn(rail)];
+        chips.forEach(chip => pruneChip(chip, words));
+        const lit = chips.filter(chip => !chip.classList.contains(FOLDED_CLASS)).length;
+        rail.classList.toggle(MISSED_CLASS, words.length > 0 && lit === 0);
+        rail.hidden = chips.length === 0 || (words.length === 0 && chips.length < TILE_FLEET_FLOOR); // the two-chip floor is a rule about the IDLE fleet
+    }
+
+    /** @param {HTMLElement} chip @param {string[]} words */
+    function pruneChip(chip, words) {
+        const hit = projectMatches(chip, TILE_LABEL_SELECTOR, words);
+        chip.classList.toggle(FOLDED_CLASS, words.length > 0 && !hit);
+        paintLandedChip(chip, words.length > 0 && !hit, hit ? words : NO_WORDS);
+    }
+
+    /** @param {HTMLElement} chip @param {boolean} folded @param {readonly string[]} words */
+    function paintLandedChip(chip, folded, words) {
+        const landed = search.kind === SEARCH.ARRIVED && search.path === chip.dataset.path;
+        chip.classList.toggle(LANDED_CLASS, landed);
+        chip.tabIndex = folded ? -1 : 0;
+        markAria(chip, 'aria-hidden', folded);
+        markAria(chip, 'aria-current', landed);
+        paintHits(chip.querySelector(TILE_LABEL_SELECTOR), words);
+    }
+
+    /** @param {number} hits @param {number} total @param {boolean} active */
+    function paintReads(hits, total, active) {
+        assertContract(Number.isInteger(hits) && hits >= 0 && Number.isInteger(total) && hits <= total,
+            'paintReads: the counts are non-negative integers and the hits never outnumber the fleet');
+        paintStatusLine(hits, total, active);
+        paintNoMatchCard(hits, total, active);
+        filterInput().disabled = total === 0 && !active; // an empty fleet offers nothing to find — the deck stays reachable to clear
+        announceFilter(active ? announceText(hits, total) : '');
+    }
+
+    /** @param {number} hits @param {number} total @param {boolean} active */
+    function paintStatusLine(hits, total, active) {
+        const place = active && search.kind === SEARCH.ARRIVED ? search.path : null;
+        const status = filterStatus();
+        const missed = active && place === null && hits === 0;
+        status.hidden = !active || missed;
+        status.classList.toggle(ARRIVAL_CLASS, place !== null);
+        if (place !== null) status.innerHTML = placeStripHtml(place, total);
+        else if (active && !missed) status.innerHTML = statusHtml(hits);
+    }
+
+    /** @param {number} hits @param {number} total @param {boolean} active */
+    function paintNoMatchCard(hits, total, active) {
+        const empty = filterEmpty();
+        empty.hidden = !(active && hits === 0);
+        if (!empty.hidden) bindNoMatchCard(empty, total);
+    }
+
+    /** @param {number} hits @returns {string} */
+    function matchesRead(hits) {
+        console.assert(Number.isInteger(hits) && hits >= 0, 'search: the count is a non-negative integer — the context rows around the hits are not matches');
+        return `${hits} ${hits === 1 ? 'match' : 'matches'}`;
+    }
+
+    /** @param {number} hits @returns {string} */
+    function statusHtml(hits) {
+        return `${matchesRead(hits)} · <button class="${FILTER_CLEAR_CLASS}" type="button">clear</button>`;
+    }
+
+    /** @param {string} path @param {number} total @returns {string} */
+    function placeStripHtml(path, total) {
+        const chain = ancestorsOf(path).map(ancestor => `<span class="filter-chain-link">${esc(nameOfPath(ancestor))}</span>`);
+        chain.push(`<span class="filter-chain-here">${esc(nameOfPath(path))}</span>`);
+        return `<span class="filter-chain">${chain.join('<span class="filter-chain-sep">/</span>')}</span>
+            <button class="${FILTER_BACK_CLASS}" type="button">↩ back to all ${total} ${pluralProjects(total)}</button>`;
+    }
+
+    /** @param {number} total @returns {string} */
+    function pluralProjects(total) { return total === 1 ? PROJECT_NOUN : `${PROJECT_NOUN}s`; }
+
+    /** @param {number} hits @param {number} total @returns {string} */
+    function announceText(hits, total) {
+        if (search.kind === SEARCH.ARRIVED) return `${nameOfPath(search.path)}, ${fleetOrdinalOf(search.path)} of ${total} ${pluralProjects(total)}`;
+        return hits > 0 ? `${matchesRead(hits)} in ${total} ${pluralProjects(total)}` : `No ${PROJECT_NOUN}s match`;
+    }
+
+    /** @param {string} path @returns {number} */
+    function fleetOrdinalOf(path) {
+        const ordinal = projectPathsIn(content).indexOf(path) + 1;
+        assertContract(ordinal > 0, 'fleetOrdinalOf: the landed path is in the fleet — dropVanishedLanding retires a vanished landing first');
+        return ordinal;
+    }
+
+    /** the query rides the title raw — the kit escapes it once @param {number} total @returns {string} */
+    function noMatchHtml(total) {
+        return placeholderModule.html({
+            pose: 'empty', icon: searchXIcon(), title: `No ${PROJECT_NOUN}s match “${queryOf(search).trim()}”`,
+            hints: [`Every word must appear in the ${PROJECT_NOUN}'s name or path.`],
+            action: { label: `Show all ${total} ${pluralProjects(total)}` },
+        });
+    }
+
+    // viewBox-only, like every kit glyph — .placeholder-icon svg pins the one icon size (placeholder.css)
+    function searchXIcon() {
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><path d="m21 21-4.3-4.3"/></svg>';
+    }
+
+    /** @param {HTMLElement} empty @param {number} total */
+    function bindNoMatchCard(empty, total) {
+        empty.innerHTML = noMatchHtml(total);
+        const clear = empty.querySelector('.placeholder-action');
+        if (!(clear instanceof HTMLElement)) throw new Error('search: the card\'s clear handle is missing — the placeholder kit owns the markup');
+        clear.addEventListener('click', clearProjectFilter);
+    }
+
+    function clearProjectFilter() {
+        assertContract(projectDeck !== null, 'search: the deck mounts before a seat can ask it to clear');
+        projectDeck.clear();
+    }
+
+    /** @param {string} text */
+    function announceFilter(text) {
+        clearTimeout(announceTimer);
+        if (!text) {
+            announceTimer = NO_TIMER;
+            filterLive().textContent = '';
+            return;
+        }
+        announceTimer = setTimeout(() => { filterLive().textContent = text; }, ANNOUNCE_DELAY_MS);
+    }
+
+    /** @param {string} q */
+    function setProjectQuery(q) {
+        console.assert(typeof q === 'string', 'search: setProjectQuery takes the raw input string');
+        if (q === queryOf(search)) return;
+        search = q === '' ? { kind: SEARCH.IDLE } : { kind: SEARCH.SEARCHING, query: q };
+        applyProjectFilter();
+    }
+
+    /** @param {string} path */
+    function landOn(path) {
+        assertContract(search.kind !== SEARCH.IDLE, 'search: a landing needs a query — a chip is the door into a filtered room');
+        assertContract(typeof path === 'string' && path !== '', 'landOn: a landing names a path — the chip is the door');
+        search = { kind: SEARCH.ARRIVED, query: queryOf(search), path };
+        if (deckIsSheet()) headerKit.setOpen(filterRow(), false); // the phone's sheet closes and PARKS — the deck's own verb keeps the query
+        applyProjectFilter(); // the strip, the ink and the band paint first — the scroll measures the stack off the painted page
+        scrollToInstance(path);
+        // TODO(ux): ARRIVED does not freeze the 30s poll — every filter pass re-applies the ink, so the counts stay honest; freezing would also rewrite assertOneJump's poll-guard claim.
+    }
+
+    /** @returns {boolean} */
+    function deckIsSheet() { return getComputedStyle(filterRow()).position === 'fixed'; }
+    // TODO(ux): the phone's parked dot — the search seat wears a 6px --arrival-ink dot and a "Filter active — tap to edit" title while a query is parked and the sheet is closed (design §4.6).
+
+    /** @returns {{ offset: number, deck: number }} */
+    function stickyStack() {
+        const deck = headerKit.isOpen(filterRow()) ? filterRow().getBoundingClientRect().height : 0;
+        return { offset: headerRail().offsetHeight + deck + filterStatus().getBoundingClientRect().height + LANDING_CLEARANCE_PX, deck };
+    }
+
+    /** @param {{ offset: number, deck: number }} [stack] */
+    function paintLandingStack(stack = stickyStack()) {
+        assertContract(Number.isFinite(stack.offset) && stack.offset >= 0 && Number.isFinite(stack.deck) && stack.deck >= 0,
+            'paintLandingStack: the stack is measured in finite pixels — never a constant');
+        const root = document.documentElement;
+        root.style.setProperty(LANDING_OFFSET_VAR, `${stack.offset}px`);
+        root.style.setProperty(LANDING_DECK_VAR, `${stack.deck}px`);
+    }
+
+    /** @param {KeyboardEvent} event */
+    function onLandedKey(event) {
+        if (event.key !== CLEAR_KEY) return;
+        if (search.kind !== SEARCH.ARRIVED) return;
+        const target = event.target instanceof Element ? event.target : null;
+        if (target === null || TYPING_TAGS.has(target.tagName) || target.closest(PICKER_SELECTOR) !== null) return;
+        event.preventDefault();
+        clearProjectFilter();
+    }
+
+    function bindProjectFilter() {
+        const input = filterInput();
+        input.title = FILTER_TOOLTIP;
+        projectDeck = filterKit.mount({ input, row: filterRow(), onQuery: setProjectQuery, parks: true });
+        filterStatus().addEventListener('click', event => {
+            const seat = event.target instanceof Element ? event.target.closest(`.${FILTER_CLEAR_CLASS}, .${FILTER_BACK_CLASS}`) : null;
+            if (seat !== null) clearProjectFilter();
+        });
+        [tileRail, content, filterStatus()].forEach(scope => scope.addEventListener('keydown', onLandedKey)); // never document: a dialog's Escape is its own
+        window.addEventListener('resize', () => { if (search.kind === SEARCH.ARRIVED) paintLandingStack(); });
     }
 
     function formatPath(path, parentPath) {
@@ -2700,7 +3208,7 @@ document.addEventListener('DOMContentLoaded', function() {
         try {
             const mdContent = await fetchMarkdown(fileName);
             const panelContent = document.getElementById('help-panel-content');
-            panelContent.innerHTML = marked.parse(mdContent);
+            panelContent.innerHTML = markedKit.parse(mdContent);
 
             if (scrollToHeading) {
                 requestAnimationFrame(() => {
@@ -5394,11 +5902,15 @@ document.addEventListener('DOMContentLoaded', function() {
     const CARD_SEATS = [
         { sel: '.instance-row', html: homeRowHtml, ink: [] },
         { sel: '.create-global-row', html: renderCreateGlobalCell, ink: ['background-color', 'border-top-style', 'border-top-color'] },
+        { sel: TILE_SELECTOR, html: homeTileHtml, ink: ['background-color', 'box-shadow', '--cell-shadow-rest', '--cell-shadow-lift'] },
     ];
     const BARE_SEAT = CARD_SEATS[0];
 
     /** @returns {string} */
     function homeRowHtml() { return renderInstanceNode({ fullPath: '/cell/p', name: 'p' }); }
+
+    /** @returns {string} */
+    function homeTileHtml() { return tileHtml({ fullPath: '/cell/p', name: 'p', depth: 0, rootPath: '/cell/p' }); }
 
     /** @param {HTMLElement} node @returns {HTMLElement} */
     function stripDepthTint(node) { node.style.removeProperty('background-color'); return node; }
@@ -5592,6 +6104,608 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log('OK: checkCellSheet');
     }
 
+    // MARK: sanity — the project tiles
+    const TILE_WEIRD_PATH = "/proj/we\"ird'o";
+    const TILE_WEIRD_NAME = 'we"ird\'o';
+    const TILE_FAMILY = Object.freeze([
+        { path: TILE_WEIRD_PATH },
+        { path: `${TILE_WEIRD_PATH}/sub`, parentPath: TILE_WEIRD_PATH },
+        { path: '/proj/zebra' },
+        { path: '/global/lib', isGlobalShare: true },
+    ]);
+    const TILE_ORDER = TILE_FAMILY.map(member => member.path);
+    /** DEEP_TOOLS is a data-driven child — its path is not under its parent's, the only way a descendant misses the query */
+    const DEEP_ROOT = '/deep/root', DEEP_MID = '/deep/root/mid', DEEP_LEAF = '/deep/root/mid/leaf', DEEP_TOOLS = '/deep/z-tools';
+    const DEEP_CHAIN = [DEEP_ROOT, DEEP_MID, DEEP_LEAF, DEEP_TOOLS];
+    const DEEP_FAMILY = Object.freeze([
+        { path: DEEP_ROOT },
+        { path: DEEP_MID, parentPath: DEEP_ROOT },
+        { path: DEEP_LEAF, parentPath: DEEP_MID },
+        { path: DEEP_TOOLS, parentPath: DEEP_MID },
+        { path: '/deep/other' },
+    ]);
+    const TILE_WRAP_COUNT = 24;
+    const TILE_STILLNESS_FLEET = 4;
+    const TILE_REGROWN_FLEET = 8;
+    /** @type {readonly TreeNode[]} */
+    const TILE_WRAPPED = Object.freeze(Array.from({ length: TILE_WRAP_COUNT }, (_, i) => ({
+        fullPath: `/wrap/p${i}`, name: `p${i}`, depth: 0, rootPath: `/wrap/p${i}`,
+    })));
+    /** @typedef {Parameters<Element['scrollIntoView']>[number]} ScrollAsk */
+
+    /** @param {ParentNode} scope @returns {NodeListOf<HTMLElement>} */
+    function tilesIn(scope) { return /** @type {NodeListOf<HTMLElement>} */ (scope.querySelectorAll(TILE_SELECTOR)); }
+
+    function assertTileSheetOrder() {
+        const order = sheetOrder(), kit = order.indexOf(KIT_SHEET), tile = order.indexOf(TILE_SHEET), page = order.indexOf(PAGE_SHEET);
+        console.assert(kit !== -1 && tile !== -1 && page !== -1 && kit < tile && tile < page,
+            `tiles: ${TILE_SHEET} sits after ${KIT_SHEET} and before ${PAGE_SHEET} — equal specificity resolves by sheet order (got ${order.join(' → ')})`);
+    }
+
+    async function checkProjectTiles() {
+        console.assert(tileRail.hidden === true,
+            'tiles: the door\'s rest pose hides the rail — no grid above the verdict (a check that repaints the fleet must sit after this one)');
+        assertTileSheetOrder();
+        assertTileMarkup();
+        await assertTilePaint();
+        await assertChipShades();
+        await assertTileJump();
+        await assertTileStillness();
+        await assertTileWrap();
+        console.log('OK: checkProjectTiles');
+    }
+
+    function assertTileMarkup() {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        try {
+            host.innerHTML = tileHtml({ fullPath: TILE_WEIRD_PATH, name: TILE_WEIRD_NAME, depth: 0, rootPath: TILE_WEIRD_PATH });
+            assertOneChip(sanityKit.mustFind(host, TILE_SELECTOR, 'tiles'));
+        } finally { host.remove(); }
+    }
+
+    /** @param {HTMLElement} tile */
+    function assertOneChip(tile) {
+        console.assert(tile instanceof HTMLElement && tile.className === `${CELL_CLASS} ${TILE_CLASS}` && tile.getAttribute('type') === 'button',
+            'tiles: a chip is a <button type="button" class="cell tile"> — the kit class first, geometry its own');
+        console.assert(tile.dataset.path === TILE_WEIRD_PATH && tile.title === TILE_WEIRD_PATH,
+            'tiles: the raw path rides data-path and the native tooltip — both halves escaped');
+        const ink = tile.style;
+        console.assert(ink.getPropertyValue('--hue') !== '' && ink.getPropertyValue('--depth') === '0' && ink.getPropertyValue('background-color') !== '',
+            'tiles: --hue, --depth and the wash come from the instance — the chip carries no literal colour');
+        console.assert(tile.childElementCount === 2 && tile.textContent === TILE_WEIRD_NAME,
+            'tiles: the chip is the swatch and the name — no verb, no count, no state');
+    }
+
+    async function assertTilePaint() {
+        await withTreeState([], host => {
+            const tree = buildTreeFromPaths(TILE_FAMILY);
+            paintTiles(tree, host);
+            console.assert([...tilesIn(host)].map(tile => tile.dataset.path).join() === TILE_ORDER.join(),
+                'tiles: one chip per instance, in the tree\'s own order — the global share pinned last');
+            assertTileFloor(host, tree);
+        });
+    }
+
+    /** @param {HTMLElement} host @param {InstanceTree} tree */
+    function assertTileFloor(host, tree) {
+        console.assert(host.hidden === false, 'tiles: a fleet of two or more shows the rail');
+        paintTiles({ instances: [tree.instances[0]], globalShareMissing: true }, host);
+        console.assert(host.hidden === true, 'tiles: a fleet of one hides the rail — an index of one is not an index');
+        paintTiles({ instances: [], globalShareMissing: true }, host);
+        console.assert(host.hidden === true && getComputedStyle(host).display === 'none' && host.childElementCount === 0,
+            'tiles: an empty fleet hides the rail — never an empty grid box');
+    }
+
+    async function assertChipShades() {
+        await withTreeState([], host => withTileRail(() => {
+            const tree = buildTreeFromPaths(TILE_FAMILY);
+            replaceTree(renderTreeHtml(tree), host);
+            paintTiles(tree, tileRail);
+            [...tilesIn(tileRail)].forEach(tile => assertChipShade(tile, host));
+        }));
+    }
+
+    /** @param {HTMLElement} tile @param {HTMLElement} host */
+    function assertChipShade(tile, host) {
+        const path = pathOf(tile);
+        const node = host.querySelector(`${TILE_TARGET_SELECTOR}[data-path="${CSS.escape(path)}"]`);
+        const family = node?.closest('.instance-family');
+        console.assert(node instanceof HTMLElement && family instanceof HTMLElement,
+            `tiles: ${path} answers a rendered node — one tree painted both`);
+        if (!(node instanceof HTMLElement) || !(family instanceof HTMLElement)) return;
+        console.assert(tile.style.getPropertyValue('--hue') === family.style.getPropertyValue('--hue'),
+            `tiles: ${path} wears its family's hue — one hue per family`);
+        console.assert(tile.style.getPropertyValue('--depth') === node.dataset.depth,
+            `tiles: ${path} wears its cell's depth`);
+    }
+
+    async function assertTileJump() {
+        const before = location.href;
+        await withTreeState([], host => withTileRail(() => {
+            const tree = buildTreeFromPaths(TILE_FAMILY);
+            replaceTree(renderTreeHtml(tree), host);
+            paintTiles(tree, tileRail);
+            const calls = spyScrollOn(sanityKit.mustFind(host, TILE_TARGET_SELECTOR, 'tiles'));
+            sanityKit.mustFind(tileRail, TILE_SELECTOR, 'tiles').click();
+            assertOneJump(calls, before);
+        }));
+    }
+
+    /** @param {HTMLElement} node @returns {ScrollAsk[]} */
+    function spyScrollOn(node) {
+        /** @type {ScrollAsk[]} */ const calls = [];
+        node.scrollIntoView = opts => { calls.push(opts); };
+        return calls;
+    }
+
+    /** @param {ScrollAsk[]} calls @param {string} before */
+    function assertOneJump(calls, before) {
+        const want = window.matchMedia(TILE_MOTION_QUERY).matches ? 'auto' : 'smooth';
+        const call = calls[0];
+        console.assert(calls.length === 1 && typeof call === 'object' && call.block === 'start' && call.behavior === want,
+            `tiles: one tap, one scroll, block: start, behavior: ${want} — on the first chip's own node`);
+        console.assert(location.href === before && expandedInstances.size === 0,
+            'tiles: the tap writes no address and toggles no cell — the poll guard stays intact');
+    }
+
+    async function assertTileWrap() {
+        await withTileRail(() => {
+            paintTiles({ instances: TILE_WRAPPED, globalShareMissing: false }, tileRail);
+            const tops = [...tilesIn(tileRail)].map(tile => tile.getBoundingClientRect().top);
+            console.assert(tileRail.scrollWidth <= tileRail.clientWidth, 'tiles: the rail never scrolls sideways — it wraps');
+            assertTileRows(tops);
+        });
+    }
+
+    async function assertTileStillness() {
+        await withTileRail(() => {
+            const tree = { instances: TILE_WRAPPED.slice(0, TILE_STILLNESS_FLEET), globalShareMissing: false };
+            paintTiles(tree, tileRail);
+            const held = sanityKit.mustFind(tileRail, TILE_SELECTOR, 'tiles');
+            held.focus({ preventScroll: true });
+            paintTiles(tree, tileRail);
+            console.assert(sanityKit.mustFind(tileRail, TILE_SELECTOR, 'tiles') === held,
+                'tiles: an unchanged poll writes nothing — a chip must not un-lift under a hovering cursor');
+            assertTileFocusSurvivesRewrite(held);
+        });
+    }
+
+    /** @param {HTMLElement} held */
+    function assertTileFocusSurvivesRewrite(held) {
+        paintTiles({ instances: TILE_WRAPPED.slice(0, TILE_REGROWN_FLEET), globalShareMissing: false }, tileRail);
+        console.assert(document.activeElement instanceof HTMLElement && document.activeElement.dataset.path === held.dataset.path,
+            'tiles: focus returns to the same chip across a rewrite — a poll that eats a keyboard place is a broken control');
+    }
+
+    /** @param {number[]} tops */
+    function assertTileRows(tops) {
+        const rows = new Set(tops);
+        console.assert(rows.size > 1, `tiles: a ${TILE_WRAP_COUNT}-chip fleet wraps — read ${rows.size} row(s)`);
+        console.assert(tops.length === TILE_WRAP_COUNT && tops.every((top, i) => i === 0 || top >= tops[i - 1]),
+            'tiles: DOM order is visual order — a row never interleaves with the next');
+    }
+
+    /** @param {() => void | Promise<void>} fn */
+    async function withTileRail(fn) {
+        assertContract(tileRail instanceof HTMLElement, 'withTileRail: the suite borrows the live rail — #project-tiles is required wiring');
+        const html = tileRail.innerHTML, hidden = tileRail.hidden;
+        try { await fn(); } finally {
+            tileRail.innerHTML = html;
+            tileRail.hidden = hidden;
+            tileMarkupByRail.delete(tileRail);
+        }
+    }
+
+    // MARK: sanity — the project search
+    const FILTER_DECK_CLASS = 'filter-bar';
+    const FILTER_FACE = ['display', 'flex-direction', 'column-gap', 'max-width', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin-top'];
+    const FILTER_TOKENS = ['--filter-accent', '--filter-kbd-border', '--filter-muted-ink', '--filter-primary-ink', '--filter-hl-wash', '--filter-hl-text'];
+    const FILTER_PROPS = [...FILTER_FACE, ...FILTER_TOKENS];
+    const FILTER_HOSTILE_QUERY = '<img src=x onerror=window.__pfProbe=1>';
+    const FILTER_PROBE_FLAG = '__pfProbe';
+    const FILTER_MIN_PHONE_SEAT_PX = 32; /* = button.css --btn-touch-step — the sm seat's phone box; its ::after grows the hit to 44 */
+    const FILTER_PHONE_SEAT_DISPLAY = 'flex'; /* blockified inside the .hdr-right flex row (header.css declares inline-flex) */
+    const ARRIVAL_TOKENS = ['--arrival-ink', '--arrival-text', '--arrival-glow'];
+    const ARRIVAL_PROPS = ['box-shadow', 'border-left-color', ...ARRIVAL_TOKENS];
+    const ARRIVAL_INK = [...ARRIVAL_TOKENS, 'border-left-color']; // the three tokens and the context card's hairline
+
+    function checkArrivalRooms() {
+        const faces = sanityKit.roomProbe(ARRIVAL_PROPS, arrivalSeatsIn);
+        sanityKit.assertRoomSplit(faces, ARRIVAL_INK, 'arrival rooms');
+        assertArrivalInk(faces);
+        console.log(`OK: arrival rooms (${sanityKit.ROOMS.join(' · ')})`);
+    }
+
+    /** @param {HTMLElement} host @returns {Element[]} the landed card, a context card, and the context row that wears the thread */
+    function arrivalSeatsIn(host) {
+        host.innerHTML = `<div class="instance-node ${LANDED_CLASS}" data-depth="0"><div class="cell instance-row"></div></div>
+            <div class="instance-node ${CONTEXT_CLASS}" data-depth="1"><div class="cell instance-row"></div></div>`;
+        const [landed, context] = [...host.querySelectorAll(TILE_TARGET_SELECTOR)];
+        /** @param {Element} node */
+        const cardOf = node => sanityKit.mustFind(/** @type {ParentNode} */ (node), `.${CELL_CLASS}`, 'arrival rooms');
+        return [cardOf(landed), cardOf(context), /** @type {Element} */ (context)];
+    }
+
+    /** @param {{ [room: string]: { nodes: Array<Record<string, string>> } }} faces */
+    function assertArrivalInk(faces) {
+        const [light, dark] = sanityKit.ROOMS.map(room => faces[room].nodes);
+        console.assert(light[0]['box-shadow'] !== 'none' && light[0]['box-shadow'] !== dark[0]['box-shadow'],
+            'arrival rooms: the landed card wears its ring in both rooms and the ring re-inks — green means "you are here" once');
+        console.assert(light[1]['box-shadow'] === 'none' && dark[1]['box-shadow'] === 'none',
+            'arrival rooms: a context card casts no shadow in either room — depth does the pointing');
+        console.assert(light[2]['border-left-color'] !== dark[2]['border-left-color'],
+            'arrival rooms: the context row\'s family-tree thread re-inks with the room');
+    }
+
+    const FILTER_REGION_ROLE = 'region';
+    const FILTER_ANNOUNCE_SLACK_MS = 50;
+    /** @typedef {{ search: SearchState, value: string, disabled: boolean, status: string, statusClass: string, empty: string, live: string, html: string, timer: number, railHtml: string, railHidden: boolean | 'until-found', railClass: string, rootStyle: string | null }} FilterState */
+    const INPUT_EVENT = 'input';
+    const KEYDOWN_EVENT = 'keydown';
+    const ESCAPE_KEY = 'Escape';
+    const SLASH_KEY = '/';
+    const X_SELECTOR = '.filter-x';
+    function checkFilterRooms() {
+        const faces = sanityKit.roomProbe(FILTER_PROPS, host => [bareKitIn(host, FILTER_DECK_CLASS), bareKitIn(host, FILTER_DECK_CLASS)]);
+        sanityKit.assertRoomSplit(faces, FILTER_TOKENS, 'filter deck rooms');
+        console.log(`OK: filter deck rooms (${sanityKit.ROOMS.join(' · ')} — the bare deck in both)`);
+    }
+
+    function checkFilterWiring() {
+        const row = filterRow(), seat = sanityKit.mustFind(document, FILTER_TOGGLE, FILTER_LABEL), input = filterInput();
+        console.assert(seat.getAttribute('aria-controls') === row.id && row.getAttribute('role') === FILTER_REGION_ROLE && Boolean(row.getAttribute('aria-label')),
+            'search: #search-toggle controls #proj-ext, a named region');
+        console.assert(seat.hasAttribute('data-ext-toggle') && Boolean(seat.getAttribute('aria-label')) && seat.getAttribute('aria-expanded') === 'false',
+            'search: the seat is the header kit\'s toggle, labelled and collapsed at rest');
+        console.assert(input.classList.contains('field') && input.classList.contains('filter-input') && input.type === 'search' && input.getAttribute('type') === 'search',
+            'search: the input wears field.css\'s .field and the deck\'s .filter-input as a search field');
+        console.assert(row.contains(input) && !content.contains(row) && !content.contains(filterStatus()) && !content.contains(filterEmpty()) && !content.contains(filterLive()),
+            'search: the row, its readings and the no-match seat sit outside #content — the tree write wipes it every poll');
+        console.assert(row.parentElement?.firstElementChild === row, 'search: the row opens the container — the deck reads above the tiles');
+        const order = sheetOrder(), field = order.indexOf(FILTER_FIELD_SHEET), deck = order.indexOf(FILTER_SHEET), page = order.indexOf(PAGE_SHEET);
+        console.assert(field !== -1 && deck !== -1 && page !== -1 && field < deck && deck < page,
+            `search: ${FILTER_SHEET} sits after ${FILTER_FIELD_SHEET} and before ${PAGE_SHEET} — the deck's pockets outrank the field's padding by order (got ${order.join(' → ')})`);
+        console.log('OK: checkFilterWiring');
+    }
+
+    function checkFilterPose() {
+        const row = filterRow(), seat = sanityKit.mustFind(document, FILTER_TOGGLE, FILTER_LABEL);
+        const box = getComputedStyle(row), seatBox = getComputedStyle(seat);
+        const rail = sanityKit.mustFind(document, 'header.hdr', 'header');
+        const phone = sanityKit.mode() === 'phone';
+        console.assert(!headerKit.isOpen(row), 'search: the row rests closed');
+        console.assert(box.position === (phone ? 'fixed' : 'sticky') && (phone ? box.visibility === 'hidden' : box.top === `${rail.offsetHeight}px`),
+            `search: the row ${phone ? 'is the summoned sheet, hidden at rest' : `docks at the rail's ${rail.offsetHeight}px`} — read ${box.position} ${box.top} ${box.visibility}`);
+        console.assert(phone ? seatBox.display === FILTER_PHONE_SEAT_DISPLAY && seat.offsetHeight >= FILTER_MIN_PHONE_SEAT_PX : seatBox.display === 'none',
+            `search: the seat ${phone ? `summons the sheet on the phone (≥${FILTER_MIN_PHONE_SEAT_PX}px box)` : 'hides on the docked pose'} — read ${seatBox.display} ${seat.offsetHeight}px`);
+        console.log(`OK: checkFilterPose (${sanityKit.mode()})`);
+    }
+
+    /** @param {() => void | Promise<void>} fn */
+    async function withProjectFilter(fn) {
+        const saved = captureFilterState();
+        try { await fn(); } finally { restoreFilterState(saved); }
+    }
+
+    /** @returns {FilterState} */
+    function captureFilterState() {
+        const input = filterInput(), status = filterStatus(), empty = filterEmpty(), live = filterLive();
+        return {
+            search, value: input.value, disabled: input.disabled,
+            status: status.innerHTML, statusClass: status.className, empty: empty.innerHTML, live: live.textContent,
+            html: content.innerHTML, timer: announceTimer, railHtml: tileRail.innerHTML,
+            railHidden: tileRail.hidden, railClass: tileRail.className, rootStyle: document.documentElement.getAttribute('style'),
+        };
+    }
+
+    /** @param {FilterState} saved */
+    function restoreFilterState(saved) {
+        clearTimeout(announceTimer);
+        announceTimer = saved.timer;
+        search = saved.search;
+        const input = filterInput(), status = filterStatus();
+        input.value = saved.value; input.disabled = saved.disabled;
+        if (projectDeck !== null) projectDeck.arm();
+        status.innerHTML = saved.status; status.className = saved.statusClass;
+        filterEmpty().innerHTML = saved.empty; filterLive().textContent = saved.live;
+        content.innerHTML = saved.html;
+        restoreRailState(saved);
+        restoreRootStyle(saved.rootStyle);
+        headerKit.setOpen(filterRow(), false);
+    }
+
+    /** @param {FilterState} saved */
+    function restoreRailState(saved) {
+        tileRail.innerHTML = saved.railHtml;
+        tileRail.hidden = saved.railHidden; tileRail.className = saved.railClass;
+        tileMarkupByRail.delete(tileRail); // the rail's markup cache is dropped with the restore — a stale entry would skip the next paint
+    }
+
+    /** @param {string | null} style */
+    function restoreRootStyle(style) {
+        if (style === null) document.documentElement.removeAttribute('style');
+        else document.documentElement.setAttribute('style', style);
+    }
+
+    /** @param {ParentNode} scope @param {string} selector */
+    function clickIn(scope, selector) {
+        const seat = scope.querySelector(selector);
+        if (!(seat instanceof HTMLElement)) throw new Error(`search: ${selector} is missing — the deck's markup drifted`);
+        seat.click();
+    }
+
+    /** @param {string} q */
+    function typeQuery(q) {
+        const input = filterInput();
+        input.value = q;
+        input.dispatchEvent(new Event(INPUT_EVENT, { bubbles: true }));
+    }
+
+    /** @param {EventTarget} target @param {string} key */
+    function pressKeyOn(target, key) { target.dispatchEvent(new KeyboardEvent(KEYDOWN_EVENT, { key, bubbles: true, cancelable: true })); }
+
+    /** @returns {string[]} */
+    function shownPaths() { return projectNodesIn(content).filter(node => !node.hidden).map(node => pathOf(node)); }
+
+    /** @param {string[]} paths @param {string} what */
+    function assertShown(paths, what) {
+        const shown = shownPaths();
+        console.assert(shown.join() === paths.join(), `search: ${what} shows its hits and their lineage in tree order — read [${shown.join(', ')}]`);
+        const hidden = projectNodesIn(content).filter(node => node.hidden);
+        console.assert(hidden.every(node => getComputedStyle(node).display === 'none'), `search: ${what} — a hidden cell paints nothing (read ${hidden.length} hidden)`);
+        const families = [...content.querySelectorAll(FAMILY_SELECTOR)].filter(family => family instanceof HTMLElement);
+        console.assert(families.every(family => family.hidden === [...family.children].every(child => child instanceof HTMLElement && child.hidden)),
+            `search: ${what} — a family hides exactly when every cell in it hides`);
+    }
+
+    /** @param {number} hits */
+    function assertReads(hits) {
+        const status = filterStatus(), empty = filterEmpty();
+        const noun = hits === 1 ? 'match' : 'matches';
+        console.assert(status.hidden === false && status.textContent.startsWith(`${hits} ${noun}`) && status.querySelector(`.${FILTER_CLEAR_CLASS}`) !== null,
+            `search: the status line reads "${hits} ${noun}" with a clear seat — read "${status.textContent}"`);
+        console.assert(empty.hidden === hits > 0, `search: the no-match card ${hits > 0 ? 'stays hidden' : 'shows'} at ${hits} match(es)`);
+        console.assert(filterInput().disabled === false, 'search: an active query keeps the deck enabled');
+    }
+
+    /** @param {string} path @returns {HTMLElement} */
+    function projectNodeOf(path) { return sanityKit.mustFind(content, `${TILE_TARGET_SELECTOR}[data-path="${CSS.escape(path)}"]`, 'project cell'); }
+
+    /** @param {string} path @returns {HTMLElement} */
+    function projectChipOf(path) { return sanityKit.mustFind(tileRail, `${TILE_SELECTOR}[data-path="${CSS.escape(path)}"]`, 'project chip'); }
+
+    /** @param {string} path @param {'parent' | 'child'} tag */
+    function assertContextRow(path, tag) {
+        const node = projectNodeOf(path), tagSeat = node.querySelector(`.${CONTEXT_TAG_CLASS}`);
+        const strip = node.querySelector('.instance-action-strip'), card = node.querySelector('.cell');
+        console.assert(node.classList.contains(CONTEXT_CLASS) && node.hidden === false && getComputedStyle(node).display !== 'none',
+            `search: ${path} stays on stage as a context row — the place is readable around the hit`);
+        console.assert(node.querySelector('mark') === null, 'search: a context row carries no hit ink — the mark is the hit\'s alone');
+        console.assert(tagSeat?.textContent === tag, `search: a context row names its relationship in words — read "${String(tagSeat?.textContent)}"`);
+        console.assert(getComputedStyle(node).boxShadow === 'none' && card instanceof Element && getComputedStyle(card).boxShadow === 'none',
+            'search: a context row is the shadowless card — the hit pops by contrast, so colour never has to shout');
+        console.assert(!(strip instanceof HTMLElement) || getComputedStyle(strip).display === 'none',
+            'search: a context row hides its action strip when it has one — a muted row with a live Delete is an accidental-action trap');
+    }
+
+    /** the claim needs a row that owns a strip — configEnabled paints one */
+    function assertContextRowRetiresTheVerb() {
+        const { host, node } = renderedNode(renderInstanceNode({ fullPath: '/cell/armed', name: 'armed', configEnabled: true }), TILE_TARGET_SELECTOR, 'armed row');
+        node.classList.add(CONTEXT_CLASS);
+        const strip = node.querySelector('.instance-action-strip');
+        console.assert(strip instanceof HTMLElement && getComputedStyle(strip).display === 'none',
+            'search: a context row retires the action strip — a muted row with a live Delete is an accidental-action trap');
+        console.assert(node.querySelector('.instance-toggle') instanceof HTMLElement && getComputedStyle(/** @type {Element} */ (node.querySelector('.instance-toggle'))).display !== 'none',
+            'search: a context row keeps its toggle — a muted row is still a real project, and a dead control is a dead end');
+        host.remove();
+    }
+
+    /** @param {number} hits */
+    function assertBand(hits) {
+        const chips = [...tilesIn(tileRail)];
+        const folded = chips.filter(chip => chip.classList.contains(FOLDED_CLASS));
+        console.assert(tileRail.hidden === false && chips.length === TILE_FAMILY.length,
+            'search: under a query the rail keeps every chip — the fleet band is the map, it never vanishes');
+        console.assert(chips.length - folded.length === hits && folded.every(chip => chip.getAttribute('aria-hidden') === 'true' && chip.tabIndex === -1),
+            `search: ${hits} lit chip(s), the rest fold to swatches — decorative, untabbable, out of the accessibility tree`);
+    }
+
+    function assertMissCard() {
+        const card = filterEmpty(), handle = card.querySelector('.placeholder-action');
+        console.assert(filterStatus().hidden === true, 'search: a miss hides the status line — the card carries the moment');
+        console.assert(card.hidden === false && card.querySelector('.placeholder--empty') !== null, 'search: a miss shows the no-match card');
+        console.assert(handle?.textContent === `Show all ${TILE_FAMILY.length} projects`,
+            `search: the card's handle names the destination, never the mechanism — read "${String(handle?.textContent)}"`);
+        assertBand(0);
+    }
+
+    function assertMarks() {
+        const weird = content.querySelector(`${TILE_TARGET_SELECTOR}[data-path="${CSS.escape(TILE_WEIRD_PATH)}"] ${NAME_LABEL_SELECTOR}`);
+        const sub = content.querySelector(`${TILE_TARGET_SELECTOR}[data-path="${CSS.escape(`${TILE_WEIRD_PATH}/sub`)}"] ${NAME_LABEL_SELECTOR}`);
+        const chip = tileRail.querySelector(`${TILE_SELECTOR}[data-path="${CSS.escape(TILE_WEIRD_PATH)}"] ${TILE_LABEL_SELECTOR}`);
+        console.assert(weird instanceof HTMLElement && sub instanceof HTMLElement && chip instanceof HTMLElement, 'search: the fixture answers its cells and chips');
+        if (!(weird instanceof HTMLElement) || !(sub instanceof HTMLElement) || !(chip instanceof HTMLElement)) return;
+        const mark = weird.querySelector('mark.hl'), chipMark = chip.querySelector('mark.hl');
+        console.assert(mark?.textContent === 'we' && weird.childNodes.length === 2 && weird.firstChild === mark && weird.textContent === TILE_WEIRD_NAME
+            && chipMark?.textContent === 'we' && chip.textContent === TILE_WEIRD_NAME,
+            'search: a name hit is marked in the cell and the chip — one <mark class="hl"> over the hit, the text unchanged');
+        console.assert(sub.querySelector('mark') === null && sub.textContent === 'sub', 'search: a path-only hit shows its cell unmarked — the name carries no hit');
+        console.assert(content.querySelector('img') === null && tileRail.querySelector('img') === null, 'search: the quoted fixture name renders no element');
+    }
+
+    /** @param {string} text */
+    async function assertAnnounce(text) {
+        await new Promise(resolve => setTimeout(resolve, ANNOUNCE_DELAY_MS + FILTER_ANNOUNCE_SLACK_MS));
+        console.assert(filterLive().textContent === text, `search: the live region announces "${text}" once typing settles — read "${filterLive().textContent}"`);
+    }
+
+    function assertHostileCardInert() {
+        const empty = filterEmpty(), title = empty.querySelector('.placeholder-title');
+        console.assert(empty.hidden === false && title?.textContent === `No ${PROJECT_NOUN}s match “${FILTER_HOSTILE_QUERY}”`,
+            'search: the hostile query rides the card title as its characters — the kit escapes it once');
+        console.assert(empty.querySelector('img') === null && /** @type {any} */ (window)[FILTER_PROBE_FLAG] !== 1,
+            'search: hostile markup in the query renders inert — no element, no execution');
+    }
+
+    async function checkProjectSearch() {
+        filterKit.runSanityChecks();
+        headerKit.setOpen(filterRow(), false);
+        checkFilterWiring();
+        checkFilterPose();
+        checkFilterRooms();
+        await withTreeState([], () => withProjectFilter(async () => {
+            const tree = buildTreeFromPaths(TILE_FAMILY);
+            renderTree(tree);
+            assertShown(TILE_ORDER, 'the bare tree');
+            console.assert(tileRail.hidden === false && [...tilesIn(tileRail)].every(tile => !tile.classList.contains(FOLDED_CLASS)),
+                'search: no query — the rail shows the whole fleet unfolded; the filter pass never rests an unfiltered rail');
+            console.assert(filterStatus().hidden === true && filterEmpty().hidden === true, 'search: no query, no readings');
+            typeQuery('zebra');
+            assertShown(['/proj/zebra'], 'a name word');
+            assertReads(1);
+            assertBand(1);
+            typeQuery('sub');
+            assertShown([TILE_WEIRD_PATH, `${TILE_WEIRD_PATH}/sub`], 'a leaf word');
+            assertContextRow(TILE_WEIRD_PATH, 'parent');
+            assertContextRowRetiresTheVerb();
+            assertReads(1);
+            await assertAnnounce(`1 match in ${TILE_FAMILY.length} projects`);
+            typeQuery('WE');
+            assertShown([TILE_WEIRD_PATH, `${TILE_WEIRD_PATH}/sub`], 'a name word over parent and child, case-insensitively');
+            assertMarks();
+            assertReads(2);
+            assertBand(2);
+            await assertAnnounce(`2 matches in ${TILE_FAMILY.length} projects`);
+            typeQuery('/global');
+            assertShown(['/global/lib'], 'a path word');
+            typeQuery('zzz');
+            assertShown([], 'a miss');
+            assertMissCard();
+            typeQuery(FILTER_HOSTILE_QUERY);
+            assertHostileCardInert();
+            typeQuery('');
+            assertShown(TILE_ORDER, 'the cleared query');
+            console.assert(filterStatus().hidden && filterEmpty().hidden && filterLive().textContent === '', 'search: clearing hides the readings and empties the live region');
+            typeQuery('zebra');
+            clickIn(filterStatus(), `.${FILTER_CLEAR_CLASS}`);
+            assertShown(TILE_ORDER, 'the status clear seat');
+            console.assert(filterInput().value === '' && (sanityKit.mode() === 'phone' || document.activeElement === filterInput()),
+                'search: the clear seat empties the input and, with the sheet in view, returns focus to it');
+            typeQuery('zebra');
+            pressKeyOn(filterInput(), ESCAPE_KEY);
+            assertShown(TILE_ORDER, 'Escape on a typed input');
+            typeQuery('zebra');
+            clickIn(filterRow(), X_SELECTOR);
+            assertShown(TILE_ORDER, 'the ✕ seat');
+            headerKit.setOpen(filterRow(), true);
+            pressKeyOn(filterInput(), ESCAPE_KEY);
+            console.assert(!headerKit.isOpen(filterRow()) && (sanityKit.mode() === 'desktop' || document.activeElement?.id === 'search-toggle'),
+                'search: Escape on an empty input closes the row — on the phone the header kit hands focus to the seat');
+            filterInput().blur(); // a focused typing surface keeps its own / — the shortcut belongs to the page
+            pressKeyOn(document, SLASH_KEY);
+            console.assert(headerKit.isOpen(filterRow()) && (sanityKit.mode() === 'phone' || document.activeElement === filterInput()),
+                'search: / outside a typing surface opens the row and, docked, lands focus in the input');
+            typeQuery('zzz');
+            renderTree({ instances: [], globalShareMissing: true });
+            const hiddenOffer = content.querySelector(OFFER_SELECTOR);
+            console.assert(filterInput().disabled === false && hiddenOffer instanceof HTMLElement && hiddenOffer.hidden === true,
+                'search: an active query keeps the deck enabled and hides the create-global offer — it is not a project');
+            typeQuery('');
+            renderTree({ instances: [], globalShareMissing: true });
+            const shownOffer = content.querySelector(OFFER_SELECTOR);
+            console.assert(filterInput().disabled === true && shownOffer instanceof HTMLElement && shownOffer.hidden === false,
+                'search: an empty fleet disables the deck and shows the offer again');
+        }));
+        console.log('OK: checkProjectSearch');
+    }
+
+    async function checkProjectArrival() {
+        checkArrivalRooms();
+        await withTreeState([], () => withProjectFilter(async () => {
+            const tree = buildTreeFromPaths(TILE_FAMILY);
+            renderTree(tree);
+            typeQuery('sub');
+            projectChipOf(`${TILE_WEIRD_PATH}/sub`).click();
+            assertArrival(`${TILE_WEIRD_PATH}/sub`);
+            assertLandingOffset();
+            assertBand(1);
+            await assertAnnounce(`sub, 2 of ${TILE_FAMILY.length} projects`);
+            assertParkSurvivesTheSheet();
+            typeQuery('sub ');
+            console.assert(search.kind === SEARCH.SEARCHING && projectNodeOf(`${TILE_WEIRD_PATH}/sub`).classList.contains(LANDED_CLASS) === false && filterStatus().classList.contains(ARRIVAL_CLASS) === false,
+                'search: an edited query returns to SEARCHING — the landed mark dies with the edit, the words stay');
+            projectChipOf(`${TILE_WEIRD_PATH}/sub`).click();
+            pressKeyOn(projectChipOf(`${TILE_WEIRD_PATH}/sub`), ESCAPE_KEY);
+            assertBackToTheFleet('Escape from the rail');
+            projectChipOf(`${TILE_WEIRD_PATH}/sub`).click();
+            clickIn(filterStatus(), `.${FILTER_BACK_CLASS}`);
+            assertBackToTheFleet('the strip\'s way back');
+        }));
+        await withTreeState([], () => withProjectFilter(assertDeepLineage));
+        console.log('OK: checkProjectArrival');
+    }
+
+    function assertDeepLineage() {
+        renderTree(buildTreeFromPaths(DEEP_FAMILY));
+        typeQuery('leaf');
+        assertShown([DEEP_ROOT, DEEP_MID, DEEP_LEAF], 'a leaf three levels down');
+        assertContextRow(DEEP_ROOT, 'parent');
+        assertContextRow(DEEP_MID, 'parent');
+        console.assert(projectNodeOf(DEEP_TOOLS).hidden === true && projectNodeOf('/deep/other').hidden === true,
+            'search: a sibling subtree stays dark — siblings are not context, or a focused view becomes the full list again');
+        typeQuery('mid');
+        assertShown(DEEP_CHAIN, 'a mid-tree hit');
+        assertContextRow(DEEP_ROOT, 'parent');
+        assertContextRow(DEEP_TOOLS, 'child');
+        projectChipOf(DEEP_MID).click();
+        const strip = filterStatus();
+        console.assert(strip.querySelector('.filter-chain-link')?.textContent === 'root' && strip.querySelector('.filter-chain-here')?.textContent === 'mid',
+            `search: the place strip names the chain in real names — read "${strip.textContent}"`);
+        console.assert(projectNodeOf(DEEP_TOOLS).hidden === false && projectNodeOf('/deep/other').hidden === true,
+            'search: the landed project\'s own subtree stays, and an unrelated family stays dark — the beam has a penumbra, not a floodlight');
+    }
+
+    /** @param {string} path */
+    function assertArrival(path) {
+        const node = projectNodeOf(path), chip = projectChipOf(path), status = filterStatus();
+        console.assert(node.classList.contains(LANDED_CLASS) && node.getAttribute('aria-current') === 'true' && chip.getAttribute('aria-current') === 'true',
+            'search: the landed cell and its chip wear the arrival ink and aria-current — one place, two seats');
+        console.assert(status.classList.contains(ARRIVAL_CLASS) && status.textContent.includes(`back to all ${TILE_FAMILY.length} projects`),
+            `search: the status line is the place strip with the way back — read "${status.textContent}"`);
+        console.assert(filterInput().value === 'sub' && search.kind === SEARCH.ARRIVED && search.query === 'sub', 'search: the query is parked — the input keeps its words');
+        console.assert(expandedInstances.size === 0 && node.classList.contains('expanded') === false,
+            'search: a landing opens nothing — the tap stays a pure scroll, so the poll guard stays intact');
+    }
+
+    function assertLandingOffset() {
+        const stack = stickyStack();
+        const painted = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(LANDING_OFFSET_VAR));
+        console.assert(Number.isFinite(painted) && Math.abs(painted - stack.offset) < 1,
+            `search: the landing offset is the measured stack (${stack.offset}px) — read ${painted}px`);
+        console.assert(stack.offset > headerRail().offsetHeight,
+            'search: the stack is taller than the rail alone — the deck and the strip ride above the tree');
+        console.assert(filterStatus().getBoundingClientRect().height > 0 && getComputedStyle(filterStatus()).position === 'sticky',
+            'search: the place strip stays over the tree while the reader is landed — the way back never scrolls away');
+    }
+
+    function assertParkSurvivesTheSheet() {
+        headerKit.setOpen(filterRow(), true);
+        headerKit.setOpen(filterRow(), false);
+        console.assert(filterInput().value === 'sub' && search.kind === SEARCH.ARRIVED && search.query === 'sub',
+            'search: a closed sheet parks the query and keeps the place — the trap is gone');
+        assertArrival(`${TILE_WEIRD_PATH}/sub`);
+    }
+
+    /** @param {string} what */
+    function assertBackToTheFleet(what) {
+        assertShown(TILE_ORDER, what);
+        console.assert(filterInput().value === '' && search.kind === SEARCH.IDLE && filterStatus().hidden === true && filterEmpty().hidden === true,
+            `search: ${what} returns to IDLE — no readings, no parked place, the whole fleet on stage`);
+        console.assert(tileRail.hidden === false && [...tilesIn(tileRail)].every(tile => !tile.classList.contains(FOLDED_CLASS) && tile.getAttribute('aria-current') === null),
+            `search: ${what} unfolds the band — every chip a door again, no arrival ink left behind`);
+    }
+
     // MARK: sanity — the header rail
     const HDR_CLASS = 'hdr';
     const HDR_SHEET = 'header.css';
@@ -5639,7 +6753,8 @@ document.addEventListener('DOMContentLoaded', function() {
     const EMPTY_SEAT_LABEL = 'none';
     const SEAT_LIST_SEPARATOR = ' · ';
     const CLASS_ATTRIBUTE = 'class';
-    const RIGHT_CLUSTER_ORDER = Object.freeze([ENGINE_SEAT, TIMER_SEAT, BADGE_SEAT, CHIP_CLASS]);
+    const SEARCH_SEAT = '#search-toggle';
+    const RIGHT_CLUSTER_ORDER = Object.freeze([ENGINE_SEAT, TIMER_SEAT, BADGE_SEAT, SEARCH_SEAT, CHIP_CLASS]);
 
     /** @returns {{ readonly padY: string, readonly padX: string }} */
     function hdrBaseline() { return HDR_BASE[sanityKit.mode()]; }
@@ -5850,10 +6965,20 @@ document.addEventListener('DOMContentLoaded', function() {
     function assertSeatSpacing(right, gap) {
         console.assert(Number.isFinite(gap) && gap >= 0, `header: seat gap must be non-negative — read ${gap}`);
         const host = right.getBoundingClientRect();
-        const seats = Array.from(right.children, seat => seat.getBoundingClientRect());
-        console.assert(seats.length > 0, `header: the right cluster carries seats to space on ${sanityKit.mode()} — read ${seats.length}`);
+        // painted seats only — the search seat is display:none on the docked pose (header.css), a 0×0 box no midline reads
+        const seats = Array.from(right.children).filter(seat => seat.getClientRects().length > 0).map(seat => seat.getBoundingClientRect());
+        console.assert(seats.length > 0, `header: the right cluster paints seats to space on ${sanityKit.mode()} — read ${seats.length}`);
         assertSeatsOnMidline(seats, host);
         assertSeatGaps(seats, gap);
+        assertSearchSeatPose(right, seats.length);
+    }
+
+    /** @param {HTMLElement} right @param {number} painted */
+    function assertSearchSeatPose(right, painted) {
+        const seat = sanityKit.mustFind(right, SEARCH_SEAT, 'search seat');
+        const phone = sanityKit.mode() === 'phone';
+        console.assert((seat.getClientRects().length > 0) === phone && painted === right.children.length - (phone ? 0 : 1),
+            `header: #search-toggle ${phone ? 'paints on the phone' : 'hides on the docked pose'} — read ${painted} painted of ${right.children.length} on ${sanityKit.mode()}`);
     }
 
     /** @param {DOMRect[]} seats @param {DOMRect} host */
@@ -6219,7 +7344,7 @@ document.addEventListener('DOMContentLoaded', function() {
         checkIdeaWheelRule, checkIdeaFiveLineComposer,
         checkIdeaSubmitTransitions, checkIdeaSavedFace, checkIdeaDiscardTransitions, checkExpandedCellsSurviveRender,
         checkHighlightMatchEscapes, checkPathSelectorEscapes, checkDelegatedInstanceActions,
-        checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkHeaderSeat, checkHeaderRooms, checkHeaderExtRooms, checkHeaderSheet, checkHeaderContract, checkLeftSlot,
+        checkKitSeatMarkup, checkCellSeat, checkCellRooms, checkCellSheet, checkProjectTiles, checkProjectSearch, checkProjectArrival, checkHeaderSeat, checkHeaderRooms, checkHeaderExtRooms, checkHeaderSheet, checkHeaderContract, checkLeftSlot,
         checkCountFeed, checkViewSwitch,
         checkLogCopyButton, checkEngineToolbar,
         checkIdeasCellToggle, checkArrowIsolation,
@@ -6231,6 +7356,10 @@ document.addEventListener('DOMContentLoaded', function() {
     function restSanityChrome(state) {
         chipBtn.title = state.chipTitle;
         ideasEngineSeat.hidden = true;
+        tileRail.hidden = true;
+        headerKit.setOpen(filterRow(), false);
+        filterStatus().hidden = true;
+        filterEmpty().hidden = true;
     }
 
     /** @returns {typeof fetch} */
@@ -6243,6 +7372,8 @@ document.addEventListener('DOMContentLoaded', function() {
     const DOOR_SPEC = { seat: '#content', rest: restSanityChrome, stub: hermeticFetch, checks: SANITY_CHECKS };
 
     wireHeaderSeats();
+    bindTileRail();
+    bindProjectFilter();
     if (sanityDoorOpen) sanityKit.door(DOOR_SPEC); else fetchInstances();
 
     // ── Sanity: search must not lie about collapsed parent/Global sections — run with #sanity-search.

@@ -1,0 +1,19 @@
+Public/vendor/ — verbatim third-party copies, read-only by convention: never edit a file here (a fix goes in a wrapper of ours).
+
+marked@15.0.12  lib/marked.umd.js
+  d7931d1cd7bf727dd756c871637edcc9e0f8538003b927368400ec1ee47a9dd9  marked.umd.js
+
+ace-builds@1.32.6  src-min-noconflict/ (ace.js + theme-chrome.js + the 11 modes files.js maps)
+  778b6f340900abaef62cccd38b51baa02dd6e6fe17f5ab5e436bfb1de58650c8  ace/ace.js
+  2131ded9bfd8835cab931b89f67f0d1cea4f7abf4b67515a9b069f74231354ce  ace/theme-chrome.js
+  7671f6fb3dbf789125676329f654c4018c19fc5633e8629822a7e373e842f657  ace/mode-markdown.js
+  075a664f8a886a947294bb56ae32b8a9908bf8716f600ec2710213c60db5de19  ace/mode-text.js
+  010feab73fd75cfcdee30cdc71bdcc868e4f914465a59a7141c5ee4983a8afec  ace/mode-json.js
+  24faa242ac5085656ff0b9fe283edc8d8565c2ad84f5a824b5868eb5a7ca5cb3  ace/mode-yaml.js
+  7f3d21c5079ec0f15fc5fdb983be4f489970041bc4c005861d80a0917792a173  ace/mode-xml.js
+  7271086b9f6efff7cef236de6aeb1d0ebb11c725c9566801b61f81baea399b9b  ace/mode-html.js
+  c5a546ddcf7cf0f8035ae6891b1539e7c7a4d4f6519ff768a49e3c72ff261af1  ace/mode-css.js
+  332e5dfcd50d677bcbc7787270981528423b312b40d6f3bd7794c91c9880ef55  ace/mode-javascript.js
+  021407fe551cfa082cf831b3cb9566abdc958d5df3a46bb458a8eb2066369abd  ace/mode-typescript.js
+  88eba07c61f5168ebef54323f6e2d31f7e129c05954ea6aa5a3b0a04a2b03aad  ace/mode-python.js
+  0812522a4816737d29a89b601db7f8d603ad1809fd34cd25a31f00d3b731aa54  ace/mode-sh.js

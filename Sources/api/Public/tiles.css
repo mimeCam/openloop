@@ -1,0 +1,120 @@
+:root {
+    --tile-chip-width: 136px;
+    --tile-chip-height: 40px;
+    --tile-chip-inset-x: 12px;
+    --tile-chip-gap: 8px;
+    --tile-chip-lift: -1px;
+    --tile-chip-shadow-rest: 0 1px 2px rgba(99, 102, 241, 0.05);
+    --tile-chip-shadow-lift: var(--shadow-sm, 0 2px 8px rgba(99, 102, 241, 0.06));
+    --tile-swatch-size: 10px;
+    --tile-label-size: 12px;
+    --tile-label-weight: 600;
+    --tile-label-tracking: -0.01em;
+    --tile-rail-gap: 8px;
+    --tile-rail-margin-below: 24px;
+    --tile-landing-clearance: 12px;
+}
+
+.tile-rail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tile-rail-gap);
+    margin-bottom: var(--tile-rail-margin-below);
+}
+
+.tile-rail[hidden] { display: none; }
+
+.tile {
+    --cell-shadow-rest: var(--tile-chip-shadow-rest);
+    --cell-shadow-lift: var(--tile-chip-shadow-lift);
+    --cell-lift: var(--tile-chip-lift);
+    flex: 0 0 var(--tile-chip-width);
+    display: flex;
+    align-items: center;
+    gap: var(--tile-chip-gap);
+    height: var(--tile-chip-height);
+    padding: 0 var(--tile-chip-inset-x);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: var(--tile-label-size);
+    font-weight: var(--tile-label-weight);
+    line-height: 1;
+    letter-spacing: var(--tile-label-tracking);
+    text-align: left;
+    color: var(--text-primary);
+}
+
+.room-dark .tile {
+    --tile-chip-shadow-rest: 0 1px 2px rgba(0, 0, 0, 0.45);
+    --tile-chip-shadow-lift: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.tile-swatch {
+    flex: 0 0 var(--tile-swatch-size);
+    width: var(--tile-swatch-size);
+    height: var(--tile-swatch-size);
+    border-radius: 50%;
+    background: hsl(var(--hue, 260), 50%, 55%);
+}
+
+.tile-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.tile:active,
+.tile:active:hover {
+    transform: none;
+    box-shadow: var(--cell-shadow-rest);
+}
+
+.tile:focus-visible {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 2px;
+}
+
+/* MARK: the fleet band — under a query the rail folds, it never vanishes: the hits stay chips, the rest folds to its family swatch */
+.tile.is-folded {
+    flex: 0 0 var(--tile-swatch-size);
+    width: var(--tile-swatch-size);
+    height: var(--tile-swatch-size);
+    padding: 0;
+    gap: 0;
+    border: none;
+    background: none !important; /* the family tint rides an inline colour — the swatch dot carries the hue alone */
+    box-shadow: none;
+    opacity: 0.5;
+    pointer-events: none;
+}
+
+.tile.is-folded .tile-label { display: none; }
+
+.tile.is-landed {
+    box-shadow: 0 0 0 2px var(--arrival-ink, #16a34a);
+    color: var(--arrival-text, #166534);
+}
+
+.tile-rail.is-missed { justify-content: center; }
+.tile-rail.is-missed .tile.is-folded { opacity: 0.35; }
+
+@media (max-width: 768px) {
+    .tile { --tile-chip-height: 44px; }
+}
+
+.instance-node {
+    /* --landing-offset is the sticky stack's MEASURED height (app.js paintLandingStack writes it per landing); the fallback is the bare rail + the clearance */
+    scroll-margin-top: var(--landing-offset, calc(var(--hdr-h) + var(--tile-landing-clearance)));
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tile,
+    .tile:hover,
+    .tile:active {
+        transform: none;
+        transition: none;
+        box-shadow: var(--cell-shadow-rest);
+    }
+}

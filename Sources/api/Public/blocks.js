@@ -2,8 +2,10 @@
     'use strict';
 
     const BLOCK_SAFETY_TINTS = Object.freeze(['green', 'orange', 'red']);
-    const BLOCK_FREE_LINES = 10; // painted lines or fewer → shown in full, no "show more"
-    const BLOCK_CLAMP_LINES = 3; // more than BLOCK_FREE_LINES → folded pose shows this many lines
+    // A block is the answer, not a snippet — it reads deeper than the drafts around it (2 and 5, on the thread pages), in every pose.
+    const BLOCK_FREE_LINES = 20; // painted lines or fewer → shown in full, no "show more"
+    const BLOCK_CLAMP_LINES = 5;  // more than BLOCK_FREE_LINES → folded pose shows this many lines
+    const BLOCK_DEPTHS = Object.freeze({ free: BLOCK_FREE_LINES, clamp: BLOCK_CLAMP_LINES });
     const BLOCK_FIRST_LINE_MAX_LENGTH = 48;
     const BLOCK_TYPE_TEXT = 'text';
     const BLOCK_TYPE_SHELL_SCRIPT = 'shell-script';
@@ -127,12 +129,13 @@
         const guess = block.estimate ? ` · ~${esc(block.estimate)} is a guess, not a promise.` : '';
         return `<div class="script-block-preflight"><div>▾ Before you run</div><ul><li>Runs on this host, as you, in the project folder. Not a sandbox — the script can go anywhere.</li><li>Safety is the agent\u2019s guess. bash -n only proves the syntax is valid.</li><li>No cancel once started.${guess}</li></ul></div>`;
     }
+    // One pair per card: its script text and its execution output fold alike — BLOCK_DEPTHS, the block's own, whatever pose the row is in.
     function blockCardHtml(block) {
         console.assert(block.type === BLOCK_TYPE_SHELL_SCRIPT && typeof block.id === 'string' && block.id && typeof block.contents === 'string', 'blockCardHtml: a shell-script block with id + contents');
         const tier = blockTier(block);
         const running = isBlockRunning(block);
         const cls = `script-block${tier ? ` safety-${tier}` : ''}${running ? ' running' : ''}${isPreflight(block) ? ' preflight' : ''}`;
-        return `<div class="${cls}" data-block-id="${esc(block.id)}" data-block-key="${esc(blockRunKey(block))}" data-safety="${tier ? tier : ''}">${blockHeadHtml(block)}${bubble('mono', block.contents, 'script-block-text', BLOCK_FREE_LINES, BLOCK_CLAMP_LINES)}${blockPreflightHtml(block)}${blockFootHtml(block, running)}${blockRunInfoHtml(block)}${blockRefusalHtml(block)}${blockLiveHtml(block)}</div>`;
+        return `<div class="${cls}" data-block-id="${esc(block.id)}" data-block-key="${esc(blockRunKey(block))}" data-safety="${tier ? tier : ''}">${blockHeadHtml(block)}${bubble('mono', block.contents, 'script-block-text', BLOCK_DEPTHS.free, BLOCK_DEPTHS.clamp)}${blockPreflightHtml(block)}${blockFootHtml(block, running)}${blockRunInfoHtml(block)}${blockRefusalHtml(block)}${blockLiveHtml(block)}</div>`;
     }
 
     function waitingSeconds(key) {
@@ -156,7 +159,7 @@
     function blockOutputHtml(block) {
         console.assert(block.last_output == null || typeof block.last_output === 'string', 'blockOutputHtml: last_output is absent or a string');
         if (block.last_output == null || !block.last_output.trim()) return block.last_exit_code === 0 ? '<span class="script-block-no-output">No output</span>' : '';
-        return bubble(block.last_exit_code === 0 ? 'output' : 'output error', block.last_output);
+        return bubble(block.last_exit_code === 0 ? 'output' : 'output error', block.last_output, null, BLOCK_DEPTHS.free, BLOCK_DEPTHS.clamp);
     }
     function blockTruncatedHtml(block) {
         return typeof block.last_output === 'string' && block.last_output.endsWith(BLOCK_TRUNCATED_MARKER)
@@ -180,7 +183,7 @@
     }
     function textBlockHtml(block) {
         console.assert(block.type === BLOCK_TYPE_TEXT && typeof block.contents === 'string', 'textBlockHtml: a text block with contents');
-        return bubble(BLOCK_TYPE_TEXT, block.contents, proseExtra(null), BLOCK_FREE_LINES, BLOCK_CLAMP_LINES);
+        return bubble(BLOCK_TYPE_TEXT, block.contents, proseExtra(null), BLOCK_DEPTHS.free, BLOCK_DEPTHS.clamp);
     }
     function blockHtml(block) {
         const renderers = { [BLOCK_TYPE_TEXT]: textBlockHtml, [BLOCK_TYPE_SHELL_SCRIPT]: blockCardHtml };
@@ -189,11 +192,14 @@
         if (render === undefined) throw new Error(`blockHtml: unknown block type ${block.type}`);
         return render(block);
     }
-    function blocksSection(l) {
+    // The BLOCKS heading names a section among others — it rides the full pose only. A blocks-only turn shows blocks alone under its door, so there is nothing to separate and nothing to name.
+    function blocksSection(l, titled) {
         console.assert(l && typeof l === 'object', 'blocksSection: a run log carries script_blocks');
+        console.assert(typeof titled === 'boolean', 'blocksSection: titled is a boolean — the heading follows the pose, never a line count');
         const blocks = l.script_blocks;
         if (!Array.isArray(blocks) || !blocks.length) return '';
-        return `<div class="blocks-section"><div class="detail-section-label blocks">BLOCKS</div>${blocks.map(blockHtml).join('')}</div>`;
+        const heading = titled ? '<div class="detail-section-label blocks">BLOCKS</div>' : '';
+        return `<div class="blocks-section">${heading}${blocks.map(b => blockHtml(b)).join('')}</div>`;
     }
 
     function tickWaiting() {
@@ -329,7 +335,7 @@
         console.log('OK: refusals + truncation');
     }
     function checkBasics() {
-        console.assert(blocksSection({}) === '' && blocksSection({ script_blocks: [] }) === '', 'blocks: no ledger renders nothing');
+        console.assert(blocksSection({}, true) === '' && blocksSection({ script_blocks: [] }, false) === '', 'blocks: no ledger renders nothing, whatever the pose asks of the heading');
         const card = blockCardHtml(fixture({}));
         console.assert(card.includes('~30s guess') && card.includes('Not run yet'), 'blocks: estimate is a guess, never-run foot');
         console.assert(!card.includes('safety-green">'), 'blocks: no whole-card safety wash on green');
@@ -360,16 +366,35 @@
         } finally { slopProseEnabled = was; }
         console.log('OK: block Slop Sans opt-in (text contents only)');
     }
+    // The heading follows the pose: the full pose names the section, the blocks-only pose shows blocks alone.
+    function checkBlocksHeading() {
+        const row = { script_blocks: [{ type: BLOCK_TYPE_TEXT, contents: 'x' }] };
+        const bare = blocksSection(row, false);
+        console.assert(bare.includes('blocks-section') && !bare.includes('BLOCKS'),
+            'blocksSection: untitled — the blocks-only pose shows blocks alone, nothing to name');
+        const titled = blocksSection(row, true);
+        console.assert(titled.includes('<div class="detail-section-label blocks">BLOCKS</div>') && titled.indexOf('BLOCKS') < titled.indexOf('wl-bubble'),
+            'blocksSection: titled — the full pose opens with the BLOCKS heading above the first block');
+        console.log('OK: blocks heading (the full pose names the section · the blocks-only pose does not)');
+    }
     function checkBlockFoldDepths() {
         const text = textBlockHtml({ type: BLOCK_TYPE_TEXT, contents: 'hello' });
-        console.assert(text.includes('data-free-lines="10"') && text.includes('data-clamp-lines="3"'),
-            'blocks: text blocks stay free to 10 painted lines, then fold to 3');
+        console.assert(text.includes('data-free-lines="20"') && text.includes('data-clamp-lines="5"'),
+            'blocks: text blocks read free to 20 painted lines, then fold to 5');
         const shell = blockCardHtml(fixture({}));
-        console.assert(shell.includes('data-free-lines="10"') && shell.includes('data-clamp-lines="3"'),
-            'blocks: shell blocks stay free to 10 painted lines, then fold to 3');
-        console.log('OK: block fold depths (free 10 · clamp 3)');
+        console.assert(shell.includes('data-free-lines="20"') && shell.includes('data-clamp-lines="5"'),
+            'blocks: shell blocks read free to 20 painted lines, then fold to 5');
+        const ran = { last_exit_code: 0, last_output: 'host stdout', total_runs: 1, exit0_runs: 1, non_zero_runs: 0 };
+        const ranCard = blockCardHtml(fixture(ran));
+        console.assert((ranCard.match(/data-clamp-lines="5"/g) || []).length === 2,
+            'blocks: a run card carries one pair — its script text and its execution output fold alike');
+        console.assert(!text.includes('data-free-lines="10"') && !shell.includes('data-clamp-lines="3"') && !ranCard.includes('data-clamp-lines="3"'),
+            'blocks: the drafts\u2019 ordinary 10/3 never reaches a block cell — 20/5 is the block pair, whatever the pose');
+        console.assert(blocksSection({ script_blocks: [{ type: BLOCK_TYPE_TEXT, contents: 'x' }] }, true).includes('data-free-lines="20"'),
+            'blocksSection: the section reads that one pair — the pose picks the heading, never a fold depth');
+        console.log('OK: block fold depths (free 20 · clamp 5 · one pair per card, every pose)');
     }
-    function checkBlocksGrammar() { checkBasics(); checkTiers(); checkPreflight(); checkRedArmed(); checkRunningAndResult(); checkRefusalsAndTruncation(); checkTextVsShell(); checkSlopProse(); checkBlockFoldDepths(); }
+    function checkBlocksGrammar() { checkBasics(); checkTiers(); checkPreflight(); checkRedArmed(); checkRunningAndResult(); checkRefusalsAndTruncation(); checkTextVsShell(); checkSlopProse(); checkBlockFoldDepths(); checkBlocksHeading(); }
     function runBlocksSanityChecks() { checkBlocksGrammar(); console.log('All blocks.js sanity checks passed.'); }
 
     window.OpenLoopBlocks = Object.freeze({ init, bind, blocksSection, blockHtml, blockCardHtml, runBlocksSanityChecks });

@@ -1029,6 +1029,8 @@ private func runSummary(
     _ node: GraphNode, runId: String, prompt: String,
     script: FilePath, instancePath: String
 ) async {
+    // Ends at the summary, and that is the whole design: a node row owns no run log, so the thread's tail
+    // (audit → blocks) would spawn its agents and land nothing — the ledger refuses a batch for a row that does not exist.
     // Summaries are text filtering — MCP-free by decision (no MCP_CONFIG_PATH).
     let env = runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(runId))
     let run = await runScript(script, args: AgentBridge.agentRunArgs(prompt, instancePath), instancePath: instancePath, env: env)
@@ -1094,20 +1096,16 @@ private func maybeAnalyze(id: String, question: String, summary: String, script:
     let auditId = UUID().uuidString
     guard let prompt = try? qaAuditPrompt(question: question, answer: summary, auditId: auditId) else { return }
     try? GraphStore.markRunAuditing(id: id, at: instancePath)
-    Task.detached {
-        // A crash leaves the dir to the 24h stale-artifacts sweep, like every other run dir.
-        defer { GraphStore.deleteContextRunDir(auditId) }
-        let run = await runScript(
-            script,
-            args: AgentBridge.agentRunArgs(prompt, instancePath),
-            instancePath: instancePath,
-            env: runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(auditId)) // MCP-free, like the summarizer's
-        )
-        let trimmed = run.out?.trimmingCharacters(in: .whitespacesAndNewlines)
-        try? GraphStore.finishRunAudit(
-            id: id, audit: (trimmed?.isEmpty == true) ? nil : trimmed, at: instancePath
-        )
-    }
+    Task.detached { await runAudit(prompt, auditId: auditId, id: id, script: script, instancePath: instancePath) }
+}
+
+/// The audit's agent call in its OWN throwaway ctx dir, then its verdict — the same shape as extractBlocks.
+private func runAudit(_ prompt: String, auditId: String, id: String, script: FilePath, instancePath: String) async {
+    // A crash leaves the dir to the 24h stale-artifacts sweep, like every other run dir.
+    defer { GraphStore.deleteContextRunDir(auditId) }
+    let run = await runScript(script, args: AgentBridge.agentRunArgs(prompt, instancePath), instancePath: instancePath, env: runEnv(mcpPath: nil, runDir: GraphStore.contextRunDir(auditId))) // MCP-free, like the summarizer's
+    let trimmed = run.out?.trimmingCharacters(in: .whitespacesAndNewlines)
+    try? GraphStore.finishRunAudit(id: id, audit: (trimmed?.isEmpty == true) ? nil : trimmed, at: instancePath)
 }
 
 private let blocksLogger = PrintLog(module: "graph-blocks")
@@ -1119,7 +1117,11 @@ private let blocksEnvEnabledValue = "1"
 private let blocksEnabled = blocksEnabledValue(env: ProcessInfo.processInfo.environment)
 
 private func blocksEnabledValue(env: [String: String]) -> Bool {
-    env[blocksEnvKey] != blocksEnvDisabledValue
+    envNotDisabled(blocksEnvKey, env)
+}
+
+private func envNotDisabled(_ key: String, _ env: [String: String]) -> Bool {
+    env[key] != blocksEnvDisabledValue
 }
 
 private func shouldExtractBlocks(enabled: Bool, summary: String) -> Bool {
@@ -1193,9 +1195,13 @@ private func saveBlocks(_ blocks: [ScriptBlock], runId: String, instancePath: St
     do {
         try GraphStore.insertScriptBlocks(runId: runId, blocks: blocks, at: instancePath)
         blocksLogger.info("blocks: saved \(blocks.count), \(blocks.filter(\.syntaxOk).count) executable")
-    } catch let error as GraphStore.ScriptBlockLedgerError where error == .runMissing(runId: runId) {
+    } catch { logBlocksSaveFailure(error, runId: runId) }
+}
+
+private func logBlocksSaveFailure(_ error: Error, runId: String) {
+    if case GraphStore.ScriptBlockLedgerError.runMissing(let id) = error, id == runId {
         blocksLogger.error("blocks: save skipped for run \(runId): run gone before the extraction landed")
-    } catch { blocksLogger.error("blocks: save failed for run \(runId): \(error)") }
+    } else { blocksLogger.error("blocks: save failed for run \(runId): \(error)") }
 }
 
 // MARK: - Follow-up squeeze job (convo compression)
